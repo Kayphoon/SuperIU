@@ -15,6 +15,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { SessionManager } from '../src/session/manager.js';
 import { listSessions, findMostRecentSession } from '../src/session/discovery.js';
+import { getSessionDir } from '../src/session/paths.js';
 
 let workspace: string;
 let cwd: string;
@@ -106,17 +107,26 @@ describe('session listing order', () => {
     expect(descriptor.updatedAtMs).toBeGreaterThanOrEqual(Date.parse(descriptor.timestamp));
   });
 
-  it('falls back to the header timestamp when the tail cannot be parsed', async () => {
-    const session = createSession('broken tail');
-    const filePath = session.getFilePath()!;
-    session.close();
-
-    fs.appendFileSync(filePath, '{"type":"message","timestamp":oops\n');
+  const created = '2025-01-01T00:00:00.000Z';
+  const activity = '2025-01-01T00:00:00.001Z';
+  const modified = '2025-01-01T00:00:03.000Z';
+  it.each([
+    { source: 'previous message', header: created, message: activity, expected: activity },
+    { source: 'header', header: created, message: null, expected: created },
+    { source: 'file modification', header: 'invalid', message: null, expected: modified }
+  ])('uses the $source timestamp when the last message is truncated', ({ header, message, expected }) => {
+    const dir = getSessionDir(cwd, workspace);
+    fs.mkdirSync(dir, { recursive: true });
+    const filePath = path.join(dir, 'broken-tail.jsonl');
+    const lines = [JSON.stringify({ type: 'session', id: 'broken-tail', timestamp: header })];
+    if (message) {
+      lines.push(JSON.stringify({ type: 'message', timestamp: message, message: { role: 'user', content: 'hello' } }));
+    }
+    lines.push('{"type":"message","timestamp":"2025-01-01T00:00:02.000Z","message":');
+    fs.writeFileSync(filePath, lines.join('\n'));
+    fs.utimesSync(filePath, new Date(modified), new Date(modified));
 
     const [descriptor] = listSessions(cwd, workspace);
-    const header = JSON.parse(fs.readFileSync(filePath, 'utf-8').split('\n')[0]) as {
-      timestamp: string;
-    };
-    expect(descriptor.updatedAtMs).toBe(Date.parse(header.timestamp));
+    expect(descriptor.updatedAtMs).toBe(Date.parse(expected));
   });
 });
