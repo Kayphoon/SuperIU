@@ -2795,7 +2795,14 @@ const TURN_JOURNAL_MAX_EVENTS = 2000;
  * reattach. Overridden by `startServer`'s `chatGraceMs` so tests need not wait
  * out the production window.
  */
-let chatGraceMs = 90_000;
+const DEFAULT_CHAT_GRACE_MS = 90_000;
+let chatGraceMs = DEFAULT_CHAT_GRACE_MS;
+
+function configuredChatGraceMs(): number {
+  const seconds = Number(process.env.SUPERIU_CHAT_GRACE_SECONDS);
+  return Number.isInteger(seconds) && seconds > 0 && seconds <= 86_400
+    ? seconds * 1000 : DEFAULT_CHAT_GRACE_MS;
+}
 
 /** One journaled frame: the payload exactly as written, with `seqId` stamped in. */
 interface JournaledFrame {
@@ -3455,7 +3462,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
   // previous instance in the same process (tests boot many servers in one run).
   if (activeTurn?.graceTimer) clearTimeout(activeTurn.graceTimer);
   activeTurn = null;
-  chatGraceMs = options.chatGraceMs ?? 90_000;
+  chatGraceMs = options.chatGraceMs ?? configuredChatGraceMs();
   SETTINGS_FILE = options.settingsFile
     ? path.resolve(options.settingsFile)
     : path.join(workspaceDir, '.superiu', 'ui-settings.json');

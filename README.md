@@ -113,9 +113,14 @@ All configuration is environment-driven. Copy `.env.example` to `.env` and set:
 | `SUPERIU_AUTO_REVIEW_MODE` | `lenient` | `lenient` or `strict`. Anything other than `strict` resolves to `lenient`. |
 | `PORT` | `3000` | Port for the web console (`@agent/ui` only). |
 | `HOST` | `127.0.0.1` | Bind address for the web console (`@agent/ui` only). |
+| `SUPERIU_CHAT_GRACE_SECONDS` | `90` | Seconds an ordinary chat turn may run after its last stream disconnects. Set an integer from 1 to 86400 on the server before startup. Invalid values use 90. |
 | `SUPERIU_WEB_AUTH` | AUTO | Pairing authentication for the web console. `1` always requires a pairing key, `0` always disables it. Unset = on when the bind address is not loopback or a pairing key/code exists. |
 | `SUPERIU_PAIRING_TTL_DAYS` | `30` | Sliding pairing-key lifetime in days, refreshed on use. Invalid values fall back to 30. |
 | `SUPERIU_LANGUAGE` | `zh` | Interface language: `zh` or `en`. Seeds the default only — a `language` in the settings file wins over it. An unsupported value is ignored, falling back to the file and then to `zh`. |
+
+For a six-hour handoff window, start the independently running VPS service with `SUPERIU_CHAT_GRACE_SECONDS=21600` and open the same session on a paired phone. Reconnecting stops the countdown. Each new loss of the last stream starts a fresh window. Explicit Stop cancels immediately. Remove the variable on the next start to restore 90 seconds.
+
+This setting applies to all ordinary chats on that service. Unattended work can spend tokens, hold the runner and wait for approval. Keep the service and its required tools online. A restart loses the running turn and its in-memory replay. Only the latest 2,000 events of the most recent turn are available for replay. Check saved messages after completion if you missed earlier events.
 
 The web console additionally persists the same settings to `.superiu/ui-settings.json` so they can be edited from the Settings dialog (⌘,) without touching `.env`. Environment variables seed the defaults; the settings file wins once written. The interface language and the **appearance** (System / Dark / Light) are among those settings and can both be switched at runtime from the same dialog — see [Interface language](docs/shells-guide.md#interface-language) and [Appearance](docs/shells-guide.md#appearance).
 

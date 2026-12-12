@@ -348,6 +348,22 @@ describe('Seamless reconnection (chat turn journal)', () => {
     };
   }
 
+  it.each([undefined, '0', '86401'])('uses the 90s fallback for grace setting %s', async (value) => {
+    vi.stubEnv('SUPERIU_CHAT_GRACE_SECONDS', value);
+    const parked = parkRun();
+    const abort = vi.spyOn(AgentRunner.prototype, 'abort');
+    await boot();
+    const chat = await startChat();
+    const disconnect = watchGrace();
+    await disconnect(chat);
+    vi.advanceTimersByTime(89_000);
+    expect(abort).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1_001);
+    expect(abort).toHaveBeenCalledTimes(1);
+    parked.release();
+    expect((await status()).activeTurn).toBeNull();
+  });
+
   it('cancels immediately and only once while a detached run winds down', async () => {
     const parked = parkRun();
     const abort = vi.spyOn(AgentRunner.prototype, 'abort');
@@ -362,6 +378,42 @@ describe('Seamless reconnection (chat turn journal)', () => {
     vi.advanceTimersByTime(90_001);
     parked.release();
     expect(abort).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a phone resume beyond 90s twice with one run and a bounded offline window', async () => {
+    vi.stubEnv('SUPERIU_CHAT_GRACE_SECONDS', '21600');
+    const parked = parkRun();
+    const abort = vi.spyOn(AgentRunner.prototype, 'abort');
+    await boot();
+    const desktop = await startChat();
+    const id = desktop.headers.get('X-SuperIU-Turn-Id');
+    const disconnect = watchGrace();
+    await disconnect(desktop);
+    vi.advanceTimersByTime(90_001);
+    expect(abort).not.toHaveBeenCalled();
+    parked.captured().onChunk?.('offline');
+    expect((await status()).activeTurn).toEqual({ turnId: id, lastSeqId: 1 });
+    expect((await startChat()).status).toBe(409);
+    const stream = `${handle!.url}/api/chat/stream?turnId=${id}&fromSeqId=`;
+    const phone = await fetch(stream + '0');
+    vi.advanceTimersByTime(21_600_000);
+    expect(abort).not.toHaveBeenCalled();
+    const frames: SseFrame[] = [];
+    await disconnect(phone, frame => frames.push(frame));
+    parked.captured().onChunk?.('again');
+    const back = await fetch(stream + '1');
+    await disconnect(back);
+    vi.advanceTimersByTime(21_599_000);
+    expect(abort).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1_001);
+    expect(abort).toHaveBeenCalledTimes(1);
+    parked.release('stopped');
+    await readSse(await fetch(stream + '1'), frame => { frames.push(frame); });
+    expect(frames).toMatchObject([
+      { seqId: 1, text: 'offline' }, { seqId: 2, text: 'again' }, { seqId: 3, type: 'done' }
+    ]);
+    expect(await (await fetch(stream + '3')).text()).toBe('');
+    expect(AgentRunner.prototype.run).toHaveBeenCalledTimes(1);
   });
 
   it('keeps both clients attached and rejects stale session and turn requests', async () => {
