@@ -1,16 +1,17 @@
 import { t } from './i18n.js';
 
 const reference = document.getElementById('preview-reference');
-let selection = null;
 
 export function clearPreviewReference() {
-  selection = null;
   reference.hidden = true;
+  reference.removeAttribute('title');
+  document.getElementById('preview-reference-label').textContent = '';
+  document.getElementById('preview-reference-detail').textContent = '';
 }
 
 export function takePreviewReference() {
-  if (!selection) return '';
-  const context = `\n\n${t('preview.context')}\n${JSON.stringify(selection)}`;
+  if (reference.hidden) return '';
+  const context = `\n\n${t('preview.context')}\n${reference.title}`;
   clearPreviewReference();
   return context;
 }
@@ -66,9 +67,8 @@ function setupPreview(desktop) {
     if (!picking.hidden) setPicking(false);
     if (status === 'picked') {
       if (!element) return;
-      selection = element;
-      const label = `${element.tag} · ${element.label || element.selector}`;
-      const detail = [element.source, element.path, element.selector].filter(Boolean).join('  ·  ');
+      const label = element.label ? `${element.tag} ${JSON.stringify(element.label)}` : element.tag;
+      const detail = [element.source, element.path, element.selector].filter(Boolean).join(' · ');
       document.getElementById('preview-reference-label').textContent = label;
       document.getElementById('preview-reference-detail').textContent = detail;
       reference.title = `${label}\n${detail}`;
