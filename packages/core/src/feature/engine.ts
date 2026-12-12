@@ -124,8 +124,11 @@ export class FeatureEngine {
   async cancel(id: string) {
     const f = this.get(id);
     if (['merged', 'cancelled'].includes(f.status)) throw new Error('Feature already closed.');
-    this.controller?.abort();
-    await this.job;
+    if (this.controller) {
+      if (this.controller.signal.aborted) throw new Error('Feature cancellation already in progress.');
+      this.controller.abort();
+      await this.job;
+    }
     if (f.head !== f.base) this.repo.release(f.head);
     f.status = 'cancelled';
     delete f.card;

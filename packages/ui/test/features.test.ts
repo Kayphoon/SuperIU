@@ -172,6 +172,28 @@ it('cancels a busy worker without disturbing the conversation or accepting a lat
   expect(git('log', '--format=%s')).toBe('init');
 });
 
+it('accepts only the first cancellation while a worker is winding down', async () => {
+  let stopped!: () => void;
+  const abort = new Promise<void>(resolve => { stopped = resolve; });
+  const caller = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+    .mockResolvedValueOnce(reply({ stages: [stage('wait')] }))
+    .mockImplementationOnce(async ({ signal }) => {
+      signal!.addEventListener('abort', stopped);
+      await abort;
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return file('late.cjs');
+    });
+  const { id } = await send('/feature new wait');
+  await waitFor('running');
+  const command = `/feature cancel ${id}`;
+  const first = send(command);
+  await abort;
+  await send(command, 409);
+  expect((await first).status).toBe('cancelled');
+  expect(caller).toHaveBeenCalledTimes(2);
+  expect(git('for-each-ref', 'refs/worktree')).toBe('');
+});
+
 it('preserves an interrupted feature for inspection without replaying work after restart', async () => {
   const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [stage('first'), stage('later')] }))
