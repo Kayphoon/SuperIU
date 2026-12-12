@@ -6555,6 +6555,8 @@
         // with the "not written yet" qualifier; renderStatus() sets the truth.
         sessionPersisted: true,
         sessionFile: '',
+        // Background status polls may report another device's session while this transcript stays visible.
+        transcriptSessionId: null,
         // Last /api/status payload, so a language switch can re-render the
         // status panel without another round trip.
         lastStatus: null,
@@ -9667,6 +9669,7 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 prompt: text,
+                expectedSessionId: state.transcriptSessionId,
                 model: $('model-select').value || undefined,
                 attachments: promptAttachments.length > 0 ? promptAttachments.map((a) => ({
                   type: 'image',
@@ -10079,6 +10082,7 @@
         try {
           const payload = await postJson('/api/sessions/new', {});
           renderStatus(payload.status);
+          state.transcriptSessionId = payload.status.sessionId;
           renderMessages(payload.messages || []);
           await refreshComposerSettings();
           if (state.lastStatus) renderComposerControls(state.lastStatus);
@@ -14793,6 +14797,7 @@
         try {
           const payload = await postJson('/api/sessions/load', { sessionIdOrPath: reference });
           renderStatus(payload.status);
+          state.transcriptSessionId = payload.status.sessionId;
           renderMessages(payload.messages || []);
           await refreshComposerSettings();
           if (state.lastStatus) renderComposerControls(state.lastStatus);
@@ -15068,8 +15073,10 @@
         }
 
         try {
-          renderStatus(await api('/api/status'));
+          const status = await api('/api/status');
+          renderStatus(status);
           renderMessages(await api('/api/messages'));
+          state.transcriptSessionId = status.sessionId;
         } catch (err) {
           if (state.unauthorized) return;
           toast(tr('toast.bootFailed', { message: err.message }), 'error');

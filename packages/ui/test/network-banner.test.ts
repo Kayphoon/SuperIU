@@ -191,7 +191,9 @@ describe('Layered health machine wiring', () => {
     expect(html).toContain('if (opts.fromQueue && response.status === 409) {');
     // submit() queues instead of dropping while below HEALTHY.
     expect(html).toContain("if (netHealth.state !== 'HEALTHY') {");
-    expect(html).toContain('enqueuePendingPrompt(value.trim());');
+    expect(html).toContain('const prompt = value.trim() + takePreviewReference();');
+    expect(html).toContain('enqueuePendingPrompt(prompt);');
+    expect(html).toContain('void sendPrompt(prompt, { attachments });');
     // Restored across a reload and drained once boot is done.
     expect(html).toContain('restorePendingQueue();');
     expect(html).toContain('void drainPendingQueue();');

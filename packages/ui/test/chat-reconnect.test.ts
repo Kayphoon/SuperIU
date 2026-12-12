@@ -276,6 +276,79 @@ describe('Seamless reconnection (chat turn journal)', () => {
     await vi.waitFor(async () => expect((await status()).activeTurn).toBeNull());
   });
 
+  it('keeps both clients attached and rejects stale session and turn requests', async () => {
+    const parked = parkRun();
+    await boot(100);
+    const post = (path: string, body: object) => fetch(`${handle!.url}/api/${path}`, {
+      method: 'POST', body: JSON.stringify(body)
+    });
+    expect((await post('chat', { prompt: 'hello', expectedSessionId: 'stale' })).status).toBe(409);
+    const desktop = await startChat();
+    const { activeTurn } = await status();
+    expect((await post('sessions/new', {})).status).toBe(409);
+    expect((await post('sessions/load', { sessionIdOrPath: 'other' })).status).toBe(409);
+    expect((await fetch(`${handle!.url}/api/chat/stream?turnId=other`)).status).toBe(409);
+    parked.captured().onChunk?.('first');
+    const mobile = await fetch(`${handle!.url}/api/chat/stream?turnId=${activeTurn!.turnId}`);
+    parked.captured().onChunk?.('second');
+    parked.release();
+    const [left, right] = await Promise.all([desktop.text(), mobile.text()]);
+    expect(left).toContain('second');
+    expect(left).toContain('"done"');
+    expect(right).toEqual(left);
+  });
+
+  it('keeps a permanent main conversation apart from ordinary tasks across restarts', async () => {
+    const api = async (path: string, body?: object) => {
+      const response = await fetch(`${handle!.url}/api/${path}`, body && { method: 'POST', body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+      return response.json() as Promise<{ status: { sessionId: string; isMain: boolean }; messages: unknown[] }>;
+    };
+    await boot(1_000);
+    const main = await api('sessions/main');
+    expect(main.status.isMain).toBe(true);
+    expect(main.messages).toEqual([]);
+    await handle!.close();
+    await boot(1_000);
+    const id = main.status.sessionId;
+    expect((await api('sessions/main')).status.sessionId).toBe(id);
+    const loaded = await api('sessions/load', { sessionIdOrPath: 'main' });
+    expect(loaded.status).toMatchObject({ sessionId: id, isMain: true });
+    vi.spyOn(AgentRunner.prototype, 'run').mockImplementation(async function (this: AgentRunner, prompt) {
+      this.session.appendMessage({ role: 'user', content: prompt });
+      return 'done';
+    });
+    await (await startChat()).text();
+    const task = await api('sessions/new', {});
+    expect(task.status.isMain).toBe(false);
+    expect(task.status.sessionId).not.toBe(id);
+    expect(task.messages).toEqual([]);
+    const chat = await fetch(`${handle!.url}/api/chat`, { method: 'POST', body: JSON.stringify({ prompt: 'separate' }) });
+    await chat.text();
+    await handle!.close();
+    await boot(1_000);
+    expect(await api('sessions/main')).toMatchObject({
+      status: { sessionId: id, isMain: true }, messages: [{ content: 'hello' }]
+    });
+    const reopened = await api('sessions/load', { sessionIdOrPath: task.status.sessionId });
+    expect(reopened.messages).toMatchObject([{ content: 'separate' }]);
+    expect((await api('sessions/load', { sessionIdOrPath: 'main' })).messages).toMatchObject([{ content: 'hello' }]);
+  });
+
+  it('opens main without taking over an unrelated live task', async () => {
+    const parked = parkRun();
+    await boot(1_000);
+    const chat = await startChat();
+    const task = parked.instance().getSessionId();
+    const live = await status();
+    const snapshot = await (await fetch(`${handle!.url}/api/sessions/main`)).json();
+    expect(snapshot).toMatchObject({ status: { isMain: true, activeTurn: null, status: 'busy' }, messages: [] });
+    expect(parked.instance().getSessionId()).toBe(task);
+    expect((await status()).activeTurn).toEqual(live.activeTurn);
+    parked.release();
+    await chat.text();
+  });
+
   it('answers a stream request with a sync frame when no turn is active', async () => {
     await boot(1_000);
 

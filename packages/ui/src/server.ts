@@ -9,6 +9,7 @@ import {
   DEFAULT_REASONING_EFFORT,
   DEFAULT_REVIEW_MODEL,
   MODEL_ROLES,
+  SessionManager,
   formatContextLimit,
   getEmotionPromptModifier,
   modelMetadataFor,
@@ -1247,6 +1248,7 @@ function buildStatus() {
   return {
     status: runner.status,
     sessionId: runner.getSessionId(),
+    isMain: runner.session.header.kind === 'main',
     leafId: runner.getLeafId(),
     sessionFile,
     /**
@@ -1892,6 +1894,7 @@ const API_METHODS: Record<string, string[]> = {
   '/api/model': ['POST'],
   '/api/settings': ['GET', 'POST'],
   '/api/sessions': ['GET', 'DELETE'],
+  '/api/sessions/main': ['GET'],
   '/api/sessions/new': ['POST'],
   '/api/sessions/load': ['POST'],
   '/api/sessions/delete': ['POST'],
@@ -2235,9 +2238,27 @@ async function handleApi(
     return true;
   }
 
+  if (pathname === '/api/sessions/main' && method === 'GET') {
+    // Viewing the permanent conversation must not rebind a desktop task or expose its stream.
+    const active = runner.session.header.kind === 'main';
+    const main = active ? runner.session : SessionManager.openMain(activeWorkspaceDir);
+    const turn = activeTurnStatus();
+    sendJson(res, 200, {
+      status: {
+        sessionId: main.getSessionId(), isMain: true, leafId: main.getLeafId(),
+        model: main.header.model || settings.modelName,
+        status: active ? runner.status : turn || runner.status !== 'idle' ? 'busy' : 'idle',
+        activeTurn: active ? turn : null
+      },
+      messages: serializeMessages(main.getMessages())
+    });
+    return true;
+  }
+
   if (pathname === '/api/sessions' && method === 'GET') {
     const sessions = runner.listSessions().map((session: SessionDescriptor) => ({
       id: session.id,
+      isMain: session.kind === 'main',
       title: session.title ?? '',
       // Same `?? ''` convention as `title`: the renderer always receives a
       // string, so its presence check is a plain truthiness test and never
@@ -2266,6 +2287,10 @@ async function handleApi(
   }
 
   if (pathname === '/api/sessions/new' && method === 'POST') {
+    if (runner.status !== 'idle' || activeTurnStatus()) {
+      sendError(res, 409, 'Cannot switch sessions during a turn.');
+      return true;
+    }
     runner.createSession();
     const currentRoute = runner.getModelRoutes().main;
     settings.modelName = currentRoute.model;
@@ -2288,6 +2313,10 @@ async function handleApi(
     }
 
     const reference = typeof body.sessionIdOrPath === 'string' ? body.sessionIdOrPath.trim() : '';
+    if (runner.status !== 'idle' || activeTurnStatus()) {
+      sendError(res, 409, 'Cannot switch sessions during a turn.');
+      return true;
+    }
     if (!reference) {
       sendError(res, 400, 'Missing required field: sessionIdOrPath');
       return true;
@@ -2804,8 +2833,8 @@ interface TurnSink {
  */
 interface ActiveTurn {
   journal: EventJournal;
-  /** The live sink, or `null` while the turn is unobserved (grace window open). */
-  sink: TurnSink | null;
+  /** Desktop, terminal and phone can all observe the same turn. */
+  sinks: Set<TurnSink>;
   /** Armed when no sink is attached; fires `abort` if none reattaches in time. */
   graceTimer: NodeJS.Timeout | null;
   /** Aborts the in-flight turn; only the grace timer calls this. */
@@ -2824,11 +2853,11 @@ function activeTurnStatus(): { turnId: string; lastSeqId: number } | null {
 
 /** Arm the grace window once, so a turn without a sink is not aborted at once. */
 function armGrace(turn: ActiveTurn): void {
-  if (turn.settled || turn.graceTimer) return;
+  if (turn.settled || turn.sinks.size || turn.graceTimer) return;
   turn.graceTimer = setTimeout(() => {
     turn.graceTimer = null;
     // A reattach cancels this timer; if it fired, nobody came back.
-    if (turn.settled || turn.sink) return;
+    if (turn.settled || turn.sinks.size) return;
     turn.abort();
   }, chatGraceMs);
   turn.graceTimer.unref();
@@ -2848,6 +2877,7 @@ function writeSseHead(res: http.ServerResponse): void {
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no'
   });
+  res.flushHeaders();
 }
 
 /**
@@ -2909,7 +2939,11 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
     return;
   }
 
-  if (runner.status !== 'idle') {
+  if (body.expectedSessionId !== undefined && body.expectedSessionId !== runner.getSessionId()) {
+    sendError(res, 409, 'The active session has changed.');
+    return;
+  }
+  if (runner.status !== 'idle' || activeTurnStatus()) {
     sendError(res, 409, 'Agent is busy. Abort or wait for the current turn.');
     return;
   }
@@ -2923,7 +2957,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
   const journal = new EventJournal(`turn-${++turnCounter}`);
   const turn: ActiveTurn = {
     journal,
-    sink: null,
+    sinks: new Set(),
     graceTimer: null,
     abort: () => {
       // The gate promise only settles through this map, so the abort must
@@ -2952,7 +2986,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
       if (!postClosed && !res.writableEnded) res.end();
     }
   };
-  turn.sink = postSink;
+  turn.sinks.add(postSink);
 
   /**
    * Journal the frame, then fan it out to the attached sink (if any). The
@@ -2961,7 +2995,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
    */
   const write = (payload: Record<string, unknown>): JournaledFrame => {
     const frame = journal.append(payload);
-    turn.sink?.write(frame.payload);
+    for (const sink of turn.sinks) sink.write(frame.payload);
     return frame;
   };
 
@@ -2977,8 +3011,8 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
   res.on('close', () => {
     postClosed = true;
     clearInterval(heartbeat);
-    if (turn.sink === postSink) turn.sink = null;
-    if (!turn.settled) armGrace(turn);
+    turn.sinks.delete(postSink);
+    armGrace(turn);
   });
 
   /**
@@ -3090,9 +3124,8 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
     clearInterval(heartbeat);
     // End the POST response (a no-op once the client dropped) and any reattached
     // stream, so neither waits for a frame that will never come.
-    if (!postClosed && !res.writableEnded) res.end();
-    turn.sink?.end();
-    turn.sink = null;
+    for (const sink of turn.sinks) sink.end();
+    turn.sinks.clear();
     if (pendingDrainUpdate) {
       const drain = pendingDrainUpdate;
       pendingDrainUpdate = null;
@@ -3132,6 +3165,11 @@ function handleChatStream(req: http.IncomingMessage, res: http.ServerResponse): 
   const fromSeqId = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 
   const turn = activeTurn;
+  const expected = url.searchParams.get('turnId');
+  if (expected && expected !== turn?.journal.turnId) {
+    sendError(res, 409, 'The active turn has changed.');
+    return;
+  }
   if (!turn) {
     writeSseHead(res);
     res.write(`data: ${JSON.stringify({ type: 'sync', activeTurn: null })}\n\n`);
@@ -3167,10 +3205,8 @@ function handleChatStream(req: http.IncomingMessage, res: http.ServerResponse): 
     closed = true;
     clearInterval(heartbeat);
     // Re-dropped while observed: reopen the grace window for another reattach.
-    if (turn.sink === sink) {
-      turn.sink = null;
-      if (!turn.settled) armGrace(turn);
-    }
+    turn.sinks.delete(sink);
+    armGrace(turn);
   });
 
   // Replay the missed tail in order; the journal guarantees a gapless
@@ -3182,10 +3218,8 @@ function handleChatStream(req: http.IncomingMessage, res: http.ServerResponse): 
     return;
   }
 
-  // Attach as the live sink and cancel the grace window: the turn is observed
-  // again. A reattach replaces any previous sink.
   cancelGrace(turn);
-  turn.sink = sink;
+  turn.sinks.add(sink);
 }
 
 // ---------------------------------------------------------------------------

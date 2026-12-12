@@ -8,6 +8,7 @@ export interface SessionHeader {
   type: 'session';
   version: number;
   id: string;
+  kind?: 'main';
   timestamp: string;
   cwd: string;
   title?: string;

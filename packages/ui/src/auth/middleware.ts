@@ -10,11 +10,12 @@
  * Enablement (evaluated per request so an offline `superiu-server pair` is
  * picked up without a restart):
  *
+ *   - `SUPERIU_WEB_AUTH=strict` also authenticates local reverse proxy traffic.
  *   - `SUPERIU_WEB_AUTH=1` forces auth on; `=0` forces it off.
  *   - Otherwise AUTO: on when the bind host is not loopback, or when the pairing
  *     store holds at least one key or code.
  *
- * Trust: when auth is on, a request whose socket peer is loopback
+ * Trust: outside strict mode, a request whose socket peer is loopback
  * (`127.0.0.1` / `::1` / `::ffff:127.0.0.1`) is exempt. `X-Forwarded-For` is
  * never consulted — only the actual peer address counts.
  */
@@ -35,7 +36,7 @@ export const MAX_FAILURES_PER_WINDOW = 20;
 export const COOKIE_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
 /** `'on'`/`'off'` are explicit; `'auto'` derives from host and stored keys. */
-export type AuthMode = 'on' | 'off' | 'auto';
+export type AuthMode = 'on' | 'off' | 'auto' | 'strict';
 
 /** The credential a request presented, once verified. */
 export interface AuthenticatedKey {
@@ -64,6 +65,7 @@ export interface AuthLayerOptions {
 /** Translate `SUPERIU_WEB_AUTH` into a mode. */
 export function authModeFromEnv(raw: string | undefined): AuthMode {
   const value = raw?.trim().toLowerCase();
+  if (value === 'strict') return 'strict';
   if (value === '1' || value === 'true' || value === 'yes') return 'on';
   if (value === '0' || value === 'false' || value === 'no') return 'off';
   return 'auto';
@@ -111,7 +113,7 @@ export function resolveAuthEnabled(
   envValue?: string
 ): boolean {
   const mode = authModeFromEnv(envValue);
-  if (mode === 'on') return true;
+  if (mode === 'on' || mode === 'strict') return true;
   if (mode === 'off') return false;
   return !isLoopbackHost(host) || hasCredentials;
 }
@@ -191,7 +193,7 @@ export class AuthLayer {
 
   /** Whether auth is currently enforced. */
   isEnabled(): boolean {
-    if (this.mode === 'on') return true;
+    if (this.mode === 'on' || this.mode === 'strict') return true;
     if (this.mode === 'off') return false;
     return !isLoopbackHost(this.host) || this.store.hasCredentials();
   }
@@ -220,7 +222,7 @@ export class AuthLayer {
         return true;
       }
 
-      // Pairing management requires a credential (loopback is always trusted).
+      // Strict mode also authenticates pairing management through local proxies.
       if (pathname === '/api/pairing' || pathname.startsWith('/api/pairing/')) {
         const who = this.authenticate(req, res);
         if (!who) return true;
@@ -234,9 +236,6 @@ export class AuthLayer {
     // Static assets, `/readyz` and `/favicon*` are always public.
     if (!pathname.startsWith('/api/') && pathname !== '/dsh' && !pathname.startsWith('/dsh/')) return false;
 
-    // A loopback peer is trusted (desktop remote mode over an SSH tunnel).
-    if (isLoopbackPeer(req)) return false;
-
     const who = this.authenticate(req, res);
     return who === null;
   }
@@ -244,7 +243,7 @@ export class AuthLayer {
   /**
    * Verify the request's credential, applying the failure throttle. On success
    * returns the key and refreshes the cookie; on failure writes 401/429 and
-   * returns `null`. A loopback peer is trusted and needs no credential.
+   * returns `null`. Only non-strict modes trust a loopback peer.
    */
   authenticate(
     req: http.IncomingMessage,
@@ -270,7 +269,7 @@ export class AuthLayer {
   private verifyRequest(
     req: http.IncomingMessage
   ): { key: AuthenticatedKey | null; failureStatus?: 401 | 429 } {
-    if (isLoopbackPeer(req)) {
+    if (this.mode !== 'strict' && isLoopbackPeer(req)) {
       return { key: { id: '', label: 'local', raw: '' } };
     }
 

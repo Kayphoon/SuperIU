@@ -17,7 +17,7 @@
  * kernel reports as the socket peer.
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as net from 'node:net';
@@ -410,6 +410,24 @@ describe('auth enablement', () => {
 // ---------------------------------------------------------------------------
 
 describe('AuthLayer over HTTP', () => {
+  it('requires pairing through a local proxy in strict mode', async () => {
+    vi.stubEnv('SUPERIU_WEB_AUTH', 'strict');
+    try {
+      const server = await startServer({ port: 0, host: '127.0.0.1', workspaceDir: tempDir(),
+        quiet: true, gatewayPath: null, mcpConfigPath: null });
+      servers.push(server);
+      expect((await fetch(`${server.url}/api/status`)).status).toBe(401);
+      expect((await fetch(`${server.url}/api/pairing/code`, { method: 'POST' })).status).toBe(401);
+      const pair = await fetch(`${server.url}/api/pair`, {
+        method: 'POST', body: JSON.stringify({ code: server.mintConnectCode().code })
+      });
+      const headers = { Authorization: `Bearer ${cookieValue(pair, 'superiu_pair')}` };
+      expect((await fetch(`${server.url}/api/status`, { headers })).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('exempts a loopback peer even with auth forced on', async () => {
     const handle = await startAuthServer('127.0.0.1', true);
     expect(handle.pairingEnabled).toBe(true);

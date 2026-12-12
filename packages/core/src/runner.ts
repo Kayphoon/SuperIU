@@ -832,13 +832,17 @@ export class AgentRunner {
   /** Switch to another session by file path, file name, session id, or id prefix. */
   public loadSession(reference: string): SessionManager {
     const workspaceDir = this.config.workspaceDir ?? process.cwd();
-    const resolved = resolveSessionFile(reference, workspaceDir, workspaceDir);
-    if (!resolved) {
-      throw new Error(`Session '${reference}' not found`);
+    let session: SessionManager;
+    if (reference === 'main') {
+      session = SessionManager.openMain(workspaceDir);
+    } else {
+      const resolved = resolveSessionFile(reference, workspaceDir, workspaceDir);
+      if (!resolved) throw new Error(`Session '${reference}' not found`);
+      session = SessionManager.open(resolved);
     }
 
     this.session.close();
-    this.bindSession(SessionManager.open(resolved));
+    this.bindSession(session);
     if (this.session.header.model) {
       this.setModel('main', {
         model: this.session.header.model,
