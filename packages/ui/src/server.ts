@@ -3,8 +3,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { featureCommand } from './features.js';
 import {
   AgentRunner,
+  FeatureEngine,
   DEFAULT_MAIN_MODEL,
   DEFAULT_REASONING_EFFORT,
   DEFAULT_REVIEW_MODEL,
@@ -1071,6 +1073,7 @@ let gatewayRef: GatewayServer | undefined;
 // Created by startServer: importing this module must have no side effects.
 let settings: UiSettings = loadSettings();
 let runner: AgentRunner = null as unknown as AgentRunner;
+let features: FeatureEngine | undefined;
 let activeAuth: AuthLayer | null = null;
 let activeWorkspaceDir = process.cwd();
 /** MCP config path pinned by `startServer`; `undefined` = the manager default. */
@@ -1903,6 +1906,7 @@ async function buildMcpPayload(target: AgentRunner) {
 
 const API_METHODS: Record<string, string[]> = {
   '/api/status': ['GET'],
+  '/api/features': ['POST'],
   '/api/models': ['GET'],
   '/api/models/fetch': ['POST'],
   '/api/model': ['POST'],
@@ -2022,6 +2026,38 @@ async function handleApi(
   if (allowed && !allowed.includes(method)) {
     res.setHeader('Allow', allowed.join(', '));
     sendError(res, 405, `Method not allowed: ${method} ${pathname} (allowed: ${allowed.join(', ')})`);
+    return true;
+  }
+
+  if (pathname === '/api/features') {
+    const check = process.env.SUPERIU_FEATURE_CHECK?.trim();
+    if (!check) {
+      sendError(res, 403, 'Set SUPERIU_FEATURE_CHECK on a trusted server to enable /feature.');
+      return true;
+    }
+    if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '') || req.headers['sec-fetch-site'] === 'cross-site') {
+      sendError(res, 403, 'Expected a same-origin JSON request.');
+      return true;
+    }
+    try {
+      const body = await readJsonBody(req);
+      if (typeof body.command !== 'string' || body.command.length > 8000) throw new Error('Invalid feature command');
+      if (draining) {
+        sendError(res, 503, 'Server is updating.');
+        return true;
+      }
+      if (/^\/feature\s+approve\b/.test(body.command.trim()) && (runner.status !== 'idle' || activeTurnStatus())) {
+        sendError(res, 409, 'Wait for the current conversation before merging.');
+        return true;
+      }
+      features ??= new FeatureEngine(activeWorkspaceDir, {
+        callStep: params => runner.engine.stepCaller.callStep(params)
+      }, check);
+      const result = await featureCommand(features, body.command, body.language === 'en');
+      sendJson(res, 200, { ...result, text: redactSecrets(result.text, result.text.length, resolvedCredentials(runner)) });
+    } catch (err) {
+      sendError(res, 409, redactSecrets(errorMessage(err), 1000, resolvedCredentials(runner)));
+    }
     return true;
   }
 
@@ -3472,6 +3508,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     ? path.resolve(options.settingsFile)
     : path.join(workspaceDir, '.superiu', 'ui-settings.json');
   activeWorkspaceDir = workspaceDir;
+  features = undefined;
+  draining = false;
 
   settings = loadSettings();
   memoryDir = await resolveMemoryDir();
@@ -3676,6 +3714,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     closing ??= new Promise<void>((resolve) => {
       if (activeTurn && !activeTurn.settled) activeTurn.abort();
       resolvePendingApprovals(false);
+      draining = true;
+      const featureClose = features?.close();
       // Close the gateway first so its upgrade listeners stop and every client
       // receives a clean close before the HTTP servers go down.
       const gatewayClose = gateway ? gateway.close() : Promise.resolve();
@@ -3684,9 +3724,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
         // Both listeners must be down before the runner is released; the socket
         // file is removed once they are.
         let remaining = socketServer ? 2 : 1;
-        const onClosed = (): void => {
+        const onClosed = async () => {
           remaining -= 1;
           if (remaining > 0) return;
+          await featureClose;
           if (socketPath) {
             try {
               fs.rmSync(socketPath, { force: true });
@@ -3732,7 +3773,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     // gates `handleChat`; the gateway adds its own in-flight count for turns
     // started over the WebSocket, and `pendingApprovals` covers a turn parked
     // on a human.
-    isIdle: () => runner.status === 'idle' && pendingApprovals.size === 0 && (!gatewayRef || gatewayRef.isIdle()),
+    isIdle: () => !features?.busy && runner.status === 'idle' && pendingApprovals.size === 0 && (!gatewayRef || gatewayRef.isIdle()),
     setDraining: (value: boolean) => {
       draining = value;
       gatewayRef?.setDraining(value);

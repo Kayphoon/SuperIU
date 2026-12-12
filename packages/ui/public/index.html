@@ -9940,8 +9940,72 @@
       // =======================================================================
       // Slash commands
       // =======================================================================
+      let featureRefresh;
+      async function showFeature(command, card) {
+        const session = state.transcriptSessionId;
+        const diff = /^\/feature\s+diff\s/.test(command);
+        if (!diff) clearTimeout(featureRefresh);
+        try {
+          const result = await postJson('/api/features', { command, language: getLanguage?.() });
+          if (session !== state.transcriptSessionId || (card && !card.isConnected)) return;
+          const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
+          const panel = card || el('div', 'siu-turn ' + enterClass());
+          panel.dataset.role = 'content';
+          const header = el('div', 'flex items-center gap-2');
+          header.appendChild(el('strong', '', diff ? tr('feature.diff') : tr('feature.title')));
+          if (result.status) {
+            const badge = el('span', 'siu-badge', result.label);
+            badge.dataset.state = ({ ready: 'pending', merged: 'done', stuck: 'error', cancelled: 'denied' })[result.status] || 'running';
+            header.appendChild(badge);
+          }
+          const body = el('pre', diff ? 'siu-tool-well' : 'siu-tool-well siu-tool-well--block',
+            result.label ? result.text.slice(result.label.length).replace(/^\s*·\s*/, '') : result.text);
+          panel.replaceChildren(header, body);
+          const controls = el('div', 'flex flex-wrap gap-2');
+          const actions = result.actions?.length ? result.actions : diff ? [] : ['/feature new '];
+          const labels = {
+            new: tr('feature.new'), add: tr('feature.add'), diff: tr('feature.diff'),
+            approve: tr('feature.approve'), reject: tr('feature.reject'), cancel: tr('feature.cancel')
+          };
+          for (const action of actions) {
+            const verb = action.split(' ')[1];
+            const button = el('button', 'siu-btn' + (verb === 'approve' ? ' siu-btn--primary' : ''), labels[verb]);
+            button.type = 'button';
+            button.onclick = () => {
+              if (verb === 'diff') return void showFeature(action);
+              if (promptInput.value.trim() || pendingAttachments.length) return toast(tr('feature.draft'), 'error');
+              // The user sends the prepared command explicitly, including a revision-specific approval.
+              promptInput.value = action;
+              promptInput.dispatchEvent(new Event('input'));
+              promptInput.focus();
+            };
+            controls.appendChild(button);
+          }
+          if (actions.length) panel.appendChild(controls);
+          if (!card) {
+            transcript.querySelector('.siu-empty')?.remove();
+            if (!diff) {
+              transcript.querySelector('[data-feature-status]')?.remove();
+              panel.dataset.featureStatus = '';
+            }
+            state.transcriptDirty = true;
+            transcript.appendChild(panel);
+          }
+          if (!card || follow) scrollToBottom(true);
+          if (['planning', 'running', 'verifying'].includes(result.status)) {
+            featureRefresh = setTimeout(() => {
+              if (panel.isConnected) void showFeature('/feature', panel);
+            }, 1500);
+          }
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+
       async function runSlash(command) {
         const [cmd] = command.trim().split(/\s+/);
+
+        if (cmd === '/feature') return showFeature(command);
 
         if (cmd === '/clear') {
           try {
@@ -10056,6 +10120,7 @@
       function slashCommands() {
         return [
           { name: '/status', desc: tr('slash.status.desc') },
+          { name: '/feature', desc: tr('slash.feature.desc') },
           { name: '/clear', desc: tr('slash.clear.desc') },
           { name: '/sessions', desc: tr('slash.sessions.desc') }
         ];
