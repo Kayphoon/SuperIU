@@ -36,6 +36,35 @@ export class FeatureRepository {
     return { branch, base: this.git('rev-parse', 'HEAD').trim() };
   }
 
+  private candidateRef() {
+    return this.git('for-each-ref', '--format=%(objectname)', this.ref).trim();
+  }
+
+  confirmWorktree(base: string, head: string) {
+    if (this.git('status', '--porcelain', '--untracked-files=no')) {
+      throw new Error('Tracked files changed. Review and restore them before continuing.');
+    }
+    const additions = this.git('diff', '--no-renames', '--diff-filter=A', '--name-only', '-z', base, head, '--');
+    if (additions) {
+      const conflict = this.git('--literal-pathspecs', 'ls-files', '--others', '-z', '--', ...additions.split('\0').filter(Boolean)).split('\0')[0];
+      if (conflict) throw new Error(`Untracked file overlaps the candidate: ${conflict}`);
+    }
+  }
+
+  confirm(branch: string, base: string, head: string) {
+    const target = this.target();
+    if (target.branch !== branch || target.base !== base) {
+      throw new Error(`Restore ${branch} at ${base} before continuing.`);
+    }
+    const actual = this.candidateRef();
+    if (actual !== (base === head ? '' : head)) {
+      throw new Error(`Candidate changed. Review ${this.ref} (${actual || 'missing'}) and saved ${head}.`);
+    }
+    if (head !== base && this.git('rev-parse', `${head}^`).trim() !== base) {
+      throw new Error('Candidate has a different parent.');
+    }
+  }
+
   list(head: string) {
     return this.git('ls-tree', '-rz', '--name-only', head).split('\0').filter(allowed).join('\n').slice(0, 24000);
   }
@@ -73,20 +102,21 @@ export class FeatureRepository {
       const name = index(['config', '--default', 'SuperIU', '--get', 'user.name']);
       const email = index(['config', '--default', 'superiu@localhost', '--get', 'user.email']);
       const sha = index(['-c', `user.name=${name}`, '-c', `user.email=${email}`, 'commit-tree', tree, '-p', base, '-m', title]);
-      this.git('update-ref', this.ref, sha);
+      this.git('update-ref', this.ref, sha, head === base ? '' : head);
       return sha;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }
 
-  async check(head: string, command: string, signal: AbortSignal) {
+  async check(head: string, command: string, signal: AbortSignal, beforeRun: (dir: string) => void) {
     const dir = mkdtempSync(join(tmpdir(), 'superiu-check-'));
     try {
       await run('git', ['worktree', 'add', '--detach', dir, head], { cwd: this.cwd });
       try {
         signal.throwIfAborted();
         // Checks run code from the candidate. Only the host can opt in and choose the command.
+        beforeRun(dir);
         const context = new LocalExecutionContext({ workspaceDir: dir });
         const result = await context.executeCommand({
           command, signal, timeoutMs: 300000,
@@ -109,14 +139,11 @@ export class FeatureRepository {
   }
 
   land(branch: string, base: string, head: string) {
-    const target = this.target();
-    if (target.branch !== branch || target.base !== base || this.git('rev-parse', this.ref).trim() !== head) {
-      throw new Error('Branch or candidate changed. Review the new base before restarting.');
-    }
+    this.confirm(branch, base, head);
     this.git('merge', '--ff-only', '--no-overwrite-ignore', head);
   }
 
   release(head: string) {
-    this.git('update-ref', '-d', this.ref, head);
+    if (this.candidateRef() === head) this.git('update-ref', '-d', this.ref, head);
   }
 }

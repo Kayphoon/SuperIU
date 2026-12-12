@@ -1074,6 +1074,12 @@ let gatewayRef: GatewayServer | undefined;
 let settings: UiSettings = loadSettings();
 let runner: AgentRunner = null as unknown as AgentRunner;
 let features: FeatureEngine | undefined;
+function featureEngine(check: string) {
+  return features ??= new FeatureEngine(activeWorkspaceDir, {
+    callStep: params => runner.engine.stepCaller.callStep(params)
+  }, check);
+}
+
 let activeAuth: AuthLayer | null = null;
 let activeWorkspaceDir = process.cwd();
 /** MCP config path pinned by `startServer`; `undefined` = the manager default. */
@@ -2050,10 +2056,7 @@ async function handleApi(
         sendError(res, 409, 'Wait for the current conversation before merging.');
         return true;
       }
-      features ??= new FeatureEngine(activeWorkspaceDir, {
-        callStep: params => runner.engine.stepCaller.callStep(params)
-      }, check);
-      const result = await featureCommand(features, body.command, body.language === 'en');
+      const result = await featureCommand(featureEngine(check), body.command, body.language === 'en');
       sendJson(res, 200, { ...result, text: redactSecrets(result.text, result.text.length, resolvedCredentials(runner)) });
     } catch (err) {
       sendError(res, 409, redactSecrets(errorMessage(err), 1000, resolvedCredentials(runner)));
@@ -3666,6 +3669,16 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     // loopback/tunnel client and a browser client share one gateway.
     if (socketServer) gateway.attachSecondary(socketServer);
     gatewayRef = gateway;
+  }
+
+  // Resume only after the listeners have started successfully, even without a client.
+  const check = process.env.SUPERIU_FEATURE_CHECK?.trim();
+  if (check) {
+    try {
+      featureEngine(check);
+    } catch (err) {
+      console.warn('[server] feature recovery unavailable:', redactSecrets(errorMessage(err)));
+    }
   }
 
   if (!options.quiet) {

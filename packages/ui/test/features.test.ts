@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AiSdkStepAdapter, type StepCallParams } from '@agent/core';
+import { AiSdkStepAdapter, FeatureEngine, type StepCallParams } from '@agent/core';
 import { startServer, type ServerHandle } from '../src/server.js';
 
 let cwd: string;
@@ -90,10 +90,12 @@ it('grow keeps the same Lead history, invalidates old cards and lands one tested
   expect(await session()).toBe(original);
   await server.close();
   server = await boot();
-  expect((await send()).card).toBe(second.card);
+  const restored = await send();
+  expect(restored.card).not.toBe(second.card);
   await send(`/feature approve ${first.card}`, 409);
-  expect((await send(`/feature approve ${second.card}`)).status).toBe('merged');
   await send(`/feature approve ${second.card}`, 409);
+  expect((await send(`/feature approve ${restored.card}`)).status).toBe('merged');
+  await send(`/feature approve ${restored.card}`, 409);
   await send(`/feature cancel ${id}`, 409);
   expect(git('log', '--format=%s')).toBe('grow\ninit');
   expect(git('ls-files', '*.cjs').split('\n')).toEqual(['grow.cjs', 'grow2.cjs', 'grow3.cjs']);
@@ -194,26 +196,109 @@ it('accepts only the first cancellation while a worker is winding down', async (
   expect(git('for-each-ref', 'refs/worktree')).toBe('');
 });
 
-it('preserves an interrupted feature for inspection without replaying work after restart', async () => {
+it('resumes only the unfinished task before planning queued additions, without waiting for a client', async () => {
   const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
-    .mockResolvedValueOnce(reply({ stages: [stage('first'), stage('later')] }))
+    .mockResolvedValueOnce(reply({ stages: [{ name: 'both', todos: [
+      { key: 'first', goal: 'first' }, { key: 'later', goal: 'later', dependsOn: ['first'] }
+    ] }] }))
     .mockResolvedValueOnce(file('first.cjs'))
     .mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
       signal!.addEventListener('abort', () => reject(signal!.reason));
-    }));
+    }))
+    .mockResolvedValueOnce(file('later.cjs'))
+    .mockResolvedValueOnce(reply({ stages: [stage('extra')] }))
+    .mockResolvedValueOnce(file('extra.cjs'));
   const { id } = await send('/feature new interrupt');
   await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(3));
+  await send(`/feature add ${id} extra`);
   await server.close();
   server = await boot();
-  expect((await send()).status).toBe('stuck');
+  await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(6));
+  const calls = spy.mock.calls.map(([p]) => brief(p));
+  expect(calls.map(c => c.task?.key ?? 'plan')).toEqual(['plan', 'first', 'later', 'later', 'plan', 'extra']);
+  expect(calls[3].requests).toEqual(calls[2].requests);
+  expect(calls[4].requests[0].goal).toBe('extra');
+  await waitFor('ready');
   expect((await send(`/feature diff ${id}`)).text).toContain('first.cjs');
-  expect(spy).toHaveBeenCalledTimes(3);
   await send(`/feature cancel ${id}`);
+  await server.close();
+  server = await boot();
+  expect((await send()).status).toBe('cancelled');
+  expect(spy).toHaveBeenCalledTimes(6);
   expect(git('log', '--format=%s')).toBe('init');
 });
 
-it('requires host opt-in, filters the check environment and cancels a running check', async () => {
+it('retains a rejection and the Lead history across an interrupted planning round', async () => {
+  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+    .mockResolvedValueOnce(reply({ stages: [stage('first')] }))
+    .mockResolvedValueOnce(file('first.cjs'))
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(reply({ stages: [stage('docs')] }))
+    .mockResolvedValueOnce(file('notes.md', 'usage'));
+  const { id } = await send('/feature new add');
+  const card = (await waitFor('ready')).card;
+  await send(`/feature reject ${card} add usage`);
+  await server.close();
   vi.stubEnv('SUPERIU_FEATURE_CHECK', '');
+  server = await boot();
+  await send('/feature', 403);
+  expect(spy).toHaveBeenCalledTimes(3);
+  await server.close();
+  vi.stubEnv('SUPERIU_FEATURE_CHECK', 'node --test');
+  server = await boot();
+  await waitFor('ready');
+  expect(spy.mock.calls[3][0].messages).toEqual(spy.mock.calls[2][0].messages);
+  expect(brief(spy.mock.calls[3][0]).repair).toBe('add usage');
+  await send(`/feature approve ${card}`, 409);
+  await send(`/feature cancel ${id}`);
+});
+
+it('blocks a second owner and requires a matching checkout, candidate and check command to resume', async () => {
+  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+    .mockResolvedValueOnce(reply({ stages: [stage('first'), stage('later')] }))
+    .mockResolvedValueOnce(file('first.cjs'))
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(file('later.cjs'));
+  const { id } = await send('/feature new drift');
+  await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(3));
+  expect(() => new FeatureEngine(cwd, { callStep: spy }, 'node --test')).toThrow(/locked/);
+  await server.close();
+  const ref = 'refs/worktree/superiu-feature';
+  const saved = git('rev-parse', ref);
+  git('update-ref', ref, 'HEAD');
+  server = await boot();
+  const paused = await send();
+  expect(paused.status).toBe('stuck');
+  expect(paused.text).toContain('Candidate changed');
+  expect((await send(`/feature diff ${id}`)).text).toContain('first.cjs');
+  const resume = paused.text.match(/\/feature resume \S+ \S+/)![0];
+  await send(resume, 409);
+  git('update-ref', ref, saved);
+  writeFileSync(join(cwd, 'sum.test.js'), 'local');
+  await send(resume, 409);
+  git('restore', 'sum.test.js');
+  writeFileSync(join(cwd, 'first.cjs'), 'untracked');
+  await send(resume, 409);
+  rmSync(join(cwd, 'first.cjs'));
+  await server.close();
+  vi.stubEnv('SUPERIU_FEATURE_CHECK', 'node --version');
+  server = await boot();
+  await send(resume, 409);
+  await server.close();
+  vi.stubEnv('SUPERIU_FEATURE_CHECK', 'node --test');
+  server = await boot();
+  expect(spy).toHaveBeenCalledTimes(3);
+  await send(resume);
+  await send(resume, 409);
+  await waitFor('ready');
+  expect(spy).toHaveBeenCalledTimes(4);
+  await send(`/feature cancel ${id}`);
+});
+
+it('requires host opt-in, filters the check environment and cancels a running check', async () => {
+  await server.close();
+  vi.stubEnv('SUPERIU_FEATURE_CHECK', '');
+  server = await boot();
   await send('/feature new disabled', 403);
   vi.stubEnv('FEATURE_TEST_SECRET', 'host only');
   vi.stubEnv('SUPERIU_FEATURE_CHECK', 'node check.cjs');
@@ -252,6 +337,24 @@ it('limits fan-out to three and refills a slot before the slowest task finishes'
   writeFileSync(join(cwd, 'a.cjs'), 'local');
   await send(`/feature approve ${card}`, 409);
   expect(readFileSync(join(cwd, 'a.cjs'), 'utf8')).toBe('local');
+  await send(`/feature cancel ${id}`);
+});
+
+it('does not let a restarted parallel worker overwrite a completed sibling', async () => {
+  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+    .mockResolvedValueOnce(reply({ stages: [{ name: 'parallel', todos: [
+      { key: 'a', goal: 'a' }, { key: 'b', goal: 'b' }
+    ] }] }))
+    .mockResolvedValueOnce(file('same.md', 'saved'))
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(file('same.md', 'replacement'));
+  const { id } = await send('/feature new parallel');
+  await vi.waitFor(async () => expect((await send()).text).toContain('1/2'));
+  await server.close();
+  server = await boot();
+  expect((await waitFor('stuck')).text).toContain('overlapping');
+  expect((await send(`/feature diff ${id}`)).text).toContain('+saved');
+  expect(spy).toHaveBeenCalledTimes(4);
   await send(`/feature cancel ${id}`);
 });
 

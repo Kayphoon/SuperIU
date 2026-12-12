@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import type { CoreMessage } from 'ai';
 import { z } from 'zod';
 import type { StepModelCaller } from '../loop/types.js';
@@ -23,12 +24,23 @@ const readInstructions = ` To inspect the current committed snapshot before your
 
 type Stage = z.infer<typeof plan>['stages'][number];
 type Request = { goal: string; acceptance: string[] };
+type Checkpoint = {
+  commandHash: string;
+  repairs: number;
+  replans: number;
+  repair?: string;
+  replan?: boolean;
+  planningCount?: number;
+  activeStage?: number;
+  snapshots?: [string, string][];
+  checkDir?: string;
+};
 type Feature = {
   id: string;
   branch: string;
   base: string;
   head: string;
-  status: 'planning' | 'running' | 'verifying' | 'ready' | 'stuck' | 'merged' | 'cancelled';
+  status: 'planning' | 'running' | 'verifying' | 'ready' | 'landing' | 'stuck' | 'merged' | 'cancelled';
   requests: Request[];
   planned: number;
   leadHistory: CoreMessage[];
@@ -36,11 +48,15 @@ type Feature = {
   checks?: { ok: boolean; output: string };
   error?: string;
   card?: string;
+  checkpoint?: Checkpoint;
+  confirmation?: string;
 };
 
 /** One workspace, one foreground-independent feature. Only the service owns this engine. */
 export class FeatureEngine {
   private readonly repo: FeatureRepository;
+  private readonly owner: DatabaseSync;
+  private readonly commandHash: string;
   private feature?: Feature;
   private controller?: AbortController;
   private job?: Promise<void>;
@@ -48,15 +64,90 @@ export class FeatureEngine {
   constructor(workspace: string, private readonly caller: StepModelCaller, private readonly checkCommand: string) {
     if (!checkCommand.trim()) throw new Error('A feature check command is required.');
     this.repo = new FeatureRepository(workspace);
-    if (existsSync(this.repo.stateFile)) {
-      const f: Feature = JSON.parse(readFileSync(this.repo.stateFile, 'utf8'));
-      this.feature = f;
-      if (['running', 'planning', 'verifying'].includes(f.status)) {
-        f.status = 'stuck';
-        f.error = 'Interrupted. Review the diff, then cancel and restart.';
-        this.save(f);
+    this.commandHash = createHash('sha256').update(checkCommand).digest('hex');
+    // One owner per worktree. The OS releases the SQLite write lock even after SIGKILL.
+    this.owner = new DatabaseSync(this.repo.stateFile + '.lock');
+    try {
+      this.owner.exec('BEGIN IMMEDIATE');
+      if (existsSync(this.repo.stateFile)) {
+        this.feature = JSON.parse(readFileSync(this.repo.stateFile, 'utf8')) as Feature;
+        this.recover(this.feature);
       }
+    } catch (err) {
+      this.owner.close();
+      throw err;
     }
+  }
+
+  private recover(f: Feature) {
+    if (f.status === 'stuck') return;
+    if (f.status === 'merged' || f.status === 'cancelled') {
+      if (f.head !== f.base) this.repo.release(f.head);
+      return;
+    }
+    if (!f.checkpoint && (f.status === 'ready' || f.status === 'verifying')) {
+      // A pre-upgrade candidate is usable, but its check command cannot be verified.
+      f.checkpoint = { commandHash: this.commandHash, repairs: 0, replans: 0 };
+      delete f.checks;
+      this.pause(f, 'Previous check command unknown. Inspect the candidate and confirm a fresh check.');
+      return;
+    }
+    if (!f.checkpoint || (f.status === 'running' && f.checkpoint.activeStage === undefined) ||
+        (f.status === 'planning' && f.checkpoint.planningCount === undefined) ||
+        (f.status === 'ready' && !f.checks?.ok)) {
+      // Older runs did not persist repair prompts or the current stage boundary.
+      delete f.card;
+      f.status = 'stuck';
+      f.error = 'Missing recovery checkpoint. Inspect the saved changes before restarting.';
+      this.save(f);
+      return;
+    }
+    if (f.status === 'verifying') {
+      this.pause(f, `Check outcome unknown. Verify the previous process has stopped and inspect side effects. ${f.checkpoint.checkDir ?? ''}`);
+      return;
+    }
+    try {
+      if (f.status === 'landing') {
+        const target = this.repo.target();
+        if (target.branch === f.branch && target.base === f.head) this.merged(f);
+        else this.pause(f, 'Merge interrupted. Inspect the branch before requesting a new decision.');
+        return;
+      }
+      this.confirm(f);
+      this.repo.confirmWorktree(f.base, f.head);
+    } catch (err) {
+      this.pause(f, String(err));
+      return;
+    }
+    if (f.status === 'ready') this.ready(f);
+    else if (f.status === 'planning' || f.status === 'running') this.run(f, f.checkpoint);
+  }
+
+  private confirm(f: Feature) {
+    this.repo.confirm(f.branch, f.base, f.head);
+    if (f.checkpoint?.commandHash !== this.commandHash) throw new Error('Restore the original check command.');
+  }
+
+  private pause(f: Feature, reason: string) {
+    f.status = 'stuck';
+    f.error = reason;
+    delete f.card;
+    f.confirmation = randomUUID().slice(0, 12);
+    this.save(f);
+  }
+
+  resume(id: string, confirmation: string) {
+    const f = this.get(id);
+    if (this.job || f.status !== 'stuck' || !confirmation || confirmation !== f.confirmation || !f.checkpoint) {
+      throw new Error('Expired recovery confirmation. Refresh /feature.');
+    }
+    this.confirm(f);
+    this.repo.confirmWorktree(f.base, f.head);
+    delete f.error;
+    delete f.confirmation;
+    delete f.checkpoint.checkDir;
+    if (f.checks?.ok && f.planned === f.requests.length) this.ready(f);
+    else this.run(f, f.checkpoint);
   }
 
   private save(f: Feature) {
@@ -88,6 +179,7 @@ export class FeatureEngine {
       throw new Error('Finish or cancel the current feature first.');
     }
     const target = this.repo.target();
+    this.repo.confirm(target.branch, target.base, target.base);
     const f: Feature = {
       ...target, head: target.base, id: randomUUID().slice(0, 8), status: 'planning',
       requests: [{ goal: text.parse(goal), acceptance: z.array(text).parse(acceptance) }],
@@ -114,7 +206,19 @@ export class FeatureEngine {
       this.start(f, text.parse(note));
       return;
     }
-    this.repo.land(f.branch, f.base, f.head);
+    delete f.card;
+    f.status = 'landing';
+    this.save(f);
+    try {
+      this.repo.land(f.branch, f.base, f.head);
+    } catch (err) {
+      this.pause(f, String(err));
+      throw err;
+    }
+    this.merged(f);
+  }
+
+  private merged(f: Feature) {
     f.status = 'merged';
     delete f.card;
     this.save(f);
@@ -124,31 +228,37 @@ export class FeatureEngine {
   async cancel(id: string) {
     const f = this.get(id);
     if (['merged', 'cancelled'].includes(f.status)) throw new Error('Feature already closed.');
+    // Persist the intent before waiting for workers. A crash during abort must not restart them.
+    f.status = 'cancelled';
+    delete f.card;
+    delete f.confirmation;
+    this.save(f);
     if (this.controller) {
-      if (this.controller.signal.aborted) throw new Error('Feature cancellation already in progress.');
       this.controller.abort();
       await this.job;
     }
     if (f.head !== f.base) this.repo.release(f.head);
-    f.status = 'cancelled';
-    delete f.card;
-    this.save(f);
   }
 
   async close() {
     this.controller?.abort();
     await this.job;
+    this.owner.close();
   }
 
   private start(f: Feature, repair?: string) {
+    f.checkpoint = { commandHash: this.commandHash, repairs: 0, replans: 0, repair };
+    this.run(f, f.checkpoint);
+  }
+
+  private run(f: Feature, checkpoint: Checkpoint) {
     delete f.card;
     delete f.checks;
-    f.status = 'planning';
-    this.save(f);
     const controller = this.controller = new AbortController();
-    this.job = this.drive(f, controller.signal, repair).catch(err => {
+    this.job = this.drive(f, controller.signal, checkpoint).catch(err => {
+      if (controller.signal.aborted) return;
       f.status = 'stuck';
-      f.error = controller.signal.aborted ? 'Interrupted' : String(err).slice(0, 1500);
+      f.error = String(err).slice(0, 1500);
       controller.abort();
       this.save(f);
     }).finally(() => {
@@ -162,7 +272,15 @@ export class FeatureEngine {
     const messages: CoreMessage[] = [...history, request, { role: 'user', content: this.repo.list(head) }];
     for (let i = 0; i < 6; i++) {
       signal.throwIfAborted();
-      const response = await this.caller.callStep({ system: system + readInstructions, messages, signal });
+      // Some providers never settle their final usage promise when aborted before the first token.
+      let stop!: () => void;
+      const stopped = new Promise<never>((_, reject) => {
+        stop = () => reject(signal.reason);
+        signal.addEventListener('abort', stop, { once: true });
+      });
+      const response = await Promise.race([
+        this.caller.callStep({ system: system + readInstructions, messages, signal }), stopped
+      ]).finally(() => signal.removeEventListener('abort', stop));
       signal.throwIfAborted();
       const raw = response.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
       const result = JSON.parse(raw);
@@ -179,13 +297,16 @@ export class FeatureEngine {
     throw new Error('Too many file requests');
   }
 
-  private async runStage(f: Feature, stage: Feature['stages'][number], signal: AbortSignal) {
+  private async runStage(f: Feature, stage: Feature['stages'][number], signal: AbortSignal, checkpoint: Checkpoint) {
     // Requests added mid-stage must not leak into workers waiting on dependencies.
-    const requests = f.requests.slice();
+    const requests = f.requests.slice(0, f.planned);
     const exploring = stage.kind === 'explore';
     const findings = f.stages.flatMap(s => s.findings ?? []);
+    // Preserve overlap detection when a parallel sibling committed before a restart.
+    const snapshots = new Map(checkpoint.snapshots);
     const launch = async (task: Stage['todos'][number]) => {
-      const head = f.head;
+      const head = snapshots.get(task.key) ?? f.head;
+      snapshots.set(task.key, head);
       const result = await this.ask(head, exploring ? explorer : worker, [],
         { requests, stage: stage.name, task, findings }, signal);
       return { key: task.key, head, result };
@@ -207,23 +328,30 @@ export class FeatureEngine {
         f.head = this.repo.candidate(f.base, f.head, head, f.requests[0].goal, edits.parse(result).files);
       }
       stage.done.push(key);
+      snapshots.delete(key);
+      checkpoint.snapshots = [...snapshots];
       this.save(f);
     }
   }
 
-  private async drive(f: Feature, signal: AbortSignal, repair?: string) {
-    let repairs = 0;
-    let replans = 0;
-    let replan = false;
+  private ready(f: Feature) {
+    f.card = randomUUID().slice(0, 12);
+    f.status = 'ready';
+    this.save(f);
+  }
+
+  private async drive(f: Feature, signal: AbortSignal, checkpoint: Checkpoint) {
     for (;;) {
       signal.throwIfAborted();
-      if (f.planned < f.requests.length || repair || replan) {
+      // A stage in progress takes priority over additions received while it was running.
+      const { repair, replan } = checkpoint;
+      if (checkpoint.activeStage === undefined && (f.planned < f.requests.length || repair || replan)) {
         f.status = 'planning';
         delete f.checks;
+        const count = checkpoint.planningCount ??= f.requests.length;
         this.save(f);
-        const count = f.requests.length;
         const result = await this.ask(f.head, lead, f.leadHistory, {
-          requests: f.requests.slice(f.planned), repair, replan, progress: f.stages
+          requests: f.requests.slice(f.planned, count), repair, replan, progress: f.stages
         }, signal);
         signal.throwIfAborted();
         const { stages } = plan.parse(result);
@@ -236,37 +364,51 @@ export class FeatureEngine {
           f.stages.push({ ...stage, done: [] });
         }
         f.planned = count;
-        repair = undefined;
-        replan = false;
+        delete checkpoint.planningCount;
+        delete checkpoint.repair;
+        delete checkpoint.replan;
         continue;
       }
 
-      const stage = f.stages.find(s => s.done.length < s.todos.length);
-      if (stage) {
+      const index = checkpoint.activeStage ?? f.stages.findIndex(s => s.done.length < s.todos.length);
+      if (index >= 0) {
+        const stage = f.stages[index];
+        checkpoint.activeStage = index;
         f.status = 'running';
         this.save(f);
-        await this.runStage(f, stage, signal);
+        await this.runStage(f, stage, signal, checkpoint);
+        signal.throwIfAborted();
+        delete checkpoint.activeStage;
+        delete checkpoint.snapshots;
         if (stage.kind === 'explore') {
-          if (++replans > 3) throw new Error('Exploration did not converge after three replans.');
-          replan = true;
+          if (++checkpoint.replans > 3) throw new Error('Exploration did not converge after three replans.');
+          checkpoint.replan = true;
         }
         continue;
       }
 
+      try {
+        this.confirm(f);
+      } catch (err) {
+        this.pause(f, String(err));
+        return;
+      }
       f.status = 'verifying';
       this.save(f);
-      f.checks = await this.repo.check(f.head, this.checkCommand, signal);
+      f.checks = await this.repo.check(f.head, this.checkCommand, signal, dir => {
+        checkpoint.checkDir = dir;
+        this.save(f);
+      });
       signal.throwIfAborted();
+      delete checkpoint.checkDir;
       if (!f.checks.ok) {
-        if (++repairs > 3) throw new Error('Checks still failing after three repairs.');
-        repair = `Checks failed. ${f.checks.output}`;
+        if (++checkpoint.repairs > 3) throw new Error('Checks still failing after three repairs.');
+        checkpoint.repair = `Checks failed. ${f.checks.output}`;
         continue;
       }
       if (f.planned < f.requests.length) continue;
       if (!this.repo.diff(f.base, f.head, true)) throw new Error('No changes to approve');
-      f.card = randomUUID().slice(0, 12);
-      f.status = 'ready';
-      this.save(f);
+      this.ready(f);
       return;
     }
   }
