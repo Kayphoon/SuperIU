@@ -9576,6 +9576,9 @@
         const controller = new AbortController();
         state.controller = controller;
         const browserGrant = opts.fromQueue ? null : previewGrant;
+        // Chat can resume, but a delayed click belongs only to the original POST.
+        const browserActions = browserGrant ? new AbortController() : null;
+        const browserSignal = browserActions && AbortSignal.any([controller.signal, browserActions.signal]);
 
         // ── Stream hold-and-reattach ────────────────────────────────────────
         // The server no longer kills a turn when its socket drops: it journals
@@ -9592,13 +9595,16 @@
 
         const handleFrame = (event) => {
           if (event.type === SSE_FRAME_BROWSER) {
-            if (browserGrant && !controller.signal.aborted) void replyToBrowser(event, browserGrant, controller.signal);
+            if (browserSignal && !browserSignal.aborted) void replyToBrowser(event, browserGrant, browserSignal);
             return;
           }
           // A reattach replays from `lastSeqId`, so a frame at or below it is a
           // duplicate: applying it twice would double a bubble's text.
           if (!seqTracker.accept(event)) return;
-          if (event.type === 'done' || event.type === 'error') terminalSeen = true;
+          if (event.type === 'done' || event.type === 'error') {
+            terminalSeen = true;
+            browserActions?.abort();
+          }
           if (event.type === SSE_FRAME_SYNC && event.activeTurn === null) syncIdle = true;
           handle(event);
         };
@@ -9610,6 +9616,10 @@
          */
         const consumeStream = async (response) => {
           const reader = response.body.getReader();
+          if (browserActions && !browserSignal.aborted) {
+            const stop = () => browserActions.abort();
+            void reader.closed.then(stop, stop);
+          }
           const decoder = new TextDecoder();
           let buffer = '';
           for (;;) {

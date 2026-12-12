@@ -222,6 +222,39 @@ describe('Stream hold-and-reattach wiring', () => {
     expect(html).toContain("fetch('/api/chat/stream?fromSeqId=' + seqTracker.lastSeqId");
   });
 
+  it.each(['end', 'drop', 'done', 'error'])('retires pending browser claims on stream %s without cancelling chat recovery', async end => {
+    const start = html.indexOf('const browserGrant = opts.fromQueue');
+    const stop = html.indexOf('// The thin, non-alarming', start);
+    const consume = new Function('controller', 'replyToBrowser', `
+      const opts = {}, previewGrant = 'shared', SSE_FRAME_BROWSER = 'browser';
+      const createSeqTracker = () => ({ accept: () => true }), handle = () => {}, SSE_FRAME_SYNC = 'sync';
+      ${html.slice(start, stop)}
+      return consumeStream;
+    `);
+    const chat = new AbortController();
+    let claim: AbortSignal | undefined;
+    const stream = new TransformStream();
+    const writer = stream.writable.getWriter();
+    const read = consume(chat, (_event: unknown, _grant: string, signal: AbortSignal) => {
+      claim = signal;
+    })(new Response(stream.readable));
+    await writer.write(new TextEncoder().encode('data: {"type":"browser"}\n\n'));
+    expect(claim?.aborted).toBe(false);
+    if (end === 'drop') {
+      await writer.abort(new Error('disconnected'));
+      await expect(read).rejects.toThrow('disconnected');
+    } else {
+      if (end !== 'end') {
+        await writer.write(new TextEncoder().encode(`data: {"type":"${end}"}\n\n`));
+        expect(claim?.aborted).toBe(true);
+      }
+      await writer.close();
+      await read;
+    }
+    expect(claim?.aborted).toBe(true);
+    expect(chat.signal.aborted).toBe(false);
+  });
+
   it('reattaches even when the status probe reports no active turn', () => {
     // The server retains the terminal journal, so a null `activeTurn` does NOT
     // mean "reconcile": the reattach GET is still attempted so the missed
