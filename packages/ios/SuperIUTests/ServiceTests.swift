@@ -14,6 +14,14 @@ struct ServiceTests {
         #expect(throws: ServiceError.link) { try Invitation("https://server.example" + path + "/more") }
     }
 
+    @Test func codeBlocksPreserveIndentationAndStreamingText() {
+        let partial = "说明\n```swift\n  let x = 1\n\n  print(x)"
+        let first: [ReplyBlock] = [.text("说明"), .code("swift", "  let x = 1\n\n  print(x)")]
+        #expect(ReplyBlock.parse(partial) == first)
+        #expect(ReplyBlock.parse(partial + "\n```\n继续\n```\n42\n```") == first + [.text("继续"), .code("", "42")])
+        #expect(ReplyBlock.parse("行内 ```示例``` 不拆分") == [.text("行内 ```示例``` 不拆分")])
+    }
+
     @Test func streamFrames() throws {
         #expect(try Event.parse(": ping") == nil)
         let chunk = try Event.parse(#"data: {"seqId":7,"type":"chunk","text":"第一行\n下一行"}"#)

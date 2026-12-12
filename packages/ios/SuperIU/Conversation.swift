@@ -120,8 +120,17 @@ struct Conversation: View {
                 .background(scheme == .dark ? Color(red: 0.28, green: 0.13, blue: 0.09) : Color(red: 1, green: 0.78, blue: 0.70), in: RoundedRectangle(cornerRadius: 21))
                 .padding(.leading, 34).frame(maxWidth: .infinity, alignment: .trailing).padding(.vertical, 5)
         } else {
-            Text(verbatim: text).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(14).background(scheme.card, in: RoundedRectangle(cornerRadius: 21))
+            let blocks = ReplyBlock.parse(text)
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(blocks.indices, id: \.self) { index in
+                    switch blocks[index] {
+                    case .text(let body):
+                        Text(verbatim: body).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    case .code(let language, let code):
+                        CodeCard(language: language, code: code)
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(14).background(scheme.card, in: RoundedRectangle(cornerRadius: 21))
         }
     }
 
@@ -137,5 +146,70 @@ struct Conversation: View {
                     .disabled(event.arguments == nil)
             }.disabled(workspace.deciding || !workspace.online)
         }.padding(16).background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+enum ReplyBlock: Equatable {
+    case text(String), code(String, String)
+
+    static func parse(_ reply: String) -> [Self] {
+        guard reply.contains("```") else { return [.text(reply)] }
+        var result: [Self] = []
+        var lines: [Substring] = []
+        var language: String?
+        func flush() {
+            let body = lines.joined(separator: "\n")
+            if let language { result.append(.code(language, body)) }
+            else if !body.isEmpty { result.append(.text(body)) }
+            lines.removeAll(keepingCapacity: true)
+        }
+        for line in reply.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if language == nil, trimmed.hasPrefix("```"), !trimmed.dropFirst(3).contains("`") {
+                flush()
+                language = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
+            } else if language != nil, trimmed == "```" {
+                flush()
+                language = nil
+            } else { lines.append(line) }
+        }
+        flush()
+        return result
+    }
+}
+
+private struct CodeCard: View {
+    let language: String
+    let code: String
+    @State private var expanded = false
+    @State private var copied = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(language.isEmpty ? "代码" : language).font(.caption).lineLimit(1)
+                Spacer()
+                Button {
+                    #if os(iOS)
+                    UIPasteboard.general.string = code
+                    #else
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    #endif
+                    copied = true
+                } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 44, height: 44) }
+                    .accessibilityLabel(copied ? "已复制" : "复制代码")
+                    .task(id: copied) {
+                        if copied { try? await Task.sleep(for: .seconds(2)); copied = false }
+                    }
+                Button { expanded.toggle() } label: {
+                    Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").frame(width: 44, height: 44)
+                }.accessibilityLabel(expanded ? "收起代码" : "换行显示全部代码")
+            }.foregroundStyle(.secondary)
+            let snippet = Text(verbatim: code).font(.footnote.monospaced()).textSelection(.enabled).lineSpacing(4)
+            if expanded { snippet.fixedSize(horizontal: false, vertical: true) }
+            else { ScrollView(.horizontal) { snippet } }
+        }.padding(.horizontal, 12).padding(.bottom, 14).background(scheme.canvas, in: RoundedRectangle(cornerRadius: 14))
     }
 }
