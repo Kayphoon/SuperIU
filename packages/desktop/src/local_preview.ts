@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { WebContentsView, type BrowserWindow } from 'electron';
-import { PICKER_CHANNEL, PREVIEW_CHANNEL, type PreviewCommand, type PreviewState } from './ipc.js';
+import { startPreviewRelay } from '@agent/ui';
+import type { BrowserAction } from '@agent/core';
+import { browserAction } from './browser_action.js';
+import { BROWSER_CHANNEL, PICKER_CHANNEL, PREVIEW_CHANNEL, type PreviewCommand, type PreviewState } from './ipc.js';
 import { previewElement } from './preview_element.js';
 import { allowsPreviewRequest, previewUrl } from './preview_url.js';
 
-function createPreview(target: URL): WebContentsView {
+function createPreview(target: URL, secret?: string): WebContentsView {
   // A non-persistent partition keeps cookies, storage and workers out of the console session.
   const view = new WebContentsView({
     webPreferences: {
@@ -23,6 +26,10 @@ function createPreview(target: URL): WebContentsView {
   session.setPermissionCheckHandler(() => false);
   session.setPermissionRequestHandler((_page, _permission, respond) => respond(false));
   session.on('will-download', (event) => event.preventDefault());
+  if (secret) session.webRequest.onBeforeSendHeaders(({ url, requestHeaders }, respond) => {
+    if (allowsPreviewRequest(target, url)) requestHeaders['X-SuperIU-View'] = secret;
+    respond({ requestHeaders });
+  });
   session.webRequest.onBeforeRequest(({ url, resourceType }, respond) => {
     const inline = resourceType !== 'mainFrame' && /^(data|blob):/.test(url);
     respond({ cancel: !inline && !allowsPreviewRequest(target, url) });
@@ -37,12 +44,17 @@ function createPreview(target: URL): WebContentsView {
   return view;
 }
 
-export function attachLocalPreview(win: BrowserWindow, localPort: () => number | undefined): void {
+export function attachLocalPreview(
+  win: BrowserWindow, localPort: () => number | undefined, directService: () => string | null
+): void {
   const host = win.webContents;
   let view: WebContentsView | undefined;
   let bounds: Electron.Rectangle | null = null;
   let ready = false;
   let picking = false;
+  let grant: string | null = null;
+  let generation = 0;
+  let relay: Awaited<ReturnType<typeof startPreviewRelay>> | undefined;
 
   function setPicking(enabled: boolean): void {
     if (!view || !ready || picking === enabled) return;
@@ -67,6 +79,10 @@ export function attachLocalPreview(win: BrowserWindow, localPort: () => number |
   }
 
   function close(): void {
+    generation++;
+    grant = null;
+    relay?.close();
+    relay = undefined;
     if (!view) return;
     const previous = view;
     view = undefined;
@@ -80,11 +96,39 @@ export function attachLocalPreview(win: BrowserWindow, localPort: () => number |
     if (!host.isDestroyed()) host.send(PREVIEW_CHANNEL, state);
   }
 
-  function open(raw: string): void {
-    const target = previewUrl(raw, host.getURL(), localPort());
+  async function open(raw: string, remote: boolean): Promise<void> {
+    const service = new URL(host.getURL());
+    const address = previewUrl(raw, service.href, remote ? undefined : localPort());
     close();
-    if (!target) return report({ status: 'invalid' });
-    const current = createPreview(target);
+    if (!address) return report({ status: remote ? 'remoteInvalid' : 'invalid' });
+    report({ status: 'loading' });
+    if (remote) {
+      if (address.protocol !== 'http:' || Number(address.port) < 1024) return report({ status: 'remoteInvalid' });
+      const paired = directService();
+      if (!paired || new URL(paired).origin !== service.origin ||
+        (service.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(service.hostname))) {
+        return report({ status: 'pair' });
+      }
+      const attempt = generation;
+      try {
+        const cookies = await host.session.cookies.get({ url: service.origin, name: 'superiu_pair', httpOnly: true });
+        if (generation !== attempt) return;
+        if (!cookies[0]) return report({ status: 'pair' });
+        const pending = await startPreviewRelay(service, address, cookies[0].value);
+        if (generation !== attempt) return pending.close();
+        relay = pending;
+      } catch {
+        if (generation === attempt) report({ status: 'remoteFailed' });
+        return;
+      }
+    }
+    const target = relay?.url ?? address;
+    const displayUrl = (rawUrl: string) => {
+      const url = new URL(rawUrl);
+      url.host = address.host;
+      return url.href;
+    };
+    const current = createPreview(target, relay?.secret);
     view = current;
     const page = current.webContents;
     win.contentView.addChildView(current);
@@ -103,7 +147,7 @@ export function attachLocalPreview(win: BrowserWindow, localPort: () => number |
     const failed = () => {
       if (view !== current) return;
       close();
-      report({ status: 'failed' });
+      report({ status: remote ? 'remoteFailed' : 'failed' });
     };
     page.on('render-process-gone', failed);
     page.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
@@ -113,20 +157,28 @@ export function attachLocalPreview(win: BrowserWindow, localPort: () => number |
       if (view !== current) return;
       ready = true;
       layout();
-      report({ status: 'ready', url: page.getURL() });
+      report({ status: 'ready', url: displayUrl(page.getURL()) });
     });
     page.on('did-navigate-in-page', (_event, url, mainFrame) => {
-      if (mainFrame && view === current) report({ status: 'ready', url });
+      if (mainFrame && view === current) report({ status: 'ready', url: displayUrl(url) });
     });
-    report({ status: 'loading' });
     void page.loadURL(target.href).catch(failed);
   }
+
+  host.ipc.handle(BROWSER_CHANNEL, async (event, token: string, action: BrowserAction) => {
+    if (event.senderFrame !== host.mainFrame || !grant || token !== grant || !view || !ready || !bounds || picking) {
+      return 'Preview not shared or user is inspecting the page.';
+    }
+    if (view.webContents.isLoadingMainFrame()) return 'Preview is loading.';
+    return browserAction(view.webContents, action);
+  });
 
   // Only the chat window can issue commands. The child can only answer a pending pick.
   host.ipc.on(PREVIEW_CHANNEL, (event, command: PreviewCommand) => {
     if (event.senderFrame !== host.mainFrame || !command) return;
     switch (command.action) {
-      case 'open': return open(command.url);
+      case 'open': return void open(command.url, command.remote === true);
+      case 'share': grant = ready ? command.grant : null; return;
       case 'pick': return setPicking(command.enabled === true);
       case 'reload': return view?.webContents.reload();
       case 'close': return close();

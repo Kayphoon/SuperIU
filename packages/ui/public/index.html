@@ -1032,6 +1032,7 @@
       }
       .siu-preview {
         display: flex;
+        container-type: inline-size;
         flex-direction: column;
         flex: 1.15;
         min-width: 0;
@@ -1074,6 +1075,30 @@
         line-height: 1.7;
         text-wrap: balance;
       }
+      #preview-source {
+        height: 28px;
+        padding-inline: 6px;
+        border: 1px solid var(--siu-border);
+        border-radius: var(--siu-radius-md);
+        font-size: 12px;
+        color: var(--siu-text-primary);
+        background: var(--siu-bg-inset);
+        cursor: pointer;
+      }
+      @container (max-width: 480px) {
+        .siu-preview-bar:has(#preview-share:not([hidden])) {
+          display: grid;
+          grid-template-columns: auto 1fr auto auto;
+        }
+        #preview-pick { grid-area: 2 / 1; justify-self: center; }
+        #preview-reload { grid-area: 2 / 2; }
+        #preview-share { grid-area: 2 / 3 / 3 / 5; }
+      }
+      #preview-share {
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      #preview-share[aria-pressed='true'],
       #preview-pick[aria-pressed='true'] {
         color: var(--siu-accent);
         background: var(--siu-accent-weak);
@@ -5449,6 +5474,10 @@
         </main>
         <aside id="local-preview" class="siu-preview" data-i18n-aria-label="preview.title" hidden>
           <form id="preview-form" class="siu-preview-bar">
+            <select id="preview-source" data-i18n-aria-label="preview.source" hidden>
+              <option value="local" data-i18n="preview.local">本机</option>
+              <option value="remote" data-i18n="preview.remote">VPS</option>
+            </select>
             <button type="button" id="preview-pick" class="siu-btn-icon" aria-pressed="false" data-i18n-title="preview.pick" data-i18n-aria-label="preview.pick" hidden>
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
                 <path d="M10 4H4v6m10-6h6v6M4 14v6h6M11 11l4 11 2-5 5-2z"/>
@@ -5462,6 +5491,7 @@
             </button>
             <input id="preview-address" data-i18n-aria-label="preview.address" data-i18n-placeholder="preview.example" spellcheck="false" autocomplete="off" required />
             <button id="preview-open" class="siu-btn siu-btn--accent" data-i18n="preview.open">打开</button>
+            <button type="button" id="preview-share" class="siu-btn" aria-pressed="false" data-i18n="preview.share" data-i18n-title="preview.shareHint" hidden></button>
             <button type="button" id="preview-close" class="siu-btn-icon" data-i18n-title="preview.close" data-i18n-aria-label="preview.close">
               <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M6 18 18 6"/>
@@ -6526,7 +6556,7 @@
     <script type="module" src="/i18n.js"></script>
     <script type="module" src="/notifications.js"></script>
     <script type="module">
-      import { clearPreviewReference, takePreviewReference } from '/local-preview.js';
+      import { clearPreviewReference, previewGrant, replyToBrowser, takePreviewReference } from '/local-preview.js';
 
       const Notifications = window.SuperIUNotifications;
       if (!Notifications) console.warn('notifications.js unavailable — desktop alerts disabled');
@@ -6900,6 +6930,7 @@
       // possible copy; a protocol token is data, and this is its one definition.
       const SSE_FRAME_SYNC = 'sync';
       const SSE_TURN_HEADER = 'X-SuperIU-Turn-Id';
+      const SSE_FRAME_BROWSER = 'browser';
 
       /**
        * Named results for the stream state machines. The values are internal
@@ -8016,6 +8047,7 @@
       // Inline SVG set
       // =======================================================================
       const ICONS = {
+        browser: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M5 6.5h1M8 6.5h1"/>',
         bash: '<polyline points="4 17 10 12 4 7"/><line x1="12" y1="19" x2="20" y2="19"/>',
         read_file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
         write_file: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
@@ -8206,6 +8238,7 @@
       }
 
       function toolActionVerb(name) {
+        if (name === SSE_FRAME_BROWSER) return tr('preview.title');
         if (name === 'bash') return tr('transcript.action.exec');
         if (name === 'read_file') return tr('transcript.action.read');
         if (name === 'write_file' || name === 'edit_file') return tr('transcript.action.write');
@@ -8218,6 +8251,7 @@
       }
 
       function toolIntentTitle(name, args) {
+        if (name === SSE_FRAME_BROWSER && args?.action) return tr(`preview.action.${args.action}`);
         if (args && typeof args.description === 'string' && args.description.trim()) {
           return args.description.trim();
         }
@@ -9547,6 +9581,7 @@
 
         const controller = new AbortController();
         state.controller = controller;
+        const browserGrant = opts.fromQueue ? null : previewGrant;
 
         // ── Stream hold-and-reattach ────────────────────────────────────────
         // The server no longer kills a turn when its socket drops: it journals
@@ -9562,6 +9597,10 @@
         let syncIdle = false;
 
         const handleFrame = (event) => {
+          if (event.type === SSE_FRAME_BROWSER) {
+            if (browserGrant && !controller.signal.aborted) void replyToBrowser(event, browserGrant);
+            return;
+          }
           // A reattach replays from `lastSeqId`, so a frame at or below it is a
           // duplicate: applying it twice would double a bubble's text.
           if (!seqTracker.accept(event)) return;
@@ -9675,6 +9714,7 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 prompt: text,
+                browser: browserGrant ? true : undefined,
                 expectedSessionId: state.transcriptSessionId,
                 model: $('model-select').value || undefined,
                 attachments: promptAttachments.length > 0 ? promptAttachments.map((a) => ({

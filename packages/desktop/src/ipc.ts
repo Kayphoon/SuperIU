@@ -7,6 +7,7 @@
  * exposed on `window.superiuDesktop` by `preload.ts`.
  */
 import type { NativeCaptureSettings, NativeCaptureState } from './native_capture_settings.js';
+import type { BrowserAction } from '@agent/core';
 
 /** Main → renderer: a native menu item asked the SPA to do something. */
 export const MENU_CHANNEL = 'superiu:menu';
@@ -19,6 +20,7 @@ export const MENU_CHANNEL = 'superiu:menu';
 export const THEME_CHANNEL = 'superiu:theme';
 
 export const PREVIEW_CHANNEL = 'superiu:local-preview';
+export const BROWSER_CHANNEL = 'superiu:browser';
 export const PICKER_CHANNEL = 'superiu:preview-picker';
 export interface PreviewElement {
   tag: string;
@@ -28,14 +30,15 @@ export interface PreviewElement {
   source?: string;
 }
 export type PreviewCommand =
-  | { action: 'open'; url: string }
+  | { action: 'open'; url: string; remote?: boolean }
+  | { action: 'share'; grant: string | null }
   | { action: 'pick'; enabled: boolean }
   | { action: 'layout'; bounds: Electron.Rectangle | null }
   | { action: 'reload' | 'close' };
 export type PreviewState =
   | { status: 'ready'; url: string }
   | { status: 'picked'; element: PreviewElement | null }
-  | { status: 'invalid' | 'failed' | 'loading' };
+  | { status: 'invalid' | 'failed' | 'loading' | 'pair' | 'remoteFailed' | 'remoteInvalid' };
 
 /** Renderer → main: window-level chrome requests (badge, notification, quit). */
 export const INVOKE = {
@@ -150,6 +153,7 @@ export interface SuperiuDesktopBridge {
   readonly isDesktop: true;
   readonly platform: NodeJS.Platform;
   localPreview(command: PreviewCommand): void;
+  browserAction(grant: string, action: BrowserAction): Promise<string>;
   onLocalPreview(callback: (state: PreviewState) => void): void;
   onMenu(callback: (payload: MenuPayload) => void): () => void;
   /**

@@ -16,6 +16,7 @@ import {
   parseReasoningEffort,
   resolveMemoryDir,
   supportsReasoningEffort,
+  type BrowserDriver,
   type ContextMessage,
   type EmotionState,
   type McpServerConfig,
@@ -34,6 +35,8 @@ import { GatewayServer, DeviceRegistry, EventHub } from './gateway/index.js';
 import type { GatewayRunner } from './gateway/index.js';
 import { DshManager } from './dsh.js';
 import { DshProxy, isDshPath } from './dsh_proxy.js';
+import { PreviewProxy } from './preview_proxy.js';
+export { startPreviewRelay } from './preview_proxy.js';
 
 // Re-export the gateway surface so `@agent/ui` is the single import a host needs
 // to boot both the web shell and the WebSocket gateway.
@@ -1914,6 +1917,7 @@ const API_METHODS: Record<string, string[]> = {
   '/api/mcp/raw': ['POST'],
   '/api/mcp/delete': ['POST'],
   '/api/upload': ['POST'],
+  '/api/browser/result': ['POST'],
   '/api/chat': ['POST'],
   '/api/chat/stream': ['GET']
 };
@@ -2437,6 +2441,18 @@ async function handleApi(
     return true;
   }
 
+  if (pathname === '/api/browser/result' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const pending = activeTurn?.browserRequest;
+    if (!pending || pending.id !== body.id || typeof body.result !== 'string' || body.result.length > 10_000) {
+      sendError(res, 400, 'Invalid or expired browser result');
+    } else {
+      pending.finish(body.result);
+      sendJson(res, 200, { ok: true });
+    }
+    return true;
+  }
+
   if (pathname === '/api/approve' && method === 'POST') {
     let body: Record<string, unknown>;
     try {
@@ -2844,6 +2860,7 @@ interface TurnSink {
  */
 interface ActiveTurn {
   journal: EventJournal;
+  browserRequest?: { id: string; finish(result?: string): void };
   /** Desktop, terminal and phone can all observe the same turn. */
   sinks: Set<TurnSink>;
   /** Armed when no sink is attached; fires `abort` if none reattaches in time. */
@@ -3023,6 +3040,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
   // can still answer them.
   res.on('close', () => {
     postClosed = true;
+    turn.browserRequest?.finish();
     clearInterval(heartbeat);
     turn.sinks.delete(postSink);
     armGrace(turn);
@@ -3038,6 +3056,27 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
   approvalWaits.clear();
   approvalStartedAt.clear();
   approvalToolNames.clear();
+
+  // Send once to the originating POST only. Replaying a click to a reattached
+  // stream or another device would repeat a side effect in the wrong window.
+  const browser: BrowserDriver | undefined = body.browser === true ? async (action, signal) => {
+    if (postClosed || signal?.aborted) throw new Error('Preview disconnected');
+    return new Promise<string>((resolve, reject) => {
+      const id = crypto.randomUUID();
+      const cancel = () => finish();
+      const timer = setTimeout(cancel, 15_000);
+      function finish(result?: string) {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+        delete turn.browserRequest;
+        if (result === undefined) reject(new Error('Browser disconnected or timed out. Check state before retrying.'));
+        else resolve(result);
+      }
+      turn.browserRequest = { id, finish };
+      signal?.addEventListener('abort', cancel, { once: true });
+      postSink.write({ type: 'browser', id, action });
+    });
+  } : undefined;
 
   const runTurn = (
     target: AgentRunner,
@@ -3084,6 +3123,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
       }
     };
     return target.run(turnPrompt, callbacks, {
+      browser,
       ...(modelOverride ? { model: modelOverride } : {}),
       ...(attachments && attachments.length > 0 ? { attachments } : {})
     });
@@ -3461,6 +3501,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
 
     void (async () => {
       try {
+        if (preview.handle(req, res)) return;
         if (await auth.handle(req, res, url)) return;
         if (isDshPath(pathname)) {
           dshProxy.handle(req, res, url);
@@ -3502,6 +3543,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     });
   });
 
+  const preview = new PreviewProxy(auth, listening);
+  preview.attach(server);
+
   // Second listener for dual mode. A failure here must not leave the TCP
   // listener holding the port, so tear it down before surfacing the error.
   let socketServer: http.Server | undefined;
@@ -3522,6 +3566,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
       throw err;
     }
     socketServer = secondary;
+    preview.attach(secondary);
   }
 
   if (socketPath) secureSocketPath(socketPath);
@@ -3610,6 +3655,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
       // Close the gateway first so its upgrade listeners stop and every client
       // receives a clean close before the HTTP servers go down.
       const gatewayClose = gateway ? gateway.close() : Promise.resolve();
+      preview.close();
       dshProxy.close();
       void Promise.all([gatewayClose, dshManager.close()]).then(() => {
         // Both listeners must be down before the runner is released; the socket

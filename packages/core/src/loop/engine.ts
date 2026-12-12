@@ -1,4 +1,5 @@
 import type { SessionManager } from '../session/manager.js';
+import { createBrowserTool } from '../tools/browser.js';
 import type { ContextAssembler } from '../context/assembler.js';
 import type { ContextCompactor } from '../context/compactor.js';
 import type { ToolCallItem, ToolResultItem } from '../context/types.js';
@@ -131,6 +132,7 @@ export class AgentLoopEngine {
     options: LoopExecutionOptions = {}
   ): Promise<AgentLoopRunResult> {
     const signal = options.signal;
+    const tools = options.browser ? { ...this.tools, browser: createBrowserTool(options.browser, signal) } : this.tools;
     const callbacks = options.callbacks || {};
     const maxSteps = options.maxSteps ?? Infinity;
     const sessionId = this.session.getSessionId();
@@ -174,7 +176,7 @@ export class AgentLoopEngine {
         stepResult = await turnStepCaller.callStep({
           system: assembled.systemPrompt,
           messages: assembled.coreMessages,
-          tools: this.tools as unknown as Record<string, unknown>,
+          tools,
           signal,
           onChunk: (chunk) => callbacks.onChunk?.(chunk),
           onReasoning: (chunk) => callbacks.onReasoning?.(chunk),
@@ -322,7 +324,7 @@ export class AgentLoopEngine {
           // Approved: fall through and execute the tool as requested.
         }
 
-        const record = await this.executeTool(toolCall, assembled.coreMessages);
+        const record = await this.executeTool(toolCall, assembled.coreMessages, tools);
         toolResults.push({
           toolCallId: record.toolCallId,
           name: record.name,
@@ -381,13 +383,14 @@ export class AgentLoopEngine {
   /** Execute exactly one tool call, timing it and converting failures into feedback. */
   public async executeTool(
     toolCall: ToolCallItem,
-    messages: unknown[] = []
+    messages: unknown[] = [],
+    tools = this.tools
   ): Promise<ToolExecutionRecord> {
     const startedAt = Date.now();
-    const tool = this.tools[toolCall.name];
+    const tool = tools[toolCall.name];
 
     if (!tool) {
-      const available = Object.keys(this.tools).join(', ') || 'none';
+      const available = Object.keys(tools).join(', ') || 'none';
       return {
         toolCallId: toolCall.id,
         name: toolCall.name,

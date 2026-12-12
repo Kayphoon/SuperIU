@@ -3,6 +3,7 @@ import type { ToolCallItem } from '../context/types.js';
 import type { MessageAttachment } from '../session/types.js';
 import type { PermissionGate } from '../review/types.js';
 import type { ModelRoute } from '../model/router.js';
+import type { BrowserDriver } from '../tools/browser.js';
 
 export interface StepCallParams {
   system: string;
@@ -64,4 +65,6 @@ export interface LoopExecutionOptions {
   modelRoute?: Partial<ModelRoute>;
   /** Optional image attachments for the user turn. */
   attachments?: MessageAttachment[];
+  /** Only the initiating desktop can lend a preview for this turn. */
+  browser?: BrowserDriver;
 }

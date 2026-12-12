@@ -121,6 +121,29 @@ describe('Seamless reconnection (chat turn journal)', () => {
     });
   }
 
+  it('only delivers a browser action to the originating POST, and accepts its reply once', async () => {
+    const spy = vi.spyOn(AgentRunner.prototype, 'run').mockImplementation(async (_, __, options) =>
+      options?.browser ? options.browser({ action: 'click', ref: 'control-2' }) : 'no browser');
+    await boot(10_000);
+    const post = (route: string, body: object) => fetch(`${handle!.url}/api/${route}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const chat = await post('chat', { prompt: 'click', browser: true });
+    const frames: SseFrame[] = [];
+    const reading = readSse(chat, frame => { frames.push(frame); });
+    await vi.waitFor(() => expect(frames[0]?.type).toBe('browser'));
+    const reply = { id: frames[0].id, result: 'clicked once' };
+    expect((await post('browser/result', { ...reply, id: 'wrong' })).status).toBe(400);
+    expect((await post('browser/result', reply)).status).toBe(200);
+    await reading;
+    expect(frames.at(-1)).toMatchObject({ type: 'done', finalText: 'clicked once', seqId: 1 });
+    expect((await post('browser/result', reply)).status).toBe(400);
+    const replay = await fetch(`${handle!.url}/api/chat/stream?fromSeqId=0`);
+    expect(await replay.text()).not.toContain(String(reply.id));
+    expect(await (await startChat()).text()).toContain('no browser');
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
   it('stamps strictly increasing seqId from 1 and reports the active turn', async () => {
     const parked = parkRun();
     await boot(10_000);

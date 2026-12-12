@@ -1,8 +1,36 @@
 import { t } from './i18n.js';
 
 const reference = document.getElementById('preview-reference');
+const share = document.getElementById('preview-share');
+export let previewGrant = null;
+
+function setSharing(enabled) {
+  if (enabled === Boolean(previewGrant)) return;
+  previewGrant = enabled ? crypto.randomUUID() : null;
+  share.setAttribute('aria-pressed', String(enabled));
+  share.dataset.i18n = enabled ? 'preview.stop' : 'preview.share';
+  share.textContent = t(share.dataset.i18n);
+  window.superiuDesktop.localPreview({ action: 'share', grant: previewGrant });
+}
+
+export async function replyToBrowser({ id, action }, grant) {
+  let result = 'Preview sharing stopped.';
+  if (grant === previewGrant) {
+    result = await window.superiuDesktop.browserAction(grant, action).catch(() => 'Page changed. Take a new snapshot.');
+    if (grant !== previewGrant) result = 'Preview sharing stopped.';
+  }
+  // A lost reply must never cause the page action to run twice.
+  await fetch('/api/browser/result', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, result })
+  }).catch(() => console.warn('Browser result delivery failed'));
+}
 
 export function clearPreviewReference() {
+  setSharing(false);
+  removeReference();
+}
+
+function removeReference() {
   reference.hidden = true;
   reference.removeAttribute('title');
   document.getElementById('preview-reference-label').textContent = '';
@@ -12,7 +40,7 @@ export function clearPreviewReference() {
 export function takePreviewReference() {
   if (reference.hidden) return '';
   const context = `\n\n${t('preview.context')}\n${reference.title}`;
-  clearPreviewReference();
+  removeReference();
   return context;
 }
 
@@ -26,11 +54,22 @@ function setupPreview(desktop) {
   const pick = document.getElementById('preview-pick');
   const picking = document.getElementById('preview-picking');
   const prompt = document.getElementById('prompt');
+  const source = document.getElementById('preview-source');
+  source.hidden = !desktop.browserAction;
+  source.addEventListener('change', () => {
+    desktop.localPreview({ action: 'close' });
+    showState({ status: 'idle' });
+    address.focus();
+    address.select();
+  });
+  share.addEventListener('click', () => setSharing(!previewGrant));
 
   function setPicking(enabled) {
     picking.hidden = !enabled;
     pick.setAttribute('aria-pressed', String(enabled));
     address.hidden = enabled;
+    source.hidden = enabled || !desktop.browserAction;
+    share.hidden = enabled || pick.hidden || !desktop.browserAction;
     reload.hidden = enabled || pick.hidden;
     document.getElementById('preview-open').hidden = enabled;
     desktop.localPreview({ action: 'pick', enabled });
@@ -43,7 +82,7 @@ function setupPreview(desktop) {
     setPicking(false);
   }, true);
   document.getElementById('preview-remove').addEventListener('click', () => {
-    clearPreviewReference();
+    removeReference();
     prompt.focus();
   });
 
@@ -77,11 +116,14 @@ function setupPreview(desktop) {
       return;
     }
     pick.hidden = reload.hidden = status !== 'ready';
+    share.hidden = pick.hidden || !desktop.browserAction;
     if (status === 'ready') {
       address.value = url;
       hint.hidden = true;
     } else {
+      setSharing(false);
       hint.hidden = false;
+      if (status === 'idle' && source.value === 'remote') status = 'remoteIdle';
       hint.dataset.i18n = `preview.${status}`;
       hint.textContent = t(hint.dataset.i18n);
     }
@@ -93,6 +135,7 @@ function setupPreview(desktop) {
     toggle.setAttribute('aria-expanded', String(!panel.hidden));
     toggle.classList.toggle('siu-btn--accent', !panel.hidden);
     if (panel.hidden) {
+      setSharing(false);
       if (!picking.hidden) setPicking(false);
       desktop.localPreview({ action: 'close' });
       toggle.focus();
@@ -107,7 +150,8 @@ function setupPreview(desktop) {
   document.getElementById('preview-form').addEventListener('submit', (event) => {
     event.preventDefault();
     layout();
-    desktop.localPreview({ action: 'open', url: address.value });
+    setSharing(false);
+    desktop.localPreview({ action: 'open', url: address.value, remote: source.value === 'remote' });
   });
 }
 

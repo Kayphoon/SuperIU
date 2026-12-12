@@ -36,6 +36,7 @@ import type { NativeCaptureSettings, NativeCaptureState } from './native_capture
 // declared in the shared contract. Change one side without the other → TS error.
 const MENU_CHANNEL: typeof import('./ipc.js').MENU_CHANNEL = 'superiu:menu';
 const PREVIEW_CHANNEL: typeof import('./ipc.js').PREVIEW_CHANNEL = 'superiu:local-preview';
+const BROWSER_CHANNEL: typeof import('./ipc.js').BROWSER_CHANNEL = 'superiu:browser';
 const THEME_CHANNEL: typeof import('./ipc.js').THEME_CHANNEL = 'superiu:theme';
 const SET_BADGE_COUNT: typeof import('./ipc.js').INVOKE.setBadgeCount = 'superiu:set-badge-count';
 const SHOW_NOTIFICATION: typeof import('./ipc.js').INVOKE.showNotification =
@@ -82,6 +83,9 @@ const bridge: SuperiuDesktopBridge = {
 
   localPreview(command: PreviewCommand) {
     ipcRenderer.send(PREVIEW_CHANNEL, command);
+  },
+  browserAction(grant, action) {
+    return ipcRenderer.invoke(BROWSER_CHANNEL, grant, action);
   },
   onLocalPreview(callback: (state: PreviewState) => void) {
     ipcRenderer.on(PREVIEW_CHANNEL, (_event: unknown, state: PreviewState) => callback(state));

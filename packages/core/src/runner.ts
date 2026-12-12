@@ -12,7 +12,7 @@ import type {
 } from './types.js';
 import type { ContextMessage } from './context/types.js';
 import type { WorkstationInfo } from './context/types.js';
-import { createTools } from './tools/index.js';
+import { createTools, type BrowserDriver } from './tools/index.js';
 import { ContextAssembler } from './context/index.js';
 import { AgentLoopEngine, type ToolDefinition } from './loop/engine.js';
 import { AiSdkStepAdapter } from './loop/adapter.js';
@@ -1110,6 +1110,7 @@ export class AgentRunner {
       model?: string;
       modelRoute?: Partial<ModelRoute>;
       attachments?: MessageAttachment[];
+      browser?: BrowserDriver;
     } = {}
   ): Promise<string> {
     if (this.status !== 'idle') {
@@ -1135,6 +1136,7 @@ export class AgentRunner {
         model: options.model,
         modelRoute: options.modelRoute,
         attachments: options.attachments,
+        browser: options.browser,
         callbacks: {
           onStepStart: (stepIndex) => {
             callbacks?.onStepStart?.(stepIndex);
