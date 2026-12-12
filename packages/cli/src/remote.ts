@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline';
 import { stdin, stdout } from 'node:process';
 import { Readable } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
+import { resolveLanguage } from './language.js';
 
 /** Follow the server's active session without constructing a local AgentRunner. */
 export async function startRemote() {
@@ -28,7 +29,10 @@ export async function startRemote() {
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body)
     });
-    if (!response.ok) throw new Error(`SuperIU HTTP ${response.status}`);
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null) as { error?: string } | null;
+      throw new Error(stripVTControlCharacters(detail?.error || `SuperIU HTTP ${response.status}`));
+    }
     return response;
   }
   const status = async () => await (await request('status')).json() as {
@@ -36,13 +40,22 @@ export async function startRemote() {
   };
   let session = (await status()).sessionId;
   const input = createInterface({ input: stdin, output: stdout });
-  if (stdin.isTTY) console.log(`${url.host} · ${session}  /load main  /messages  /watch  /exit`);
+  if (stdin.isTTY) console.log(`${url.host} · ${session}  /load main  /messages  /watch  /feature  /exit`);
   if (stdin.isTTY) input.prompt();
   try {
     for await (const line of input) {
       const prompt = line.trim();
       if (prompt === '/exit') break;
-      if (prompt === '/messages' || prompt === '/load main') {
+      if (/^\/feature(?:\s|$)/.test(prompt)) {
+        try {
+          const response = await request('features', { command: prompt, language: resolveLanguage() });
+          const result = await response.json() as { text: string; actions?: string[] };
+          console.log(stripVTControlCharacters([result.text, ...result.actions ?? []].join('\n')));
+        } catch (err) {
+          if (!stdin.isTTY) throw err;
+          console.error((err as Error).message);
+        }
+      } else if (prompt === '/messages' || prompt === '/load main') {
         type Messages = { role: string; content: string }[];
         let messages: Messages;
         if (prompt === '/load main') {

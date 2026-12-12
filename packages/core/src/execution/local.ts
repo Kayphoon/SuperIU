@@ -43,6 +43,8 @@ export class LocalExecutionContext implements ExecutionContext {
     command: string;
     timeoutMs?: number;
     signal?: AbortSignal;
+    /** When supplied, replace the inherited server environment entirely. */
+    env?: Record<string, string>;
   }): Promise<{
     stdout: string;
     stderr: string;
@@ -55,6 +57,8 @@ export class LocalExecutionContext implements ExecutionContext {
     const subprocess = execa(command, {
       shell: true,
       cwd: this.workspaceDir,
+      env: params.env,
+      extendEnv: !params.env,
       detached: process.platform !== 'win32',
       reject: false
     });

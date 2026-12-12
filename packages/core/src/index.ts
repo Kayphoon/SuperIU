@@ -13,4 +13,5 @@ export * from './review/index.js';
 export * from './skills/index.js';
 export * from './mcp/index.js';
 export * from './subagent/index.js';
+export * from './feature/engine.js';
 export * from './runner.js';
