@@ -19,11 +19,23 @@ export const MENU_CHANNEL = 'superiu:menu';
 export const THEME_CHANNEL = 'superiu:theme';
 
 export const PREVIEW_CHANNEL = 'superiu:local-preview';
+export const PICKER_CHANNEL = 'superiu:preview-picker';
+export interface PreviewElement {
+  tag: string;
+  label: string;
+  selector: string;
+  path: string;
+  source?: string;
+}
 export type PreviewCommand =
   | { action: 'open'; url: string }
+  | { action: 'pick'; enabled: boolean }
   | { action: 'layout'; bounds: Electron.Rectangle | null }
   | { action: 'reload' | 'close' };
-export type PreviewState = { status: 'ready'; url: string } | { status: 'invalid' | 'failed' | 'loading' };
+export type PreviewState =
+  | { status: 'ready'; url: string }
+  | { status: 'picked'; element: PreviewElement | null }
+  | { status: 'invalid' | 'failed' | 'loading' };
 
 /** Renderer → main: window-level chrome requests (badge, notification, quit). */
 export const INVOKE = {

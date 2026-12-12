@@ -1,5 +1,20 @@
 import { t } from './i18n.js';
 
+const reference = document.getElementById('preview-reference');
+let selection = null;
+
+export function clearPreviewReference() {
+  selection = null;
+  reference.hidden = true;
+}
+
+export function takePreviewReference() {
+  if (!selection) return '';
+  const context = `\n\n${t('preview.context')}\n${JSON.stringify(selection)}`;
+  clearPreviewReference();
+  return context;
+}
+
 function setupPreview(desktop) {
   const toggle = document.getElementById('btn-preview');
   const panel = document.getElementById('local-preview');
@@ -7,6 +22,29 @@ function setupPreview(desktop) {
   const viewport = document.getElementById('preview-viewport');
   const hint = document.getElementById('preview-hint');
   const reload = document.getElementById('preview-reload');
+  const pick = document.getElementById('preview-pick');
+  const picking = document.getElementById('preview-picking');
+  const prompt = document.getElementById('prompt');
+
+  function setPicking(enabled) {
+    picking.hidden = !enabled;
+    pick.setAttribute('aria-pressed', String(enabled));
+    address.hidden = enabled;
+    reload.hidden = enabled || pick.hidden;
+    document.getElementById('preview-open').hidden = enabled;
+    desktop.localPreview({ action: 'pick', enabled });
+  }
+  pick.addEventListener('click', () => setPicking(picking.hidden));
+  window.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || picking.hidden) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    setPicking(false);
+  }, true);
+  document.getElementById('preview-remove').addEventListener('click', () => {
+    clearPreviewReference();
+    prompt.focus();
+  });
 
   // Native child views sit above HTML, including the settings dialog and menu.
   function layout() {
@@ -14,6 +52,7 @@ function setupPreview(desktop) {
     const covered = document.querySelector(
       '.siu-overlay[data-open="true"], #menu-panel[data-open="true"], #connect-screen:not([hidden])'
     );
+    if (covered && !picking.hidden) setPicking(false);
     const { x, y, width, height } = viewport.getBoundingClientRect();
     desktop.localPreview({ action: 'layout', bounds: covered ? null : { x, y, width, height } });
   }
@@ -23,8 +62,21 @@ function setupPreview(desktop) {
     overlays.observe(node, { attributeFilter: ['data-open', 'hidden'] });
   }
 
-  function showState({ status, url }) {
-    reload.hidden = status !== 'ready';
+  function showState({ status, url, element }) {
+    if (!picking.hidden) setPicking(false);
+    if (status === 'picked') {
+      if (!element) return;
+      selection = element;
+      const label = `${element.tag} · ${element.label || element.selector}`;
+      const detail = [element.source, element.path, element.selector].filter(Boolean).join('  ·  ');
+      document.getElementById('preview-reference-label').textContent = label;
+      document.getElementById('preview-reference-detail').textContent = detail;
+      reference.title = `${label}\n${detail}`;
+      reference.hidden = false;
+      prompt.focus();
+      return;
+    }
+    pick.hidden = reload.hidden = status !== 'ready';
     if (status === 'ready') {
       address.value = url;
       hint.hidden = true;
@@ -41,6 +93,7 @@ function setupPreview(desktop) {
     toggle.setAttribute('aria-expanded', String(!panel.hidden));
     toggle.classList.toggle('siu-btn--accent', !panel.hidden);
     if (panel.hidden) {
+      if (!picking.hidden) setPicking(false);
       desktop.localPreview({ action: 'close' });
       toggle.focus();
     } else {

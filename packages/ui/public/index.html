@@ -1069,6 +1069,33 @@
         line-height: 1.7;
         text-wrap: balance;
       }
+      #preview-pick[aria-pressed='true'] {
+        color: var(--siu-accent);
+        background: var(--siu-accent-weak);
+        border-color: var(--siu-accent-border);
+      }
+      #preview-picking {
+        flex: 1;
+        color: var(--siu-accent-text);
+        font-size: var(--siu-text-sm);
+        line-height: 30px;
+      }
+      #preview-reference {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 4px 6px 10px;
+        margin: 10px 10px 0;
+        border: 1px solid var(--siu-accent-border);
+        border-radius: var(--siu-radius-md);
+        background: var(--siu-accent-weak);
+        color: var(--siu-accent-text);
+        font-size: 12px;
+      }
+      #preview-reference-detail {
+        color: var(--siu-text-secondary);
+        font: 11px/17px var(--siu-font-mono);
+      }
 
       .siu-transcript {
         display: flex;
@@ -5289,6 +5316,18 @@
                    so the first paint has nothing to translate. -->
               <div id="composer-queue-hint" class="text-[11px] text-muted px-1 pb-1" hidden></div>
               <div class="siu-composer-well">
+                <div id="preview-reference" role="status" hidden>
+                  <svg width="17" height="17" class="shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10 4H4v6m10-6h6v6M4 14v6h6M11 11l4 11 2-5 5-2z"/>
+                  </svg>
+                  <div class="flex-1 min-w-0">
+                    <div class="truncate font-medium" id="preview-reference-label"></div>
+                    <div class="truncate" id="preview-reference-detail"></div>
+                  </div>
+                  <button type="button" id="preview-remove" class="siu-btn-icon shrink-0" data-i18n-title="preview.remove" data-i18n-aria-label="preview.remove">
+                    <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
+                  </button>
+                </div>
                 <div id="composer-attachments" class="siu-composer-attachments hidden"></div>
                 <textarea
                   id="prompt"
@@ -5405,13 +5444,19 @@
         </main>
         <aside id="local-preview" class="siu-preview" data-i18n-aria-label="preview.title" hidden>
           <form id="preview-form" class="siu-preview-bar">
+            <button type="button" id="preview-pick" class="siu-btn-icon" aria-pressed="false" data-i18n-title="preview.pick" data-i18n-aria-label="preview.pick" hidden>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 4H4v6m10-6h6v6M4 14v6h6M11 11l4 11 2-5 5-2z"/>
+              </svg>
+            </button>
+            <span id="preview-picking" role="status" data-i18n="preview.picking" hidden></span>
             <button type="button" id="preview-reload" class="siu-btn-icon" data-i18n-title="preview.reload" data-i18n-aria-label="preview.reload" hidden>
               <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6"/>
               </svg>
             </button>
             <input id="preview-address" data-i18n-aria-label="preview.address" data-i18n-placeholder="preview.example" spellcheck="false" autocomplete="off" required />
-            <button class="siu-btn siu-btn--accent" data-i18n="preview.open">打开</button>
+            <button id="preview-open" class="siu-btn siu-btn--accent" data-i18n="preview.open">打开</button>
             <button type="button" id="preview-close" class="siu-btn-icon" data-i18n-title="preview.close" data-i18n-aria-label="preview.close">
               <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M6 18 18 6"/>
@@ -6475,8 +6520,9 @@
          `window` before notifications.js and the inline module below evaluate. -->
     <script type="module" src="/i18n.js"></script>
     <script type="module" src="/notifications.js"></script>
-    <script type="module" src="/local-preview.js"></script>
     <script type="module">
+      import { clearPreviewReference, takePreviewReference } from '/local-preview.js';
+
       const Notifications = window.SuperIUNotifications;
       if (!Notifications) console.warn('notifications.js unavailable — desktop alerts disabled');
 
@@ -8827,6 +8873,7 @@
       }
 
       function renderStatus(payload) {
+        if (state.lastStatus && payload.sessionId !== state.lastStatus.sessionId) clearPreviewReference();
         // Kept so a language switch can re-render this panel without a fetch.
         state.lastStatus = payload;
         setStatus(payload.status);
@@ -14590,11 +14637,12 @@
           void runSlash(value.trim());
           return;
         }
+        const prompt = value.trim() + takePreviewReference();
         if (netHealth.state !== 'HEALTHY') {
-          enqueuePendingPrompt(value.trim());
+          enqueuePendingPrompt(prompt);
           return;
         }
-        void sendPrompt(value, { attachments });
+        void sendPrompt(prompt, { attachments });
       }
 
       promptInput.addEventListener('input', () => {

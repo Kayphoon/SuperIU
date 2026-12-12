@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { WebContentsView, type BrowserWindow } from 'electron';
-import { PREVIEW_CHANNEL, type PreviewCommand, type PreviewState } from './ipc.js';
+import { PICKER_CHANNEL, PREVIEW_CHANNEL, type PreviewCommand, type PreviewState } from './ipc.js';
+import { previewElement } from './preview_element.js';
 import { allowsPreviewRequest, previewUrl } from './preview_url.js';
 
 function createPreview(target: URL): WebContentsView {
@@ -8,6 +10,7 @@ function createPreview(target: URL): WebContentsView {
   const view = new WebContentsView({
     webPreferences: {
       partition: `preview-${randomUUID()}`,
+      preload: join(import.meta.dirname, 'preview_picker.cjs'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -39,6 +42,14 @@ export function attachLocalPreview(win: BrowserWindow): void {
   let view: WebContentsView | undefined;
   let bounds: Electron.Rectangle | null = null;
   let ready = false;
+  let picking = false;
+
+  function setPicking(enabled: boolean): void {
+    if (!view || !ready || picking === enabled) return;
+    picking = enabled;
+    view.webContents.send(PICKER_CHANNEL, enabled);
+    if (enabled) view.webContents.focus();
+  }
 
   function layout(): void {
     if (!view) return;
@@ -60,6 +71,7 @@ export function attachLocalPreview(win: BrowserWindow): void {
     const previous = view;
     view = undefined;
     ready = false;
+    picking = false;
     if (!win.isDestroyed()) win.contentView.removeChildView(previous);
     if (!previous.webContents.isDestroyed()) previous.webContents.close();
   }
@@ -77,6 +89,17 @@ export function attachLocalPreview(win: BrowserWindow): void {
     const page = current.webContents;
     win.contentView.addChildView(current);
     layout();
+    page.ipc.on(PICKER_CHANNEL, (event, raw: unknown) => {
+      if (view !== current || !picking || event.senderFrame !== page.mainFrame) return;
+      picking = false;
+      host.focus();
+      report({ status: 'picked', element: previewElement(raw, page.getURL()) });
+    });
+    page.on('did-start-navigation', event => {
+      if (view !== current || !event.isMainFrame || !picking) return;
+      setPicking(false);
+      report({ status: 'picked', element: null });
+    });
     const failed = () => {
       if (view !== current) return;
       close();
@@ -99,11 +122,12 @@ export function attachLocalPreview(win: BrowserWindow): void {
     void page.loadURL(target.href).catch(failed);
   }
 
-  // Scope IPC to the chat window. The child has neither a preload nor this handler.
+  // Only the chat window can issue commands. The child can only answer a pending pick.
   host.ipc.on(PREVIEW_CHANNEL, (event, command: PreviewCommand) => {
     if (event.senderFrame !== host.mainFrame || !command) return;
     switch (command.action) {
       case 'open': return open(command.url);
+      case 'pick': return setPicking(command.enabled === true);
       case 'reload': return view?.webContents.reload();
       case 'close': return close();
       case 'layout': {
