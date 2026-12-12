@@ -234,7 +234,7 @@ export class AuthLayer {
     if (!this.isEnabled()) return false;
 
     // Static assets, `/readyz` and `/favicon*` are always public.
-    if (!pathname.startsWith('/api/') && pathname !== '/dsh' && !pathname.startsWith('/dsh/')) return false;
+    if (!pathname.startsWith('/api/')) return false;
 
     const who = this.authenticate(req, res);
     return who === null;
@@ -260,10 +260,6 @@ export class AuthLayer {
       this.sendUnauthorized(req, res);
     }
     return null;
-  }
-
-  authorize(req: http.IncomingMessage): boolean {
-    return !this.isEnabled() || this.verifyRequest(req).key !== null;
   }
 
   private verifyRequest(
