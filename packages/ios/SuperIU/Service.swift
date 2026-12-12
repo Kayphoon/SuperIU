@@ -187,8 +187,12 @@ struct Service {
         return request
     }
 
-    func json<T: Decodable>(_ path: String, body: [String: Any]? = nil) async throws -> T {
-        let (data, response) = try await Self.transport.data(for: request(path, body: body))
+    func json<T: Decodable>(_ path: String, body: [String: Any]? = nil, expectedSessionId: String? = nil) async throws -> T {
+        var req = try request(path, body: body)
+        if let expectedSessionId {
+            req.url?.append(queryItems: [.init(name: "expectedSessionId", value: expectedSessionId)])
+        }
+        let (data, response) = try await Self.transport.data(for: req)
         try Self.validate(response)
         return try JSONDecoder().decode(T.self, from: data)
     }

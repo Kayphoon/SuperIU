@@ -184,7 +184,8 @@ final class Workspace {
             history = snapshot.messages
         } else {
             let before: Status = try await api.json("status")
-            history = try await api.json("messages")
+            // Another device can switch away and back between the two status reads.
+            history = try await api.json("messages", expectedSessionId: before.sessionId)
             latest = try await api.json("status")
             // A leaf can be a reset or compaction entry, not a visible message.
             guard before.sessionId == latest.sessionId, before.activeTurn?.turnId == latest.activeTurn?.turnId,
