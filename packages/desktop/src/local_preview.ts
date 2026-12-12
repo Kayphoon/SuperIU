@@ -53,6 +53,7 @@ export function attachLocalPreview(
   let ready = false;
   let picking = false;
   let grant: string | null = null;
+  let shareRevision = 0;
   let generation = 0;
   let relay: Awaited<ReturnType<typeof startPreviewRelay>> | undefined;
 
@@ -170,7 +171,7 @@ export function attachLocalPreview(
       return 'Preview not shared or user is inspecting the page.';
     }
     if (view.webContents.isLoadingMainFrame()) return 'Preview is loading.';
-    return browserAction(view.webContents, action);
+    return browserAction(view.webContents, action, shareRevision);
   });
 
   // Only the chat window can issue commands. The child can only answer a pending pick.
@@ -178,7 +179,10 @@ export function attachLocalPreview(
     if (event.senderFrame !== host.mainFrame || !command) return;
     switch (command.action) {
       case 'open': return void open(command.url, command.remote === true);
-      case 'share': grant = ready ? command.grant : null; return;
+      case 'share':
+        shareRevision++;
+        grant = ready ? command.grant : null;
+        return;
       case 'pick': return setPicking(command.enabled === true);
       case 'reload': return view?.webContents.reload();
       case 'close': return close();

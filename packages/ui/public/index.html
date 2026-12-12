@@ -7130,6 +7130,7 @@
 
       function handleUnauthorized() {
         if (window.superiuDesktop) {
+          clearPreviewReference();
           toast(tr('pair.error.desktopUnauthorized'), 'error');
           return;
         }
@@ -8915,6 +8916,9 @@
       }
 
       function renderStatus(payload) {
+        if (state.lastStatus && state.lastStatus.browserContext !== payload.browserContext) {
+          clearPreviewReference();
+        }
         // Kept so a language switch can re-render this panel without a fetch.
         state.lastStatus = payload;
         setStatus(payload.status);
@@ -9598,7 +9602,7 @@
 
         const handleFrame = (event) => {
           if (event.type === SSE_FRAME_BROWSER) {
-            if (browserGrant && !controller.signal.aborted) void replyToBrowser(event, browserGrant);
+            if (browserGrant && !controller.signal.aborted) void replyToBrowser(event, browserGrant, controller.signal);
             return;
           }
           // A reattach replays from `lastSeqId`, so a frame at or below it is a
@@ -9714,7 +9718,7 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 prompt: text,
-                browser: browserGrant ? true : undefined,
+                browserContext: browserGrant ? state.lastStatus?.browserContext : undefined,
                 expectedSessionId: state.transcriptSessionId,
                 model: $('model-select').value || undefined,
                 attachments: promptAttachments.length > 0 ? promptAttachments.map((a) => ({
@@ -9742,6 +9746,7 @@
           }
 
           if (response.status === 409) {
+            if (browserGrant) clearPreviewReference();
             bubble.remove();
             turn.remove();
             promptInput.value = [text, promptInput.value].filter(Boolean).join('\n');

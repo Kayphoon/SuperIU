@@ -1245,12 +1245,26 @@ function modelMetadataView(): Record<string, ModelMetadata> {
   );
 }
 
+// Reopening the same conversation on another device creates a new binding.
+// Its durable session ID alone cannot detect a switch away and back.
+const browserContexts = new WeakMap<SessionManager, string>();
+
+function browserContext(): string {
+  let id = browserContexts.get(runner.session);
+  if (!id) {
+    id = crypto.randomUUID();
+    browserContexts.set(runner.session, id);
+  }
+  return id;
+}
+
 function buildStatus() {
   const sessionFile = runner.getSessionFile();
   const contextUsage = runner.getContextUsage();
   return {
     status: runner.status,
     sessionId: runner.getSessionId(),
+    browserContext: browserContext(),
     isMain: runner.session.header.kind === 'main',
     leafId: runner.getLeafId(),
     sessionFile,
@@ -1917,6 +1931,7 @@ const API_METHODS: Record<string, string[]> = {
   '/api/mcp/raw': ['POST'],
   '/api/mcp/delete': ['POST'],
   '/api/upload': ['POST'],
+  '/api/browser/claim': ['POST'],
   '/api/browser/result': ['POST'],
   '/api/chat': ['POST'],
   '/api/chat/stream': ['GET']
@@ -2441,11 +2456,18 @@ async function handleApi(
     return true;
   }
 
-  if (pathname === '/api/browser/result' && method === 'POST') {
-    const body = await readJsonBody(req);
+  if ((pathname === '/api/browser/claim' || pathname === '/api/browser/result') && method === 'POST') {
+    const body = await readJsonBody(req).catch(() => null);
     const pending = activeTurn?.browserRequest;
-    if (!pending || pending.id !== body.id || typeof body.result !== 'string' || body.result.length > 10_000) {
-      sendError(res, 400, 'Invalid or expired browser result');
+    if (!body || !pending || pending.id !== body.id || pending.expires <= Date.now()) {
+      sendError(res, 400, 'Invalid or expired browser request');
+    } else if (pathname === '/api/browser/claim' && pending.claimed) {
+      sendError(res, 409, 'Browser request already claimed');
+    } else if (pathname === '/api/browser/claim') {
+      pending.claimed = true;
+      sendJson(res, 200, { remainingMs: pending.expires - Date.now() });
+    } else if (!pending.claimed || typeof body.result !== 'string' || body.result.length > 10_000) {
+      sendError(res, 400, 'Invalid browser result');
     } else {
       pending.finish(body.result);
       sendJson(res, 200, { ok: true });
@@ -2860,7 +2882,7 @@ interface TurnSink {
  */
 interface ActiveTurn {
   journal: EventJournal;
-  browserRequest?: { id: string; finish(result?: string): void };
+  browserRequest?: { id: string; claimed: boolean; expires: number; finish(result?: string): void };
   /** Desktop, terminal and phone can all observe the same turn. */
   sinks: Set<TurnSink>;
   /** Armed when no sink is attached; fires `abort` if none reattaches in time. */
@@ -2967,7 +2989,8 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
     return;
   }
 
-  if (body.expectedSessionId !== undefined && body.expectedSessionId !== runner.getSessionId()) {
+  if ((body.expectedSessionId !== undefined && body.expectedSessionId !== runner.getSessionId()) ||
+      (body.browserContext !== undefined && body.browserContext !== browserContext())) {
     sendError(res, 409, 'The active session has changed.');
     return;
   }
@@ -3059,12 +3082,13 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
 
   // Send once to the originating POST only. Replaying a click to a reattached
   // stream or another device would repeat a side effect in the wrong window.
-  const browser: BrowserDriver | undefined = body.browser === true ? async (action, signal) => {
+  const browser: BrowserDriver | undefined = body.browserContext !== undefined ? async (action, signal) => {
     if (postClosed || signal?.aborted) throw new Error('Preview disconnected');
     return new Promise<string>((resolve, reject) => {
       const id = crypto.randomUUID();
       const cancel = () => finish();
-      const timer = setTimeout(cancel, 15_000);
+      const timeout = 15_000;
+      const timer = setTimeout(cancel, timeout);
       function finish(result?: string) {
         clearTimeout(timer);
         signal?.removeEventListener('abort', cancel);
@@ -3072,7 +3096,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
         if (result === undefined) reject(new Error('Browser disconnected or timed out. Check state before retrying.'));
         else resolve(result);
       }
-      turn.browserRequest = { id, finish };
+      turn.browserRequest = { id, finish, claimed: false, expires: Date.now() + timeout };
       signal?.addEventListener('abort', cancel, { once: true });
       postSink.write({ type: 'browser', id, action });
     });

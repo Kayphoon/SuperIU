@@ -128,20 +128,43 @@ describe('Seamless reconnection (chat turn journal)', () => {
     const post = (route: string, body: object) => fetch(`${handle!.url}/api/${route}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
     });
-    const chat = await post('chat', { prompt: 'click', browser: true });
+    const { browserContext } = await (await fetch(`${handle!.url}/api/status`)).json();
+    const chat = await post('chat', { prompt: 'click', browserContext });
     const frames: SseFrame[] = [];
     const reading = readSse(chat, frame => { frames.push(frame); });
     await vi.waitFor(() => expect(frames[0]?.type).toBe('browser'));
     const reply = { id: frames[0].id, result: 'clicked once' };
+    expect((await post('browser/result', reply)).status).toBe(400);
+    expect((await post('browser/claim', { id: 'wrong' })).status).toBe(400);
+    expect((await post('browser/claim', { id: reply.id })).status).toBe(200);
+    expect((await post('browser/claim', { id: reply.id })).status).toBe(409);
     expect((await post('browser/result', { ...reply, id: 'wrong' })).status).toBe(400);
     expect((await post('browser/result', reply)).status).toBe(200);
     await reading;
     expect(frames.at(-1)).toMatchObject({ type: 'done', finalText: 'clicked once', seqId: 1 });
+    expect((await post('browser/claim', { id: reply.id })).status).toBe(400);
     expect((await post('browser/result', reply)).status).toBe(400);
     const replay = await fetch(`${handle!.url}/api/chat/stream?fromSeqId=0`);
     expect(await replay.text()).not.toContain(String(reply.id));
     expect(await (await startChat()).text()).toContain('no browser');
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a shared preview send after another client switches away and back', async () => {
+    await boot(10_000);
+    const post = (route: string, body: object) => fetch(`${handle!.url}/api/${route}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const loadMain = async () => (await (await post('sessions/load', { sessionIdOrPath: 'main' })).json()).status;
+    const first = await loadMain();
+    expect((await post('sessions/new', {})).status).toBe(200);
+    const reopened = await loadMain();
+    expect(reopened.sessionId).toBe(first.sessionId);
+    expect(reopened.browserContext).not.toBe(first.browserContext);
+    expect((await post('chat', {
+      prompt: 'stale click', expectedSessionId: first.sessionId, browserContext: first.browserContext
+    })).status).toBe(409);
+    expect(await (await fetch(`${handle!.url}/api/messages`)).json()).toEqual([]);
   });
 
   it('stamps strictly increasing seqId from 1 and reports the active turn', async () => {

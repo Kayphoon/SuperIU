@@ -13,9 +13,15 @@ function setSharing(enabled) {
   window.superiuDesktop.localPreview({ action: 'share', grant: previewGrant });
 }
 
-export async function replyToBrowser({ id, action }, grant) {
+export async function replyToBrowser({ id, action }, grant, signal) {
+  // A buffered frame may arrive after the originating turn timed out or was cancelled.
+  const started = performance.now();
+  const claim = await fetch('/api/browser/claim', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }), signal
+  }).then(response => response.ok ? response.json() : null).catch(() => null);
+  if (!claim || signal.aborted || performance.now() - started >= claim.remainingMs) return;
   let result = 'Preview sharing stopped.';
-  if (grant === previewGrant) {
+  if (grant && grant === previewGrant) {
     result = await window.superiuDesktop.browserAction(grant, action).catch(() => 'Page changed. Take a new snapshot.');
     if (grant !== previewGrant) result = 'Preview sharing stopped.';
   }
@@ -27,6 +33,8 @@ export async function replyToBrowser({ id, action }, grant) {
 
 export function clearPreviewReference() {
   setSharing(false);
+  const pick = document.getElementById('preview-pick');
+  if (pick.getAttribute('aria-pressed') === 'true') pick.click();
   removeReference();
 }
 
@@ -103,6 +111,7 @@ function setupPreview(desktop) {
   }
 
   function showState({ status, url, element }) {
+    if (status === 'picked' && picking.hidden) return;
     if (!picking.hidden) setPicking(false);
     if (status === 'picked') {
       if (!element) return;

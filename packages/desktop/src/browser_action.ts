@@ -4,8 +4,12 @@ import type { WebContents } from 'electron';
 
 // Runs in a separate Chromium world. The page cannot replace the DOM methods
 // or change which node a ref identifies. Navigation discards this world's map.
-function interact({ action, ref, text }: BrowserAction): string {
-  const state = window as Window & { controls?: Map<string, HTMLElement> };
+function interact({ action, ref, text }: BrowserAction, revision: number): string {
+  const state = window as Window & { controls?: Map<string, HTMLElement>; revision?: number };
+  if (state.revision !== revision) {
+    state.controls = undefined;
+    state.revision = revision;
+  }
   const sensitive = 'input[type=password i],input[type=file i],[autocomplete*="password" i],[autocomplete*="cc-" i],[autocomplete="one-time-code" i]';
   const blocked = (node: HTMLElement) => node.matches(':disabled,[aria-disabled="true"]')
     || node.closest('[inert],[contenteditable]') || node.matches(sensitive)
@@ -68,10 +72,10 @@ function interact({ action, ref, text }: BrowserAction): string {
   return `Updated ${ref}`;
 }
 
-export async function browserAction(page: WebContents, action: BrowserAction): Promise<string> {
+export async function browserAction(page: WebContents, action: BrowserAction, revision: number): Promise<string> {
   if (action.action === 'reload') {
     page.reload();
     return 'Reload started';
   }
-  return page.executeJavaScriptInIsolatedWorld(1004, [{ code: `(${interact})(${JSON.stringify(action)})` }]);
+  return page.executeJavaScriptInIsolatedWorld(1004, [{ code: `(${interact})(${JSON.stringify(action)}, ${revision})` }]);
 }
