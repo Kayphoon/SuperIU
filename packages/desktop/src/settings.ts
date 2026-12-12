@@ -29,7 +29,7 @@ export type ConnectionMode = 'local' | 'gateway' | 'remote' | 'custom_url';
 export interface CustomUrlConfig {
   /** Base URL of the service (`http://` or `https://`). */
   url: string;
-  /** Optional pairing key / token presented as a `pairing_key` cookie. */
+  /** Legacy or environment credential exchanged at /api/pair. */
   token?: string;
 }
 
@@ -142,9 +142,8 @@ export function writeDesktopSettings(workspaceRoot: string, patch: Partial<Deskt
  * every other shell reads provider credentials. An empty string is treated as
  * "unset" so a blank env var cannot shadow a configured setting.
  *
- * Mode precedence: an explicit `connectionMode` (env then settings) wins; that
- * falls back to `remote` when an ssh alias is configured, then `gateway` when
- * both a url and token are present, then `local`.
+ * Explicit modes win. Otherwise prefer a direct service over a saved SSH
+ * alias, then a gateway with credentials, then local.
  */
 export function resolveGatewayConfig(workspaceRoot: string): GatewayConfig {
   const settings = readDesktopSettings(workspaceRoot);
@@ -163,7 +162,8 @@ export function resolveGatewayConfig(workspaceRoot: string): GatewayConfig {
   const customUrl = envCustomUrl ?? settingCustomUrl;
   const envCustomToken = process.env.SUPERIU_CUSTOM_TOKEN?.trim() || undefined;
   const settingCustomToken = settings.customUrl?.token?.trim() || undefined;
-  const customToken = envCustomToken ?? settingCustomToken;
+  // Never send a saved credential to an override address.
+  const customToken = envCustomToken ?? (customUrl === settingCustomUrl ? settingCustomToken : undefined);
 
   // Remote alias: env wins, empty string is "unset".
   const envAlias = process.env.SUPERIU_REMOTE_ALIAS?.trim() || undefined;
@@ -195,7 +195,7 @@ export function resolveGatewayConfig(workspaceRoot: string): GatewayConfig {
   const hasGateway = Boolean(url && token);
   const hasRemote = Boolean(alias);
   const mode: ConnectionMode =
-    explicitMode ?? (hasRemote ? 'remote' : hasGateway ? 'gateway' : 'local');
+    explicitMode ?? (customUrl ? 'custom_url' : hasRemote ? 'remote' : hasGateway ? 'gateway' : 'local');
 
   const workspace = settings.workspaceRoot?.trim();
   const resolvedWorkspaceRoot = workspace

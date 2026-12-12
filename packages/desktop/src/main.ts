@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 import { startServer, type ServerHandle } from '@agent/ui';
 
+import { connectDirect, directService } from './direct.js';
 import {
   INVOKE,
   THEME_CHANNEL,
@@ -112,8 +113,6 @@ let nativeCapture: NativeCaptureService | null = null;
 let activeRemoteUrl: string | null = null;
 /** URL of the directly-connected custom service, when `mode === 'custom_url'`. */
 let activeCustomUrl: string | null = null;
-/** Pairing token for the custom service, mirrored into a cookie on connect. */
-let customUrlToken: string | null = null;
 /** Retries spent on the current SPA navigation (reset when the SPA commits). */
 let remoteNavAttempts = 0;
 /** Pending SPA reload timer for a failed navigation. */
@@ -222,8 +221,9 @@ let shuttingDown = false;
 // ---------------------------------------------------------------------------
 // Connection mode resolution
 // ---------------------------------------------------------------------------
-// The desktop shell can run in three modes:
+// The desktop shell can run in four modes:
 //
+//   - `custom_url` — pair with an existing web console in the browser session.
 //   - `local`   — the historical standalone experience: boot the in-process
 //                 `@agent/ui` server and point the window at it.
 //   - `gateway` — act as a remote workspace/sandbox client for a VPS Gateway:
@@ -487,7 +487,7 @@ function stopBackgroundUpdateLoop(): void {
 // Window
 // ---------------------------------------------------------------------------
 
-function createWindow(url: string): BrowserWindow {
+function createWindow(url?: string): BrowserWindow {
   const win = new BrowserWindow({
     width: DEFAULT_WIDTH,
     height: DEFAULT_HEIGHT,
@@ -511,7 +511,7 @@ function createWindow(url: string): BrowserWindow {
     }
   });
 
-  win.once('ready-to-show', () => win.show());
+  if (url) win.once('ready-to-show', () => win.show());
 
   // Keep the OS window title in sync with the SPA's own document title.
   win.on('page-title-updated', (event, title) => {
@@ -525,7 +525,7 @@ function createWindow(url: string): BrowserWindow {
 
   attachSpaRecovery(win);
   attachLocalPreview(win);
-  void win.loadURL(url);
+  if (url) void win.loadURL(url);
   return win;
 }
 
@@ -623,18 +623,20 @@ function focusMainWindow(): void {
     return;
   }
   if (!mainWindow || mainWindow.isDestroyed()) {
-    if (serverHandle) {
+    const config = resolveGatewayConfig(resolveWorkspace());
+    if (activeCustomUrl) {
+      openOnboarding(activeCustomUrl);
+    } else if (serverHandle) {
       mainWindow = createWindow(serverHandle.url);
     } else if (activeRemoteUrl) {
       mainWindow = createWindow(activeRemoteUrl);
     } else if (remoteManager) {
-      showGatewayStatus(
-        resolveGatewayConfig(process.cwd()),
-        remoteManager.gatewayClient?.connectionState ?? 'connecting'
-      );
+      showGatewayStatus(config, remoteManager.gatewayClient?.connectionState ?? 'connecting');
     } else if (gatewayClient) {
-      showGatewayStatus(resolveGatewayConfig(process.cwd()), gatewayClient.connectionState);
-    } else if (needsOnboarding(readDesktopSettings(resolveWorkspace()), resolveGatewayConfig(resolveWorkspace()))) {
+      showGatewayStatus(config, gatewayClient.connectionState);
+    } else if (config.customUrl) {
+      openOnboarding(config.customUrl.url);
+    } else if (needsOnboarding(readDesktopSettings(resolveWorkspace()), config)) {
       // Dock click with no window at all and no mode chosen yet: reopen the
       // first-run window instead of doing nothing.
       openOnboarding();
@@ -662,7 +664,7 @@ function resolveWorkspace(): string {
 }
 
 /** Open the first-run window (idempotent: an open wizard is only re-focused). */
-function openOnboarding(): void {
+function openOnboarding(directUrl?: string): void {
   if (onboardingWindow && !onboardingWindow.isDestroyed()) {
     onboardingWindow.show();
     onboardingWindow.focus();
@@ -697,7 +699,9 @@ function openOnboarding(): void {
   });
 
   onboardingWindow = win;
-  void win.loadFile(path.join(HERE, 'views', 'onboarding.html'));
+  // Only show the origin. A configured URL may itself be a one-time link.
+  const query = directUrl === undefined ? undefined : { direct: URL.parse(directUrl)?.origin ?? '' };
+  void win.loadFile(path.join(HERE, 'views', 'onboarding.html'), { query });
 }
 
 /** Close the first-run window (idempotent). */
@@ -718,7 +722,7 @@ function closeOnboarding(): void {
  */
 async function startLocalMode(): Promise<void> {
   const workspace = resolveWorkspace();
-  serverHandle = await startServer({ port: 0, quiet: true, workspaceDir: workspace });
+  serverHandle ??= await startServer({ port: 0, quiet: true, workspaceDir: workspace });
   console.log(`[superiu] workspace ${workspace}`);
   console.log(`[superiu] UI server listening on ${serverHandle.url}`);
 
@@ -735,75 +739,67 @@ async function startLocalMode(): Promise<void> {
   // leave the very first paint resolving against the OS default.
   nativeTheme.themeSource = serverHandle.theme;
 
-  mainWindow = createWindow(serverHandle.url);
+  activeCustomUrl = null;
+  activeRemoteUrl = null;
+  if (mainWindow) await mainWindow.loadURL(serverHandle.url);
+  else mainWindow = createWindow(serverHandle.url);
 }
 
 // ---------------------------------------------------------------------------
 // Custom URL mode
 // ---------------------------------------------------------------------------
 
-/**
- * Validate and normalize a user-supplied service URL.
- *
- * Only `http`/`https` are accepted (a `file:`/`javascript:` URL must never be
- * loaded into the privileged window), and the result is reduced to
- * `origin + pathname` so query strings / fragments cannot smuggle state into the
- * persisted setting or the pairing-cookie scope.
- */
-function normalizeCustomUrl(raw: string): string {
-  let parsed: URL;
+/** Keep the local view visible until authentication and the remote page both succeed. */
+async function startCustomUrlMode(
+  options: { url: string; token?: string; saveDefault?: boolean },
+  source: Electron.WebContents
+): Promise<void> {
+  const service = directService(options);
+  const sourceUrl = source.getURL();
+  // The user may switch modes in the local window while the request is in flight.
+  const cancelled = () => source.isDestroyed() || source.getURL() !== sourceUrl;
+  const ses = session.defaultSession;
+  await connectDirect(service, (url, init) => ses.fetch(url, init));
+  if (service.token) await ses.cookies.flushStore();
+  if (cancelled()) return;
+
+  const win = createWindow();
+  const timeout = setTimeout(() => win.destroy(), 15_000);
+  let status = 0;
+  win.webContents.once('did-navigate', (_event, _url, code) => {
+    status = code;
+  });
+  win.webContents.on('will-redirect', (event, url) => {
+    if (new URL(url).origin !== new URL(service.url).origin) event.preventDefault();
+  });
   try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(`invalid custom URL: ${raw}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`unsupported custom URL protocol: ${parsed.protocol}`);
-  }
-  const pathname = parsed.pathname === '/' ? '' : parsed.pathname;
-  return `${parsed.origin}${pathname}`;
-}
-
-/**
- * Boot custom-URL mode: point the window at an already-running SuperIU service.
- *
- * Unlike gateway/remote mode there is no transport to manage — the service is
- * self-contained — so this only validates the URL, mirrors an optional pairing
- * token into the `pairing_key` cookie, and navigates the main window. The token
- * is a cookie rather than a query param so it never lands in history/logs.
- */
-async function startCustomUrlMode(config: GatewayConfig): Promise<void> {
-  const rawUrl = config.customUrl?.url?.trim();
-  if (!rawUrl) {
-    throw new Error('custom_url mode requires a url');
-  }
-  const cleanUrl = normalizeCustomUrl(rawUrl);
-
-  const token = config.customUrl?.token?.trim() || undefined;
-  if (token) {
-    try {
-      await session.defaultSession.cookies.set({
-        url: cleanUrl,
-        name: 'pairing_key',
-        value: token
-      });
-    } catch (err) {
-      console.warn('[superiu] failed to set pairing cookie:', err);
+    await win.loadURL(service.url);
+    if (cancelled() || status !== 200) {
+      throw new Error('无法打开对话，请检查服务地址后重试。');
     }
+    if (options.saveDefault) {
+      writeDesktopSettings(resolveWorkspace(), {
+        connectionMode: 'custom_url', customUrl: { url: service.url }, onboardingCompleted: true
+      });
+    }
+  } catch (err) {
+    if (!win.isDestroyed()) win.destroy();
+    throw err;
+  } finally {
+    clearTimeout(timeout);
   }
 
-  activeCustomUrl = cleanUrl;
-  customUrlToken = token ?? null;
-  activeRemoteUrl = cleanUrl;
-
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    mainWindow = createWindow(cleanUrl);
-  } else {
-    void mainWindow.loadURL(cleanUrl);
-  }
-
+  // A switch from an SSH console must also retire its reconnecting tunnel.
+  if (remoteManager) void closeRemote();
+  const previous = mainWindow;
+  mainWindow = win;
+  activeCustomUrl = service.url;
+  activeRemoteUrl = service.url;
+  win.show();
+  previous?.destroy();
+  closeOnboarding();
   broadcastConnectionInfo();
-  console.log(`[superiu] custom URL mode → ${cleanUrl}`);
+  startBackgroundUpdateLoop();
 }
 
 // ---------------------------------------------------------------------------
@@ -2172,6 +2168,7 @@ async function startRemoteMode(config: GatewayConfig, opts: RemoteModeOptions = 
       `[superiu] remote mode → ${result.localUrl} via ${remote.alias} (workspace ${remote.workspace})`
     );
     const remoteHttpUrl = `http://127.0.0.1:${result.tunnelPort}`;
+    activeCustomUrl = null;
     activeRemoteUrl = remoteHttpUrl;
     // Fresh session: cancel any reload queued against the previous port and
     // restart the retry budget from zero.
@@ -2340,11 +2337,8 @@ function installIpcHandlers(): void {
   });
   ipcMain.handle(INVOKE.disconnectRemote, async () => {
     if (activeCustomUrl) {
-      activeCustomUrl = null;
-      customUrlToken = null;
-      activeRemoteUrl = null;
-      broadcastConnectionInfo();
       await startLocalMode();
+      broadcastConnectionInfo();
       return;
     }
     await closeRemote();
@@ -2475,44 +2469,16 @@ function installIpcHandlers(): void {
     INVOKE.connectCustomUrl,
     async (
       event,
-      options: { url: string; token?: string; saveDefault?: boolean }
+      options?: { url: string; token?: string; saveDefault?: boolean }
     ) => {
-      const rawUrl = typeof options?.url === 'string' ? options.url.trim() : '';
-      const cleanUrl = normalizeCustomUrl(rawUrl);
-      const token =
-        typeof options?.token === 'string' && options.token.trim()
-          ? options.token.trim()
-          : undefined;
-
-      // A connect request that originated in the first-run wizard: close it once
-      // the connection is up (the main window takes over).
-      const onboarding =
-        onboardingWindow && !onboardingWindow.isDestroyed() ? onboardingWindow : null;
-      const fromOnboarding = Boolean(onboarding && event.sender === onboarding.webContents);
-
-      if (options?.saveDefault) {
-        try {
-          writeDesktopSettings(resolveWorkspace(), {
-            connectionMode: 'custom_url',
-            customUrl: { url: cleanUrl, token },
-            onboardingCompleted: true
-          });
-        } catch (e) {
-          console.warn('[superiu] failed to persist custom URL settings:', e);
-        }
-      }
-
-      const config: GatewayConfig = {
-        mode: 'custom_url',
-        url: cleanUrl,
-        token,
-        customUrl: { url: cleanUrl, token },
-        workspaceRoot: resolveWorkspace()
-      };
-
-      await startCustomUrlMode(config);
-
-      if (fromOnboarding) closeOnboarding();
+      if (options) return startCustomUrlMode(options, event.sender);
+      if (event.sender !== onboardingWindow?.webContents) throw new Error('无法恢复连接。');
+      const saved = activeCustomUrl ? { url: activeCustomUrl } : resolveGatewayConfig(resolveWorkspace()).customUrl;
+      if (!saved) throw new Error('请填写服务地址。');
+      // Migrate old raw keys without persisting environment overrides.
+      const migrate = !process.env.SUPERIU_CUSTOM_URL && !process.env.SUPERIU_CUSTOM_TOKEN &&
+        Boolean(saved.token || saved.url.includes('/auth/connect/'));
+      return startCustomUrlMode({ ...saved, saveDefault: migrate }, event.sender);
     }
   );
 
@@ -2664,8 +2630,6 @@ async function bootstrap(): Promise<void> {
   const workspace = resolveWorkspace();
   process.chdir(workspace);
 
-  await startNativeCapture();
-
   // Resolve the transport first: in gateway/remote mode the shell is a remote
   // workspace/sandbox client for the VPS Gateway and must NOT boot the local
   // `@agent/ui` server (that would open a second AgentRunner and DB handle set
@@ -2678,16 +2642,16 @@ async function bootstrap(): Promise<void> {
   // server/main window is started later, once the user makes a choice, via the
   // `completeOnboarding` / `connectRemote` IPC handlers. Logging the workspace
   // here matches every other branch.
-  if (needsOnboarding(readDesktopSettings(workspace), gateway)) {
-    console.log(`[superiu] workspace ${workspace}`);
-    openOnboarding();
+  const firstRun = needsOnboarding(readDesktopSettings(workspace), gateway);
+  if (!firstRun && gateway.customUrl) {
+    openOnboarding(gateway.customUrl.url);
+    await startNativeCapture();
     return;
   }
-
-  if (gateway.mode === 'custom_url') {
+  await startNativeCapture();
+  if (firstRun) {
     console.log(`[superiu] workspace ${workspace}`);
-    await startCustomUrlMode(gateway);
-    startBackgroundUpdateLoop();
+    openOnboarding();
     return;
   }
 

@@ -217,7 +217,7 @@ const bridge: SuperiuDesktopBridge = {
     return ipcRenderer.invoke(UPGRADE_REMOTE);
   },
 
-  connectCustomUrl(options: { url: string; token?: string; saveDefault?: boolean }): Promise<void> {
+  connectCustomUrl(options?: { url: string; token?: string; saveDefault?: boolean }): Promise<void> {
     return ipcRenderer.invoke(CONNECT_CUSTOM_URL, options);
   },
 

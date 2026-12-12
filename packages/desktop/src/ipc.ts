@@ -184,9 +184,10 @@ export interface SuperiuDesktopBridge {
   /**
    * Connect directly to an already-running SuperIU service at `url`, optionally
    * presenting a pairing token. `saveDefault` records the choice (and marks
-   * onboarding complete) so it is restored on the next launch.
+   * onboarding complete) so it is restored on the next launch. Only the local
+   * startup window may omit options to restore the saved service.
    */
-  connectCustomUrl?(options: { url: string; token?: string; saveDefault?: boolean }): Promise<void>;
+  connectCustomUrl?(options?: { url: string; token?: string; saveDefault?: boolean }): Promise<void>;
   /**
    * Record the first-run choice of the local in-process engine and start it.
    * Only `{ mode: 'local' }` is supported; the remote path goes through
