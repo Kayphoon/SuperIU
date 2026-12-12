@@ -1003,6 +1003,73 @@
         background: var(--siu-bg-app);
       }
 
+      .siu-workspace:has(#local-preview:not([hidden])) .siu-main {
+        min-width: 0;
+        container-type: inline-size;
+      }
+      @container (max-width: 460px) {
+        .siu-main .siu-empty-aura {
+          max-width: 100%;
+        }
+        .siu-main .siu-composer {
+          padding-inline: var(--siu-space-3);
+        }
+        .siu-main #btn-model {
+          min-width: 0;
+        }
+        .siu-main .siu-composer-toolbar .siu-pill {
+          padding-inline: 4px;
+        }
+      }
+      body:has(#local-preview:not([hidden])) .siu-toastbar-host {
+        left: 23%;
+        max-width: 44%;
+      }
+      .siu-preview {
+        display: flex;
+        flex-direction: column;
+        flex: 1.15;
+        min-width: 0;
+        border-left: 1px solid var(--siu-border);
+        background: var(--siu-bg-panel);
+      }
+      .siu-preview-bar {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 9px 10px;
+        border-bottom: 1px solid var(--siu-border);
+      }
+      .siu-preview-bar input {
+        flex: 1;
+        min-width: 0;
+        padding: 6px 10px;
+        color: var(--siu-text-primary);
+        font: 12px/16px var(--siu-font-mono);
+        border-radius: var(--siu-radius-md);
+        border: 1px solid var(--siu-border);
+        background: var(--siu-bg-inset);
+      }
+      .siu-preview-bar input:focus {
+        outline: 1px solid var(--siu-accent);
+      }
+      #preview-viewport {
+        flex: 1;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 12px;
+        color: var(--siu-text-muted);
+        font-size: 13px;
+        text-align: center;
+      }
+      #preview-hint {
+        max-width: 320px;
+        padding-inline: 16px;
+        line-height: 1.7;
+        text-wrap: balance;
+      }
+
       .siu-transcript {
         display: flex;
         flex-direction: column;
@@ -5088,6 +5155,12 @@
           </div>
 
           <div class="siu-titlebar-actions">
+            <button id="btn-preview" class="siu-btn no-drag" aria-expanded="false" aria-controls="local-preview" hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>
+              </svg>
+              <span data-i18n="preview.title">网页预览</span>
+            </button>
             <button
               id="btn-titlebar-update"
               class="siu-titlebar-update no-drag hidden"
@@ -5330,6 +5403,28 @@
             </div>
           </div>
         </main>
+        <aside id="local-preview" class="siu-preview" data-i18n-aria-label="preview.title" hidden>
+          <form id="preview-form" class="siu-preview-bar">
+            <button type="button" id="preview-reload" class="siu-btn-icon" data-i18n-title="preview.reload" data-i18n-aria-label="preview.reload" hidden>
+              <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6"/>
+              </svg>
+            </button>
+            <input id="preview-address" data-i18n-aria-label="preview.address" data-i18n-placeholder="preview.example" spellcheck="false" autocomplete="off" required />
+            <button class="siu-btn siu-btn--accent" data-i18n="preview.open">打开</button>
+            <button type="button" id="preview-close" class="siu-btn-icon" data-i18n-title="preview.close" data-i18n-aria-label="preview.close">
+              <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M6 18 18 6"/>
+              </svg>
+            </button>
+          </form>
+          <div id="preview-viewport">
+            <svg width="32" height="32" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.4" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M5 6.5h1M8 6.5h1"/>
+            </svg>
+            <p id="preview-hint" role="status" data-i18n="preview.idle"></p>
+          </div>
+        </aside>
       </div>
     </div>
 
@@ -6380,6 +6475,7 @@
          `window` before notifications.js and the inline module below evaluate. -->
     <script type="module" src="/i18n.js"></script>
     <script type="module" src="/notifications.js"></script>
+    <script type="module" src="/local-preview.js"></script>
     <script type="module">
       const Notifications = window.SuperIUNotifications;
       if (!Notifications) console.warn('notifications.js unavailable — desktop alerts disabled');

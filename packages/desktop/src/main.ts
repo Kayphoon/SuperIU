@@ -45,6 +45,7 @@ import {
   type GatewayConfig
 } from './settings.js';
 import { GatewayClient } from './gateway_client.js';
+import { attachLocalPreview } from './local_preview.js';
 import { WorkspaceSandboxWorker } from './sandbox/worker.js';
 import { ABOUT_LABELS, buildMenuTemplate, createMenuDispatcher } from './menu.js';
 import {
@@ -523,6 +524,7 @@ function createWindow(url: string): BrowserWindow {
   });
 
   attachSpaRecovery(win);
+  attachLocalPreview(win);
   void win.loadURL(url);
   return win;
 }

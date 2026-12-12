@@ -18,6 +18,13 @@ export const MENU_CHANNEL = 'superiu:menu';
  */
 export const THEME_CHANNEL = 'superiu:theme';
 
+export const PREVIEW_CHANNEL = 'superiu:local-preview';
+export type PreviewCommand =
+  | { action: 'open'; url: string }
+  | { action: 'layout'; bounds: Electron.Rectangle | null }
+  | { action: 'reload' | 'close' };
+export type PreviewState = { status: 'ready'; url: string } | { status: 'invalid' | 'failed' | 'loading' };
+
 /** Renderer → main: window-level chrome requests (badge, notification, quit). */
 export const INVOKE = {
   setBadgeCount: 'superiu:set-badge-count',
@@ -130,6 +137,8 @@ export interface UpdatePayload {
 export interface SuperiuDesktopBridge {
   readonly isDesktop: true;
   readonly platform: NodeJS.Platform;
+  localPreview(command: PreviewCommand): void;
+  onLocalPreview(callback: (state: PreviewState) => void): void;
   onMenu(callback: (payload: MenuPayload) => void): () => void;
   /**
    * Subscribe to native appearance changes. The OS is the source of truth for

@@ -23,6 +23,8 @@
 import type {
   MenuPayload,
   NotificationPayload,
+  PreviewCommand,
+  PreviewState,
   SuperiuDesktopBridge,
   ThemePayload,
   UpdatePayload,
@@ -33,6 +35,7 @@ import type { NativeCaptureSettings, NativeCaptureState } from './native_capture
 // Compile-time drift guards: each annotation pins the literal to the exact type
 // declared in the shared contract. Change one side without the other → TS error.
 const MENU_CHANNEL: typeof import('./ipc.js').MENU_CHANNEL = 'superiu:menu';
+const PREVIEW_CHANNEL: typeof import('./ipc.js').PREVIEW_CHANNEL = 'superiu:local-preview';
 const THEME_CHANNEL: typeof import('./ipc.js').THEME_CHANNEL = 'superiu:theme';
 const SET_BADGE_COUNT: typeof import('./ipc.js').INVOKE.setBadgeCount = 'superiu:set-badge-count';
 const SHOW_NOTIFICATION: typeof import('./ipc.js').INVOKE.showNotification =
@@ -76,6 +79,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 const bridge: SuperiuDesktopBridge = {
   isDesktop: true,
   platform: process.platform,
+
+  localPreview(command: PreviewCommand) {
+    ipcRenderer.send(PREVIEW_CHANNEL, command);
+  },
+  onLocalPreview(callback: (state: PreviewState) => void) {
+    ipcRenderer.on(PREVIEW_CHANNEL, (_event: unknown, state: PreviewState) => callback(state));
+  },
 
   /**
    * Subscribe to menu actions forwarded from the main process.
