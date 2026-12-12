@@ -417,12 +417,15 @@ describe('AuthLayer over HTTP', () => {
         quiet: true, gatewayPath: null, mcpConfigPath: null });
       servers.push(server);
       expect((await fetch(`${server.url}/api/status`)).status).toBe(401);
+      expect((await fetch(`${server.url}/api/chat/stream?fromSeqId=0`)).status).toBe(401);
+      expect((await fetch(`${server.url}/api/abort`, { method: 'POST' })).status).toBe(401);
       expect((await fetch(`${server.url}/api/pairing/code`, { method: 'POST' })).status).toBe(401);
       const pair = await fetch(`${server.url}/api/pair`, {
         method: 'POST', body: JSON.stringify({ code: server.mintConnectCode().code })
       });
       const headers = { Authorization: `Bearer ${cookieValue(pair, 'superiu_pair')}` };
       expect((await fetch(`${server.url}/api/status`, { headers })).status).toBe(200);
+      expect((await fetch(`${server.url}/api/chat/stream?fromSeqId=0`, { headers })).status).toBe(200);
     } finally {
       vi.unstubAllEnvs();
     }

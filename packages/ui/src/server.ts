@@ -2301,6 +2301,7 @@ async function handleApi(
       return true;
     }
     runner.createSession();
+    activeTurn = null;
     const currentRoute = runner.getModelRoutes().main;
     settings.modelName = currentRoute.model;
     const headerEffort = parseReasoningEffort(runner.session.header.reasoningEffort);
@@ -2332,7 +2333,9 @@ async function handleApi(
     }
 
     try {
+      const previous = runner.getSessionId();
       runner.loadSession(reference);
+      if (runner.getSessionId() !== previous) activeTurn = null;
       const currentRoute = runner.getModelRoutes().main;
       const provider = providerForModel(currentRoute.model);
       runner.setModel('main', {
@@ -2397,6 +2400,7 @@ async function handleApi(
     }
     try {
       const result = runner.deleteSession(reference);
+      if (result.activeDeleted) activeTurn = null;
       sendJson(res, 200, {
         ok: true,
         deletedId: result.deletedId,
@@ -2418,6 +2422,7 @@ async function handleApi(
       return true;
     }
     runner.reset();
+    activeTurn = null;
     sendJson(res, 200, { status: buildStatus(), messages: serializeMessages(runner.getMessages()) });
     return true;
   }
@@ -2431,8 +2436,11 @@ async function handleApi(
   }
 
   if (pathname === '/api/abort' && method === 'POST') {
-    resolvePendingApprovals(false);
-    runner.abort();
+    if (activeTurn && !activeTurn.settled) activeTurn.abort();
+    else {
+      resolvePendingApprovals(false);
+      runner.abort();
+    }
     sendJson(res, 200, { ok: true, status: runner.status });
     return true;
   }
@@ -2790,7 +2798,14 @@ const TURN_JOURNAL_MAX_EVENTS = 2000;
  * reattach. Overridden by `startServer`'s `chatGraceMs` so tests need not wait
  * out the production window.
  */
-let chatGraceMs = 90_000;
+const DEFAULT_CHAT_GRACE_MS = 90_000;
+let chatGraceMs = DEFAULT_CHAT_GRACE_MS;
+
+function configuredChatGraceMs(): number {
+  const seconds = Number(process.env.SUPERIU_CHAT_GRACE_SECONDS);
+  return Number.isInteger(seconds) && seconds > 0 && seconds <= 86_400
+    ? seconds * 1000 : DEFAULT_CHAT_GRACE_MS;
+}
 
 /** One journaled frame: the payload exactly as written, with `seqId` stamped in. */
 interface JournaledFrame {
@@ -2868,7 +2883,8 @@ interface ActiveTurn {
   sinks: Set<TurnSink>;
   /** Armed when no sink is attached; fires `abort` if none reattaches in time. */
   graceTimer: NodeJS.Timeout | null;
-  /** Aborts the in-flight turn; only the grace timer calls this. */
+  /** Explicit cancellation and grace expiry share a single abort. */
+  cancelled: boolean;
   abort: () => void;
   /** True once the turn has settled (success or failure). */
   settled: boolean;
@@ -2884,7 +2900,7 @@ function activeTurnStatus(): { turnId: string; lastSeqId: number } | null {
 
 /** Arm the grace window once, so a turn without a sink is not aborted at once. */
 function armGrace(turn: ActiveTurn): void {
-  if (turn.settled || turn.sinks.size || turn.graceTimer) return;
+  if (turn.settled || turn.cancelled || turn.sinks.size || turn.graceTimer) return;
   turn.graceTimer = setTimeout(() => {
     turn.graceTimer = null;
     // A reattach cancels this timer; if it fired, nobody came back.
@@ -2993,7 +3009,11 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
     journal,
     sinks: new Set(),
     graceTimer: null,
+    cancelled: false,
     abort: () => {
+      if (turn.cancelled) return;
+      turn.cancelled = true;
+      cancelGrace(turn);
       // The gate promise only settles through this map, so the abort must
       // release a parked approval or the turn would hang instead of ending.
       resolvePendingApprovals(false);
@@ -3267,8 +3287,7 @@ function handleChatStream(req: http.IncomingMessage, res: http.ServerResponse): 
     armGrace(turn);
   });
 
-  // Replay the missed tail in order; the journal guarantees a gapless
-  // continuation because `seqId` advances even across ring-buffer eviction.
+  // Sequence numbers keep advancing across eviction so clients can detect gaps.
   for (const frame of turn.journal.since(fromSeqId)) sink.write(frame.payload);
 
   if (turn.journal.isTerminal()) {
@@ -3448,7 +3467,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
   // previous instance in the same process (tests boot many servers in one run).
   if (activeTurn?.graceTimer) clearTimeout(activeTurn.graceTimer);
   activeTurn = null;
-  chatGraceMs = options.chatGraceMs ?? 90_000;
+  chatGraceMs = options.chatGraceMs ?? configuredChatGraceMs();
   SETTINGS_FILE = options.settingsFile
     ? path.resolve(options.settingsFile)
     : path.join(workspaceDir, '.superiu', 'ui-settings.json');
@@ -3655,6 +3674,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
 
   const close = (): Promise<void> => {
     closing ??= new Promise<void>((resolve) => {
+      if (activeTurn && !activeTurn.settled) activeTurn.abort();
       resolvePendingApprovals(false);
       // Close the gateway first so its upgrade listeners stop and every client
       // receives a clean close before the HTTP servers go down.
