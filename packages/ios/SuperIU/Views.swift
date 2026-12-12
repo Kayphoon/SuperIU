@@ -1,299 +1,309 @@
 import SwiftUI
 
-private let iris = Color(red: 0.32, green: 0.28, blue: 0.79)
-private let mintInk = Color(red: 0.09, green: 0.62, blue: 0.43)
+let coral = Color(red: 0.78, green: 0.32, blue: 0.19)
 
-struct RootView: View {
-    @Bindable var workspace: Workspace
-    @Environment(\.scenePhase) private var phase
-    var body: some View {
-        Group {
-            if workspace.service == nil {
-                PairView(workspace: workspace)
-            } else {
-                Conversation(workspace: workspace)
-                    .sheet(isPresented: $workspace.showSessions) {
-                        SessionList(workspace: workspace)
-                            .presentationDragIndicator(.visible)
-                            .blur(radius: phase == .active ? 0 : 20)
-                    }
-            }
+extension ColorScheme {
+    var canvas: Color { Color(white: self == .dark ? 0.055 : 0.97) }
+    var card: Color { self == .dark ? Color(white: 0.13) : Color(red: 0.93, green: 0.925, blue: 0.92) }
+}
+
+extension View {
+    @ViewBuilder func floating() -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            glassEffect(.regular, in: Capsule())
+        } else { frosted }
+        #else
+        frosted
+        #endif
+    }
+
+    private var frosted: some View {
+        background {
+            Capsule().fill(.thinMaterial)
+                .overlay(Capsule().fill(LinearGradient(colors: [.white.opacity(0.09), .clear, .white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
+                .overlay(Capsule().stroke(.primary.opacity(0.12), lineWidth: 0.7))
+                .shadow(color: .black.opacity(0.09), radius: 8, y: 3)
         }
-        .tint(iris)
-        .buttonStyle(.plain)
-        .font(.body)
     }
 }
 
-private struct Portrait: View {
+struct Portrait: View {
     var size: CGFloat
     var body: some View {
         Image("Portrait").resizable().scaledToFit().frame(width: size, height: size)
-            .clipShape(Circle()).overlay(Circle().stroke(.primary.opacity(0.08)))
-            .accessibilityHidden(true)
+            .clipShape(Circle()).accessibilityHidden(true)
     }
 }
 
-struct PairView: View {
+struct RootView: View {
     let workspace: Workspace
-    @State private var link = ""
+    @AppStorage("appearance") private var appearance = "system"
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Portrait(size: 80).padding(.top, 48)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("连接 SuperIU").font(.largeTitle.bold())
-                    Text("在电脑端打开「设置 → 设备配对」，生成一次性链接，复制到这里。")
-                        .foregroundStyle(.secondary).lineSpacing(4)
+        Group {
+            if workspace.service == nil { PairView(workspace: workspace) }
+            else { Home(workspace: workspace) }
+        }
+        .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
+        .tint(coral).buttonStyle(.plain).font(.body)
+    }
+}
+
+enum Page: Int, CaseIterable {
+    case chat, tasks, create
+    var title: String { ["主会话", "任务", "创建"][rawValue] }
+    var icon: String { ["bubble.left", "checklist", "square.and.pencil"][rawValue] }
+}
+
+struct Home: View {
+    @Bindable var workspace: Workspace
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var highlight
+    @State var page = Page.chat
+    @State var drawer = false
+    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.3))) private var drag: CGFloat = 0
+    @State private var forward = true
+    @State private var reading = false
+    @FocusState private var editing: Bool
+    @State private var panel: Panel?
+    @State private var profile = false
+    enum Panel: String, Identifiable {
+        case settings, plugins
+        var id: String { rawValue }
+    }
+
+    private var detail: Bool { page == .chat && !workspace.onMain }
+    private var motion: Animation { reduceMotion ? .linear(duration: 0.1) : .snappy(duration: 0.34) }
+    private var compact: Bool { page == .chat && (reading || editing) }
+
+    var body: some View {
+        GeometryReader { frame in
+            let width = min(360, frame.size.width * 0.83)
+            let slide = max(0, min(width, (drawer ? width : 0) + drag))
+            ZStack(alignment: .leading) {
+                if slide > 0 {
+                    sidebar.frame(width: width).accessibilityHidden(!drawer)
                 }
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("配对链接").font(.subheadline.bold())
-                    SecureField("https://…/auth/connect/…", text: $link)
-                        .textFieldStyle(.plain).autocorrectionDisabled()
-                        #if os(iOS)
-                        .keyboardType(.URL).textInputAutocapitalization(.never)
-                        #endif
-                        .padding(16).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-                        .onSubmit(connect)
-                    if let invitation = try? Invitation(link) {
-                        Label(invitation.origin.absoluteString, systemImage: "lock.fill").font(.footnote)
+                screen
+                    .allowsHitTesting(!drawer && !profile).accessibilityHidden(drawer || profile)
+                    .overlay {
+                        if slide > 0 {
+                            Color.black.opacity(0.49 * slide / width).onTapGesture { toggleDrawer(false) }
+                        }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: slide / width * 46, style: .continuous))
+                    .shadow(color: .black.opacity(slide / width * 0.27), radius: 22)
+                    .offset(x: slide)
+                if profile {
+                    Profile(workspace: workspace) { withAnimation(motion) { profile = false } }
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.12, anchor: .top).combined(with: .opacity))
                 }
-                if let notice = workspace.notice { Text(notice).font(.callout).foregroundStyle(.red) }
-                Button(action: connect) {
-                    Text(workspace.loading ? "正在连接…" : "连接服务").font(.headline)
-                        .frame(maxWidth: .infinity).padding(.vertical, 16)
-                        .foregroundStyle(.white).background(iris, in: Capsule())
-                }.disabled(workspace.loading)
-                Label("仅通过 HTTPS 连接，设备密钥保存在本机钥匙串。", systemImage: "lock.shield")
-                    .font(.footnote).foregroundStyle(.secondary).lineSpacing(3)
-            }.padding(26).frame(maxWidth: 520)
-        }.background(LinearGradient(colors: [iris.opacity(0.10), .clear], startPoint: .topLeading, endPoint: .center))
-    }
-
-    private func connect() { Task { await workspace.connect(link) } }
-}
-
-private struct Notice: View {
-    let workspace: Workspace
-    var body: some View {
-        if let text = workspace.notice {
-            HStack {
-                Image(systemName: "exclamationmark.circle")
-                Text(text).frame(maxWidth: .infinity, alignment: .leading)
-                Button("刷新") { workspace.refresh() }.bold().disabled(workspace.loading)
-            }.font(.footnote).padding(14).background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+            }
+            .frame(width: frame.size.width, height: frame.size.height, alignment: .leading)
+            .background(scheme.canvas.ignoresSafeArea()).clipped()
+            .simultaneousGesture(drawerSwipe(width), including: profile ? .subviews : .all)
+        }
+        .animation(motion, value: drawer)
+        .onChange(of: workspace.status?.sessionId) { old, _ in
+            if old != nil { navigate(.chat) }
+            reading = false
+        }
+        .sheet(isPresented: $workspace.showSessions) {
+            SessionList(workspace: workspace) { navigate(.chat) }
+                .blur(radius: phase == .active ? 0 : 20)
+        }
+        .sheet(item: $panel) { item in
+            Group {
+                switch item {
+                case .settings: SettingsPanel(workspace: workspace)
+                case .plugins: Plugins(workspace: workspace)
+                }
+            }.presentationDragIndicator(.visible).blur(radius: phase == .active ? 0 : 20)
         }
     }
-}
 
-struct SessionList: View {
-    let workspace: Workspace
-    @State private var forgetting = false
-    var body: some View {
+    private func toggleDrawer(_ open: Bool) {
+        editing = false
+        withAnimation(motion) { drawer = open }
+    }
+
+    private func drawerSwipe(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 14)
+            .updating($drag) { value, offset, transaction in
+                guard drawer || value.startLocation.x < 28,
+                      abs(value.translation.width) > abs(value.translation.height) else { return }
+                transaction.animation = nil
+                offset = value.translation.width
+            }
+            .onEnded { value in
+                guard drawer || value.startLocation.x < 28,
+                      abs(value.translation.width) > abs(value.translation.height) else { return }
+                toggleDrawer((drawer ? width : 0) + value.predictedEndTranslation.width > width / 2)
+            }
+    }
+
+    private func navigate(_ target: Page) {
+        editing = false
+        forward = target.rawValue > page.rawValue
+        withAnimation(motion) {
+            drawer = false
+            if target != page { reading = false }
+            page = target
+        }
+    }
+
+    private func select(_ target: Page) {
+        if target == .chat, !workspace.onMain, workspace.canSend {
+            toggleDrawer(false)
+            workspace.openMain()
+            return
+        }
+        navigate(target)
+    }
+
+    private func choose(_ session: Session?) {
+        if let session, session.id == workspace.status?.sessionId { navigate(.chat); return }
+        toggleDrawer(false)
+        workspace.open(session)
+    }
+
+    private var screen: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Portrait(size: 44)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("SuperIU").font(.headline)
-                    HStack(spacing: 6) {
-                        Circle().fill(workspace.online ? mintInk : .orange).frame(width: 7, height: 7)
-                        Text(workspace.service?.credential.origin.host() ?? "").lineLimit(1)
-                        if !workspace.online { Text(workspace.loading ? "连接中" : "离线") }
-                    }.font(.caption).foregroundStyle(.secondary)
+            header.padding(.horizontal, 16).padding(.vertical, 6)
+            if let notice = workspace.notice {
+                HStack {
+                    Text(notice).frame(maxWidth: .infinity, alignment: .leading)
+                    Button("刷新") { workspace.refresh() }.bold().disabled(workspace.loading)
+                }.font(.footnote).padding(12).background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal)
+            }
+            if workspace.status?.status == "busy" {
+                Button { workspace.watchTask(); navigate(.chat) } label: {
+                    Label("其他任务正在运行，查看进度", systemImage: "waveform").font(.subheadline.bold()).padding(12)
+                }.disabled(workspace.loading)
+            }
+            ZStack {
+                Group {
+                    switch page {
+                    case .chat:
+                        Conversation(workspace: workspace, reading: $reading, editing: $editing)
+                            .id(workspace.status?.sessionId)
+                    case .tasks: TaskList(workspace: workspace, choose: choose)
+                    case .create: Create(workspace: workspace, choose: choose)
+                    }
+                }.id(page).transition(reduceMotion ? .opacity : .push(from: forward ? .trailing : .leading))
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            VStack(spacing: 11) {
+                if page == .chat, let id = workspace.status?.sessionId {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        if compact && !detail {
+                            Button { reading = false; editing = false } label: {
+                                Image(systemName: "bubble.left").frame(width: 50, height: 50).floating()
+                            }.accessibilityLabel("展开导航").transition(.scale.combined(with: .opacity))
+                        }
+                        Composer(workspace: workspace, id: id, editing: $editing, compact: compact) {
+                            reading = false
+                            editing = false
+                            workspace.send()
+                        }
+                    }
                 }
-                Spacer()
-                Menu {
-                    Button("刷新会话", systemImage: "arrow.clockwise") { workspace.refresh() }.disabled(workspace.loading)
-                    Button("断开连接", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { forgetting = true }
-                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).background(.primary.opacity(0.05), in: Circle()) }
-                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("连接设置")
-                Button { workspace.showSessions = false } label: {
-                    Image(systemName: "xmark").frame(width: 44, height: 44).background(.primary.opacity(0.05), in: Circle())
-                }.accessibilityLabel("关闭会话列表")
-            }.padding(.vertical, 12)
+                if !detail && !compact {
+                    dock.transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }.padding(.horizontal, 16).padding(.vertical, 6).animation(motion, value: compact)
+        }.background(scheme.canvas)
+    }
+
+    private var header: some View {
+        ZStack {
+            HStack(spacing: 10) {
+                Button { if detail { navigate(.tasks) } else { toggleDrawer(true) } } label: {
+                    Image(systemName: detail ? "chevron.left" : "line.3.horizontal.decrease").frame(width: 46, height: 46).floating()
+                }.accessibilityLabel(detail ? "返回任务" : "打开侧栏")
+                if detail {
+                    Button { workspace.showSessions = true } label: {
+                        HStack {
+                            Image(systemName: "text.alignleft").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(workspace.current?.name ?? "新任务").font(.subheadline.bold()).lineLimit(1)
+                                Text(workspace.running ? workspace.progress : "\(workspace.messages.count) 条消息").font(.caption).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.padding(.horizontal, 16).frame(minHeight: 52).floating()
+                    }
+                    Button { select(.chat) } label: {
+                        Image(systemName: "bubble.left").frame(width: 46, height: 46).floating()
+                    }.disabled(!workspace.canSend).accessibilityLabel("回到主会话")
+                } else {
+                    Spacer()
+                    HStack(spacing: 0) {
+                        Button { panel = .plugins } label: { Image(systemName: "square.grid.2x2").frame(width: 46, height: 46) }
+                            .accessibilityLabel("插件")
+                        Button { panel = .settings } label: {
+                            Image(systemName: "person.crop.circle").font(.title2).frame(width: 46, height: 46)
+                        }.accessibilityLabel("设置")
+                    }.floating()
+                }
+            }
+            if !detail {
+                if page == .chat {
+                    Button { editing = false; withAnimation(motion) { profile = true } } label: {
+                        Portrait(size: 38).frame(width: 58, height: 58).floating()
+                    }.accessibilityLabel("主会话，查看 SuperIU 信息")
+                } else { Text(page.title).font(.headline) }
+            }
+        }.frame(minHeight: 58)
+    }
+
+    private var dock: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                ForEach(Page.allCases, id: \.self) { tab in
+                    Button { select(tab) } label: {
+                        Image(systemName: tab.icon).symbolVariant(page == tab ? .fill : .none)
+                            .font(.title3).foregroundStyle(page == tab ? .primary : .secondary)
+                            .frame(maxWidth: .infinity).frame(height: 48).contentShape(Capsule())
+                            .background {
+                                if page == tab {
+                                    Capsule().fill(.primary.opacity(0.105)).matchedGeometryEffect(id: "tab", in: highlight)
+                                }
+                            }
+                    }.accessibilityLabel(tab.title).accessibilityAddTraits(page == tab ? .isSelected : [])
+                }
+            }.padding(4).floating()
+            Button { workspace.showSessions = true } label: {
+                Image(systemName: "laptopcomputer").font(.title3).frame(width: 56, height: 56).floating()
+            }.accessibilityLabel("会话与服务器")
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack { Portrait(size: 34); Text("SuperIU").font(.title2.bold()) }.padding(.top, 24)
+            Divider()
+            Button { select(.chat) } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "square.3.layers.3d").foregroundStyle(coral)
+                    VStack(alignment: .leading) {
+                        Text("主会话").font(.headline)
+                        Text("长期保留").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }.padding(14).background(.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+            }.disabled(!workspace.onMain && !workspace.canSend)
+            Button { choose(nil) } label: { Label("新建任务", systemImage: "plus").padding(12) }.disabled(!workspace.canSend)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("会话").font(.largeTitle.bold())
-                        Spacer()
-                        Button { workspace.open(nil) } label: {
-                            Label("新任务", systemImage: "plus").font(.subheadline.bold()).padding(.horizontal, 16)
-                                .frame(minHeight: 44).foregroundStyle(.white).background(iris, in: Capsule())
-                        }.disabled(!workspace.canSend).opacity(workspace.canSend ? 1 : 0.55)
-                    }.padding(.vertical, 20)
-                    Notice(workspace: workspace)
-                    Button { workspace.openMain() } label: {
-                        HStack(spacing: 12) {
-                            Portrait(size: 42)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Label("主会话", systemImage: "pin.fill").font(.headline)
-                                Text(workspace.onMain && workspace.running ? workspace.progress : "与 SuperIU 的长期对话")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: workspace.onMain ? "checkmark.circle.fill" : "chevron.right").foregroundStyle(iris)
-                        }.padding(16).background(iris.opacity(0.09), in: RoundedRectangle(cornerRadius: 20))
-                    }.disabled(!workspace.onMain && !workspace.canSend)
-                    if let current = workspace.current {
-                        row(current, active: true).padding(.top, 8)
-                    } else if workspace.running && !workspace.onMain {
-                        Button("查看当前任务") { workspace.showSessions = false }.padding()
-                    }
-                    let others = workspace.sessions.filter { $0.id != workspace.status?.sessionId }
-                    if !others.isEmpty {
-                        Text("最近任务").font(.subheadline.bold()).foregroundStyle(.secondary).padding(.top, 28)
-                        Text(workspace.running || workspace.status?.status == "busy" ? "任务结束后可切换会话。" : "打开任务会切换服务端的当前会话。")
-                            .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
-                        ForEach(others) { session in
-                            row(session, active: false)
-                            Divider()
-                        }
-                    } else if workspace.sessions.isEmpty && !workspace.running {
-                        if workspace.loading { ProgressView().frame(maxWidth: .infinity).padding(40) }
-                        else if workspace.online {
-                            ContentUnavailableView("还没有独立任务", systemImage: "bubble.left.and.text.bubble.right",
-                                                   description: Text("点「新任务」另开对话，主会话会保留。"))
-                        }
-                    }
-                }.padding(.bottom, 24)
-            }.refreshable { if !workspace.loading { workspace.refresh() } }
-        }.padding(.horizontal, 20).frame(maxWidth: 700)
-        .confirmationDialog("从本机移除连接？服务器上的会话会保留。", isPresented: $forgetting, titleVisibility: .visible) {
-            Button("断开并移除本机密钥", role: .destructive) { workspace.disconnect() }
-        }
-    }
-
-    private func row(_ session: Session, active: Bool) -> some View {
-        Button { workspace.open(session) } label: {
-            VStack(alignment: .leading, spacing: 9) {
-                if active {
-                    Label(workspace.running ? workspace.progress : "当前会话", systemImage: workspace.running ? "waveform" : "bubble.left.fill")
-                        .font(.caption.bold()).foregroundStyle(iris)
-                }
-                HStack(alignment: .firstTextBaseline) {
-                    Text(session.name).font(.headline).lineLimit(2)
-                    Spacer(minLength: 8)
-                    if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(session.updatedAt) {
-                        Text(date, format: .dateTime.month(.defaultDigits).day().locale(Locale(identifier: "zh_CN")))
-                            .font(.caption).foregroundStyle(.secondary)
+                    ForEach(workspace.sessions) { session in
+                        Button { choose(session) } label: {
+                            Label(session.name, systemImage: "bubble.left").lineLimit(1).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        }.disabled(!workspace.canSend && session.id != workspace.status?.sessionId)
                     }
                 }
-                if let summary = session.summary, !summary.isEmpty {
-                    Text(summary).font(.subheadline).lineLimit(2).lineSpacing(3).foregroundStyle(.secondary)
-                }
-                if active { Label("继续会话", systemImage: "arrow.right").font(.subheadline.bold()).foregroundStyle(iris).padding(.top, 6) }
-            }.padding(.vertical, 18).padding(.horizontal, active ? 17 : 2).frame(maxWidth: .infinity, alignment: .leading)
-                .background(iris.opacity(active ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 20)).contentShape(Rectangle())
-        }.disabled(!active && !workspace.canSend)
-    }
-}
-
-struct Conversation: View {
-    let workspace: Workspace
-    @FocusState private var editing: Bool
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button { editing = false; workspace.showSessions = true } label: {
-                    Image(systemName: "sidebar.left").font(.headline).frame(width: 44, height: 44)
-                }.accessibilityLabel("会话列表和新任务")
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(workspace.onMain ? "主会话" : workspace.current?.name ?? "新任务").font(.headline).lineLimit(1)
-                    Text(workspace.online ? workspace.status?.model ?? "" : workspace.status == nil ? "连接中" : "正在重连")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button { workspace.refresh() } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                }.disabled(workspace.loading).accessibilityLabel("同步进度")
-            }.padding(8)
-            Divider()
-            Notice(workspace: workspace)
-            if workspace.status?.status == "busy" {
-                Button { workspace.watchTask() } label: {
-                    Label("其他任务正在运行，查看进度", systemImage: "waveform")
-                        .font(.subheadline.bold()).foregroundStyle(iris).padding(14)
-                }.disabled(workspace.loading)
             }
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 22) {
-                        if workspace.status == nil {
-                            if workspace.loading { ProgressView("正在同步主会话").frame(maxWidth: .infinity).padding(.top, 48) }
-                        } else if workspace.messages.isEmpty && !workspace.running {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Portrait(size: 56)
-                                Text(workspace.onMain ? "今天想聊什么？" : "今天要做什么？").font(.title2.bold())
-                                Text(workspace.onMain ? "这里是你的主会话。新建任务不会打断这段对话。" : "任务会在已连接的服务上执行。")
-                                    .foregroundStyle(.secondary)
-                            }.padding(.top, 48)
-                        }
-                        ForEach(workspace.messages) { message in historyRow(message) }
-                        if !workspace.reply.isEmpty { bubble(workspace.reply, user: false) }
-                        if workspace.running {
-                            Label(workspace.progress, systemImage: "waveform").font(.subheadline.bold()).foregroundStyle(iris)
-                        }
-                        if let event = workspace.approval { approval(event) }
-                        Color.clear.frame(height: 1).id("end")
-                    }.padding(20)
-                }.scrollDismissesKeyboard(.interactively)
-                    .onChange(of: workspace.messages.last?.id, initial: true) { _, _ in reader.scrollTo("end") }
-                    .onChange(of: workspace.reply) { _, _ in reader.scrollTo("end") }
-                    .onChange(of: workspace.approval?.toolCallId) { _, _ in reader.scrollTo("end") }
-            }
-            if let id = workspace.status?.sessionId {
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("给 SuperIU 发消息", text: Binding(get: { workspace.drafts[id] ?? "" },
-                            set: { workspace.drafts[id] = $0 }), axis: .vertical)
-                        .textFieldStyle(.plain).lineLimit(1...6).focused($editing).padding(.leading, 10).padding(.vertical, 10)
-                    let enabled = workspace.canSend && !(workspace.drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    Button { editing = false; workspace.send() } label: {
-                        Image(systemName: "arrow.up").font(.title3.bold()).frame(width: 44, height: 44)
-                            .foregroundStyle(.white).background(iris.opacity(enabled ? 1 : 0.42), in: Circle())
-                    }.disabled(!enabled).accessibilityLabel("发送")
-                }.padding(8).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 28)).padding(14)
-            }
-        }.frame(maxWidth: 760)
-    }
-
-    @ViewBuilder private func historyRow(_ message: Message) -> some View {
-        if message.role == "tool" {
-            let results = message.toolResults ?? []
-            ForEach(results.indices, id: \.self) { index in
-                let result = results[index]
-                let icon = result.isError == true ? "exclamationmark.circle" : "checkmark.circle"
-                Label(result.name, systemImage: icon).font(.caption.monospaced()).foregroundStyle(.secondary)
-            }
-        } else if !message.content.isEmpty && message.role != "system" {
-            bubble(message.content, user: message.role == "user")
-        }
-    }
-
-    @ViewBuilder private func bubble(_ text: String, user: Bool) -> some View {
-        if user {
-            Text(verbatim: text).lineSpacing(4).textSelection(.enabled).padding(14)
-                .background(iris.opacity(0.11), in: RoundedRectangle(cornerRadius: 18))
-                .padding(.leading, 34).frame(maxWidth: .infinity, alignment: .trailing)
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) { Portrait(size: 30); Text("SuperIU").font(.subheadline.bold()) }
-                Text(verbatim: text).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func approval(_ event: Event) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("\(event.name ?? "工具") · \(event.riskLevel ?? "未知风险")").bold()
-            Text(event.reason ?? "请核对以下操作").font(.callout)
-            Text(verbatim: event.arguments ?? "无法读取参数").font(.footnote.monospaced()).textSelection(.enabled)
-            HStack {
-                Button("拒绝", role: .destructive) { Task { await workspace.decide(false) } }.buttonStyle(.bordered)
-                Spacer()
-                Button("仅允许一次") { Task { await workspace.decide(true) } }.buttonStyle(.borderedProminent)
-                    .disabled(event.arguments == nil)
-            }.disabled(workspace.deciding || !workspace.online)
-        }.padding(16).background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+            Button { panel = .settings } label: { Label("设置", systemImage: "gearshape").padding(12) }
+        }.padding(16)
     }
 }

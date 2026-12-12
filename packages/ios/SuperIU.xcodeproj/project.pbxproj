@@ -7,9 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0A864C7F2BA4223112B07F02 /* Conversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09B46AFF0BC1A9FE7964F4D3 /* Conversation.swift */; };
 		378B19C2F20C67DBB744605D /* Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C1F034003DC53B9F25B7EA /* Service.swift */; };
 		47C248989FAB088D51338BEF /* SuperIUApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D38A69B3CA54CA5EF3ED45 /* SuperIUApp.swift */; };
+		5ED90A25559DC30EBEB4A35E /* Panels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C393B2FE7E0DA4F20BDC181B /* Panels.swift */; };
 		7D0D0B787CFE0E7EE8D67172 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B3AC91281704EAB23986FE /* Workspace.swift */; };
+		7E8AFA0D23934FAAF394764C /* Tasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836EAF8CFD6BB8C085F043E5 /* Tasks.swift */; };
 		D7E7686AA27C0206E244BCB8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EE0D12297A405452E483BE46 /* Assets.xcassets */; };
 		DBC49CD82532B048AF077982 /* ServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A701DD92047406027479A03 /* ServiceTests.swift */; };
 		E08162D5B39B98F5BE794991 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0664EAF861FAB7B5DE255AD3 /* Views.swift */; };
@@ -27,10 +30,13 @@
 
 /* Begin PBXFileReference section */
 		0664EAF861FAB7B5DE255AD3 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
+		09B46AFF0BC1A9FE7964F4D3 /* Conversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Conversation.swift; sourceTree = "<group>"; };
 		1B00650B4FB01FC5A2AEC890 /* SuperIU.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SuperIU.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3A701DD92047406027479A03 /* ServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceTests.swift; sourceTree = "<group>"; };
 		7AA64AEFC47D76E2083C6BF1 /* SuperIUTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SuperIUTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		836EAF8CFD6BB8C085F043E5 /* Tasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tasks.swift; sourceTree = "<group>"; };
 		B4B3AC91281704EAB23986FE /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
+		C393B2FE7E0DA4F20BDC181B /* Panels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels.swift; sourceTree = "<group>"; };
 		D3D38A69B3CA54CA5EF3ED45 /* SuperIUApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuperIUApp.swift; sourceTree = "<group>"; };
 		D5C1F034003DC53B9F25B7EA /* Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Service.swift; sourceTree = "<group>"; };
 		EE0D12297A405452E483BE46 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -41,8 +47,11 @@
 			isa = PBXGroup;
 			children = (
 				EE0D12297A405452E483BE46 /* Assets.xcassets */,
+				09B46AFF0BC1A9FE7964F4D3 /* Conversation.swift */,
+				C393B2FE7E0DA4F20BDC181B /* Panels.swift */,
 				D5C1F034003DC53B9F25B7EA /* Service.swift */,
 				D3D38A69B3CA54CA5EF3ED45 /* SuperIUApp.swift */,
+				836EAF8CFD6BB8C085F043E5 /* Tasks.swift */,
 				0664EAF861FAB7B5DE255AD3 /* Views.swift */,
 				B4B3AC91281704EAB23986FE /* Workspace.swift */,
 			);
@@ -167,8 +176,11 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0A864C7F2BA4223112B07F02 /* Conversation.swift in Sources */,
+				5ED90A25559DC30EBEB4A35E /* Panels.swift in Sources */,
 				378B19C2F20C67DBB744605D /* Service.swift in Sources */,
 				47C248989FAB088D51338BEF /* SuperIUApp.swift in Sources */,
+				7E8AFA0D23934FAAF394764C /* Tasks.swift in Sources */,
 				E08162D5B39B98F5BE794991 /* Views.swift in Sources */,
 				7D0D0B787CFE0E7EE8D67172 /* Workspace.swift in Sources */,
 			);

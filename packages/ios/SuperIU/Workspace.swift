@@ -75,10 +75,10 @@ final class Workspace {
         resetTurn()
     }
 
-    func open(_ session: Session?) {
+    func open(_ session: Session?, draft: String = "") {
         if let session, session.id == status?.sessionId { showSessions = false; return }
         guard canSend else { return }
-        observe(.select(session?.id))
+        observe(.select(session?.id, draft))
     }
 
     func openMain() {
@@ -102,7 +102,7 @@ final class Workspace {
 
     func refresh() { observe(.sync) }
 
-    private enum Action { case sync, viewMain, watch, select(String?), submit(String, String) }
+    private enum Action { case sync, viewMain, watch, select(String?, String), submit(String, String) }
 
     // Only reads are retried. A dropped POST may already have started a turn.
     private func observe(_ action: Action) {
@@ -119,12 +119,13 @@ final class Workspace {
                     switch next {
                     case .viewMain: main = true
                     case .watch: main = false
-                    case .select(let id):
+                    case .select(let id, let draft):
                         let snapshot: Snapshot = try await api.json(id == nil ? "sessions/new" : "sessions/load",
                                                                    body: id.map { ["sessionIdOrPath": $0] } ?? [:])
                         try Task.checkCancellation()
                         status = snapshot.status
                         messages = snapshot.messages
+                        if id == nil, !draft.isEmpty { drafts[snapshot.status.sessionId] = draft }
                         main = snapshot.status.isMain
                         showSessions = false
                     case .submit(let id, let text):
