@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -46,7 +46,17 @@ export class FeatureRepository {
     }
     const additions = this.git('diff', '--no-renames', '--diff-filter=A', '--name-only', '-z', base, head, '--');
     if (additions) {
-      const conflict = this.git('--literal-pathspecs', 'ls-files', '--others', '-z', '--', ...additions.split('\0').filter(Boolean)).split('\0')[0];
+      const paths = additions.split('\0').filter(Boolean);
+      // A pathspec for src/a does not match an untracked file named src.
+      for (const path of paths) {
+        for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) {
+          const parent = path.slice(0, i);
+          const entry = lstatSync(join(this.cwd, parent), { throwIfNoEntry: false });
+          if (!entry) break;
+          if (!entry.isDirectory()) throw new Error(`Untracked file overlaps the candidate: ${parent}`);
+        }
+      }
+      const conflict = this.git('--literal-pathspecs', 'ls-files', '--others', '-z', '--', ...paths).split('\0')[0];
       if (conflict) throw new Error(`Untracked file overlaps the candidate: ${conflict}`);
     }
   }
@@ -109,17 +119,17 @@ export class FeatureRepository {
     }
   }
 
-  async check(head: string, command: string, signal: AbortSignal, beforeRun: (dir: string) => void) {
+  async check(head: string, command: string, signal: AbortSignal, beforeRun: (dir: string, pid: number) => void) {
     const dir = mkdtempSync(join(tmpdir(), 'superiu-check-'));
     try {
       await run('git', ['worktree', 'add', '--detach', dir, head], { cwd: this.cwd });
       try {
         signal.throwIfAborted();
         // Checks run code from the candidate. Only the host can opt in and choose the command.
-        beforeRun(dir);
         const context = new LocalExecutionContext({ workspaceDir: dir });
         const result = await context.executeCommand({
           command, signal, timeoutMs: 300000,
+          onSpawn: pid => beforeRun(dir, pid),
           env: { PATH: process.env.PATH ?? '', HOME: dir, CI: '1' }
         });
         signal.throwIfAborted();

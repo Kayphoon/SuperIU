@@ -37,6 +37,8 @@ SUPERIU_FEATURE_CHECK='node --test' node /path/to/SuperIU/packages/ui/dist/serve
 
 看到“需要处理”时，先用 `/feature diff <任务编号>` 核对改动。确认旧进程已结束、外部副作用可接受且可以重试，再发送 `/feature` 给出的 **`/feature resume <任务编号> <确认码>`**。确认码成功使用一次即失效，恢复不能代替审批。没有恢复提示时，保留需要的改动后再取消并重建。
 
+服务能检测到旧检查仍在运行时，会拒绝恢复或取消后新建任务，保留未用的确认码。Linux 和 macOS 检查整个进程组，Windows 只检查启动进程。服务不会根据保存的进程号终止进程。进程号可能被复用，旧版记录可能没有进程号，主动脱离进程组的子进程也可能继续运行，仍需人工核对。
+
 在 Node 24 下运行 `pnpm build` 和 `node scripts/smoke-feature-recovery.mjs` 可复测强制终止。脚本仅使用本机脚本模型、临时仓库和独立服务子进程。
 
 ## 对照 Kayphoon 的 SuperProject 0.8.3

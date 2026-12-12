@@ -45,6 +45,8 @@ export class LocalExecutionContext implements ExecutionContext {
     signal?: AbortSignal;
     /** When supplied, replace the inherited server environment entirely. */
     env?: Record<string, string>;
+    /** Persist the detached process group before a recoverable check can start. */
+    onSpawn?: (pid: number) => void;
   }): Promise<{
     stdout: string;
     stderr: string;
@@ -54,7 +56,9 @@ export class LocalExecutionContext implements ExecutionContext {
   }> {
     const { command, timeoutMs = 30_000, signal } = params;
 
-    const subprocess = execa(command, {
+    // On POSIX the shell sees EOF if the service dies before recording its PID.
+    const gated = params.onSpawn && process.platform !== 'win32';
+    const subprocess = execa(gated ? `read -r superiu_start || exit 1\n${command}` : command, {
       shell: true,
       cwd: this.workspaceDir,
       env: params.env,
@@ -86,6 +90,17 @@ export class LocalExecutionContext implements ExecutionContext {
         // Ignore
       }
     };
+
+    if (params.onSpawn && subprocess.pid) {
+      try {
+        params.onSpawn(subprocess.pid);
+        if (gated) subprocess.stdin.end('start\n');
+      } catch (err) {
+        killTree();
+        await subprocess;
+        throw err;
+      }
+    }
 
     let timedOut = false;
     const timeoutTimer = setTimeout(() => {

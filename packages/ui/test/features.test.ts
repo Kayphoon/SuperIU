@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -256,7 +256,7 @@ it('retains a rejection and the Lead history across an interrupted planning roun
 it('blocks a second owner and requires a matching checkout, candidate and check command to resume', async () => {
   const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [stage('first'), stage('later')] }))
-    .mockResolvedValueOnce(file('first.cjs'))
+    .mockResolvedValueOnce(file('src/first.cjs'))
     .mockImplementationOnce(() => new Promise(() => {}))
     .mockResolvedValueOnce(file('later.cjs'));
   const { id } = await send('/feature new drift');
@@ -277,9 +277,15 @@ it('blocks a second owner and requires a matching checkout, candidate and check 
   writeFileSync(join(cwd, 'sum.test.js'), 'local');
   await send(resume, 409);
   git('restore', 'sum.test.js');
-  writeFileSync(join(cwd, 'first.cjs'), 'untracked');
+  writeFileSync(join(cwd, 'src'), 'user file');
   await send(resume, 409);
-  rmSync(join(cwd, 'first.cjs'));
+  expect(readFileSync(join(cwd, 'src'), 'utf8')).toBe('user file');
+  rmSync(join(cwd, 'src'));
+  mkdirSync(join(cwd, 'src'));
+  writeFileSync(join(cwd, 'src/first.cjs'), 'untracked');
+  await send(resume, 409);
+  rmSync(join(cwd, 'src/first.cjs'));
+  writeFileSync(join(cwd, 'src/other.cjs'), 'unrelated');
   await server.close();
   vi.stubEnv('SUPERIU_FEATURE_CHECK', 'node --version');
   server = await boot();

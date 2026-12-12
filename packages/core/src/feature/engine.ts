@@ -34,6 +34,7 @@ type Checkpoint = {
   activeStage?: number;
   snapshots?: [string, string][];
   checkDir?: string;
+  checkPid?: number;
 };
 type Feature = {
   id: string;
@@ -136,16 +137,32 @@ export class FeatureEngine {
     this.save(f);
   }
 
+  private confirmCheckStopped() {
+    const checkpoint = this.feature?.checkpoint;
+    if (!checkpoint?.checkPid) return;
+    // The shell can exit before its children. Probe the entire detached group without killing it.
+    const pid = checkpoint.checkPid;
+    try {
+      process.kill(process.platform === 'win32' ? pid : -pid, 0);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return;
+      throw err;
+    }
+    throw new Error(`Previous check is still running. Inspect ${checkpoint.checkDir} before retrying.`);
+  }
+
   resume(id: string, confirmation: string) {
     const f = this.get(id);
     if (this.job || f.status !== 'stuck' || !confirmation || confirmation !== f.confirmation || !f.checkpoint) {
       throw new Error('Expired recovery confirmation. Refresh /feature.');
     }
+    this.confirmCheckStopped();
     this.confirm(f);
     this.repo.confirmWorktree(f.base, f.head);
     delete f.error;
     delete f.confirmation;
     delete f.checkpoint.checkDir;
+    delete f.checkpoint.checkPid;
     if (f.checks?.ok && f.planned === f.requests.length) this.ready(f);
     else this.run(f, f.checkpoint);
   }
@@ -178,6 +195,7 @@ export class FeatureEngine {
     if (this.job || (this.feature && !['merged', 'cancelled'].includes(this.feature.status))) {
       throw new Error('Finish or cancel the current feature first.');
     }
+    this.confirmCheckStopped();
     const target = this.repo.target();
     this.repo.confirm(target.branch, target.base, target.base);
     const f: Feature = {
@@ -395,12 +413,14 @@ export class FeatureEngine {
       }
       f.status = 'verifying';
       this.save(f);
-      f.checks = await this.repo.check(f.head, this.checkCommand, signal, dir => {
+      f.checks = await this.repo.check(f.head, this.checkCommand, signal, (dir, pid) => {
         checkpoint.checkDir = dir;
+        checkpoint.checkPid = pid;
         this.save(f);
       });
       signal.throwIfAborted();
       delete checkpoint.checkDir;
+      delete checkpoint.checkPid;
       if (!f.checks.ok) {
         if (++checkpoint.repairs > 3) throw new Error('Checks still failing after three repairs.');
         checkpoint.repair = `Checks failed. ${f.checks.output}`;

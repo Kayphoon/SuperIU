@@ -1,4 +1,4 @@
-// Run after pnpm build. Kill the actual service, including once while its detached check is alive.
+// Run after pnpm build. Kill the actual service, including while its detached checks are alive.
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import { once } from 'node:events';
@@ -18,7 +18,7 @@ if (process.send && process.argv[2] === '--fixture-server') {
 
 async function until(condition, label) {
   const deadline = Date.now() + 10000;
-  while (!condition()) {
+  while (!await condition()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
     await delay(20);
   }
@@ -71,11 +71,14 @@ async function verify() {
     console.log('SIGKILL', service.pid, state().status);
     service = null;
   }
-  async function send(command = '/feature', status = 200) {
+  async function request(command) {
     const response = await fetch(url + '/api/features', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ command, language: 'en' }), signal: AbortSignal.timeout(8000) });
-    const result = await response.json();
-    assert.equal(response.status, status, JSON.stringify(result));
+    return { code: response.status, result: await response.json() };
+  }
+  async function send(command = '/feature', status = 200) {
+    const { code, result } = await request(command);
+    assert.equal(code, status, JSON.stringify(result));
     return result;
   }
   try {
@@ -88,9 +91,10 @@ async function verify() {
       for (const name of names) assert.equal(require('./' + name)(-7, 3), -4);
       const log = ${JSON.stringify(log)};
       fs.appendFileSync(log, names.join(',') + '\\n');
-      if (fs.readFileSync(log, 'utf8').trim().split('\\n').length === 2) {
+      const count = fs.readFileSync(log, 'utf8').trim().split('\\n').length;
+      if (count === 2 || count === 4) {
         const timer = setInterval(() => {
-          if (fs.existsSync(log + '.release')) { clearInterval(timer); fs.writeFileSync(log + '.finished', 'ok'); }
+          if (fs.existsSync(log + '.release' + count)) { clearInterval(timer); fs.writeFileSync(log + '.finished' + count, 'ok'); }
         }, 20);
         setTimeout(() => process.exit(1), 15000).unref();
       }
@@ -141,11 +145,19 @@ async function verify() {
     assert.match((await send(`/feature diff ${id}`)).text, /grow3.cjs/);
     await send(`/feature approve ${first}`, 409);
     await send(`/feature resume ${id} wrong`, 409);
-    writeFileSync(log + '.release', '');
-    await until(() => existsSync(log + '.finished'), 'old check to finish');
-    assert.equal(checks().length, 2);
     const retry = paused.text.match(/\/feature resume \S+ \S+/)[0];
-    await send(retry);
+    assert.match((await send(retry, 409)).error, /still running/);
+    writeFileSync(log + '.release2', '');
+    await until(() => existsSync(log + '.finished2'), 'old check to finish');
+    assert.equal(checks().length, 2);
+    // The marker can be written a few milliseconds before the process group exits.
+    await until(async () => {
+      const { code, result } = await request(retry);
+      if (code === 200) return true;
+      assert.equal(code, 409);
+      assert.match(result.error, /still running/);
+      return false;
+    }, 'old check process group to exit');
     await send(retry, 409);
     await until(() => state().status === 'ready', 'confirmed check');
     assert.deepEqual(calls.slice(completed), ['plan grow3', 'plan grow3', 'work grow3']);
@@ -189,6 +201,19 @@ echo stopped >> .git/merge-log
     assert.equal(checks().length, 3);
     assert.equal(git('for-each-ref', 'refs/worktree'), '');
     console.log('PASS cancelled stays closed, no extra model calls or checks');
+    const orphan = await send('/feature new orphan');
+    await until(() => checks().length === 4, 'check before cancellation');
+    await crash();
+    await boot();
+    await send(`/feature cancel ${orphan.id}`);
+    await crash();
+    await boot();
+    assert.match((await send('/feature new blocked', 409)).error, /still running/);
+    assert.equal(checks().length, 4);
+    assert.deepEqual(calls.slice(count), ['plan orphan', 'work orphan']);
+    writeFileSync(log + '.release4', '');
+    await until(() => existsSync(log + '.finished4'), 'cancelled check to finish');
+    console.log('PASS neither retry nor cancel and restart can overlap a surviving check');
   } finally {
     if (service && service.exitCode === null && !service.signalCode) {
       service.kill('SIGKILL');
