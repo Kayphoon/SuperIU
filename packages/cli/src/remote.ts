@@ -51,8 +51,9 @@ export async function startRemote() {
           session = snapshot.status.sessionId;
           messages = snapshot.messages;
         } else {
-          session = (await status()).sessionId;
-          messages = await (await request('messages')).json() as Messages;
+          const current = (await status()).sessionId;
+          messages = await (await request(`messages?expectedSessionId=${encodeURIComponent(current)}`)).json() as Messages;
+          session = current;
         }
         for (const m of messages) console.log(stripVTControlCharacters(`${m.role} > ${m.content}`));
       } else if (prompt) {

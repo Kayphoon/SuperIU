@@ -285,6 +285,10 @@ describe('Seamless reconnection (chat turn journal)', () => {
     expect((await post('chat', { prompt: 'hello', expectedSessionId: 'stale' })).status).toBe(409);
     const desktop = await startChat();
     const { activeTurn } = await status();
+    expect(desktop.headers.get('X-SuperIU-Turn-Id')).toBe(activeTurn!.turnId);
+    expect((await post('abort?expectedSessionId=other', {})).status).toBe(409);
+    expect((await post('clear', {})).status).toBe(409);
+    expect((await post('sessions/delete', { id: parked.instance().getSessionId() })).status).toBe(409);
     expect((await post('sessions/new', {})).status).toBe(409);
     expect((await post('sessions/load', { sessionIdOrPath: 'other' })).status).toBe(409);
     expect((await fetch(`${handle!.url}/api/chat/stream?turnId=other`)).status).toBe(409);
@@ -321,6 +325,8 @@ describe('Seamless reconnection (chat turn journal)', () => {
     await (await startChat()).text();
     const task = await api('sessions/new', {});
     expect(task.status.isMain).toBe(false);
+    expect((await fetch(`${handle!.url}/api/messages?expectedSessionId=${id}`)).status).toBe(409);
+    expect(await api(`messages?expectedSessionId=${task.status.sessionId}`)).toEqual([]);
     expect(task.status.sessionId).not.toBe(id);
     expect(task.messages).toEqual([]);
     const chat = await fetch(`${handle!.url}/api/chat`, { method: 'POST', body: JSON.stringify({ prompt: 'separate' }) });

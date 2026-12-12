@@ -1999,8 +1999,9 @@ async function handleGetAttachment(
 async function handleApi(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  pathname: string
+  url: URL
 ): Promise<boolean> {
+  const { pathname, searchParams } = url;
   const method = req.method ?? 'GET';
   const allowed = API_METHODS[pathname];
 
@@ -2281,6 +2282,14 @@ async function handleApi(
     return true;
   }
 
+  if (pathname === '/api/messages' || pathname === '/api/clear' || pathname === '/api/abort') {
+    const expected = searchParams.get('expectedSessionId');
+    if (expected !== null && expected !== runner.getSessionId()) {
+      sendError(res, 409, 'The active session has changed.');
+      return true;
+    }
+  }
+
   if (pathname === '/api/messages' && method === 'GET') {
     sendJson(res, 200, serializeMessages(runner.getMessages()));
     return true;
@@ -2358,8 +2367,7 @@ async function handleApi(
     (pathname === '/api/sessions' && method === 'DELETE')
   ) {
     let reference = '';
-    const reqUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-    const queryRef = reqUrl.searchParams.get('sessionIdOrPath') || reqUrl.searchParams.get('id');
+    const queryRef = searchParams.get('sessionIdOrPath') || searchParams.get('id');
     if (queryRef) {
       reference = queryRef.trim();
     } else {
@@ -2383,6 +2391,10 @@ async function handleApi(
       return true;
     }
 
+    if (runner.status !== 'idle' || activeTurnStatus()) {
+      sendError(res, 409, 'Cannot delete sessions during a turn.');
+      return true;
+    }
     try {
       const result = runner.deleteSession(reference);
       sendJson(res, 200, {
@@ -2401,13 +2413,16 @@ async function handleApi(
   }
 
   if (pathname === '/api/clear' && method === 'POST') {
+    if (runner.status !== 'idle' || activeTurnStatus()) {
+      sendError(res, 409, 'Cannot clear a session during a turn.');
+      return true;
+    }
     runner.reset();
     sendJson(res, 200, { status: buildStatus(), messages: serializeMessages(runner.getMessages()) });
     return true;
   }
 
   if (pathname === '/api/history' && method === 'GET') {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     const query = url.searchParams.get('q') ?? undefined;
     const limitParam = Number.parseInt(url.searchParams.get('limit') ?? '', 10);
     const limit = Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 20;
@@ -2620,7 +2635,6 @@ async function handleApi(
   ) {
     // The name arrives as `?name=…` (DELETE) or in the JSON body (POST); a
     // DELETE may carry a body too, so fall back to it either way.
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     let name = url.searchParams.get('name')?.trim() ?? '';
     if (!name) {
       try {
@@ -2758,9 +2772,6 @@ const TURN_JOURNAL_MAX_EVENTS = 2000;
  * out the production window.
  */
 let chatGraceMs = 90_000;
-
-/** Monotonic source of per-turn ids; unique within one server process. */
-let turnCounter = 0;
 
 /** One journaled frame: the payload exactly as written, with `seqId` stamped in. */
 interface JournaledFrame {
@@ -2948,13 +2959,15 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
     return;
   }
 
+  // A reconnect can outlive both a session switch and a server restart.
+  const journal = new EventJournal(crypto.randomUUID());
+  res.setHeader('X-SuperIU-Turn-Id', journal.turnId);
   writeSseHead(res);
 
   // Capture the runner for this turn: a later rebuild replaces the module-level
   // `runner`, and a stale grace timer must abort the turn it belongs to.
   const turnRunner = runner;
 
-  const journal = new EventJournal(`turn-${++turnCounter}`);
   const turn: ActiveTurn = {
     journal,
     sinks: new Set(),
@@ -3453,7 +3466,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
           dshProxy.handle(req, res, url);
           return;
         }
-        if (await handleApi(req, res, pathname)) return;
+        if (await handleApi(req, res, url)) return;
         if (req.method === 'GET' || req.method === 'HEAD') {
           await handleStatic(req, res, pathname);
           return;

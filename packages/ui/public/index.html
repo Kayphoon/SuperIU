@@ -6899,6 +6899,7 @@
       // i18n guard reads an unknown lowercase token inside a guarded function as
       // possible copy; a protocol token is data, and this is its one definition.
       const SSE_FRAME_SYNC = 'sync';
+      const SSE_TURN_HEADER = 'X-SuperIU-Turn-Id';
 
       /**
        * Named results for the stream state machines. The values are internal
@@ -7226,8 +7227,8 @@
         // A storage object rather than `localStorage` directly, so a private-mode
         // throw is caught inside the queue instead of at module evaluation.
         storage: {
-          getItem: (key) => localStorage.getItem(key),
-          setItem: (key, value) => localStorage.setItem(key, value)
+          getItem: (key) => localStorage.getItem(`${key}.${state.transcriptSessionId}`),
+          setItem: (key, value) => localStorage.setItem(`${key}.${state.transcriptSessionId}`, value)
         }
       });
       let drainingQueue = false;
@@ -7283,10 +7284,10 @@
       /** Restore held prompts after a reload, before the link is confirmed. */
       function restorePendingQueue() {
         const items = pendingQueue.restore();
+        renderComposerQueueHint();
         if (!items.length) return;
         if (transcript.querySelector('.siu-empty')) transcript.innerHTML = '';
         for (const item of items) renderQueuedPrompt(item);
-        renderComposerQueueHint();
         scrollToBottom(true);
       }
 
@@ -8880,7 +8881,6 @@
       }
 
       function renderStatus(payload) {
-        if (state.lastStatus && payload.sessionId !== state.lastStatus.sessionId) clearPreviewReference();
         // Kept so a language switch can re-render this panel without a fetch.
         state.lastStatus = payload;
         setStatus(payload.status);
@@ -9023,7 +9023,8 @@
       async function refreshSessions(options = {}) {
         if (state.unauthorized) return [];
         try {
-          state.sessions = await api('/api/sessions');
+          const sessions = await api('/api/sessions');
+          state.sessions = sessions.map(session => ({ ...session, active: session.id === state.transcriptSessionId }));
           renderSessions(state.sessions);
           return state.sessions;
         } catch (err) {
@@ -9173,7 +9174,7 @@
                   resetDelBtn();
                 }
               });
-              item.appendChild(delBtn);
+              if (!session.isMain) item.appendChild(delBtn);
 
               const activate = () => {
                 closeMobileSidebar();
@@ -9700,6 +9701,17 @@
             return STREAM_OUTCOME.BUSY;
           }
 
+          if (response.status === 409) {
+            bubble.remove();
+            turn.remove();
+            promptInput.value = [text, promptInput.value].filter(Boolean).join('\n');
+            pendingAttachments.unshift(...promptAttachments);
+            renderAttachments();
+            autosize();
+            toast(tr('toast.sessionConflict'), 'error');
+            return STREAM_OUTCOME.BUSY;
+          }
+
           if (!response.ok) {
             const payload = await response.json().catch(() => ({}));
             // Same rule as `api()`: a server `error` is already a sentence; a
@@ -9710,6 +9722,7 @@
           }
 
           // From here the server owns a turn; a dropped socket must not lose it.
+          const turnId = response.headers.get(SSE_TURN_HEADER);
           for (;;) {
             try {
               await consumeStream(response);
@@ -9752,8 +9765,9 @@
 
             // Reattach: replay every frame after the last one applied, then
             // live-stream to the terminal frame.
+            if (!turnId) return STREAM_OUTCOME.INTERRUPTED;
             try {
-              response = await fetch('/api/chat/stream?fromSeqId=' + seqTracker.lastSeqId, {
+              response = await fetch('/api/chat/stream?fromSeqId=' + seqTracker.lastSeqId + '&turnId=' + encodeURIComponent(turnId), {
                 signal: controller.signal
               });
             } catch (err) {
@@ -9844,7 +9858,7 @@
             // The cache is updated in place rather than via renderMessages() so
             // the turn's fold state and scroll position survive.
             try {
-              state.messages = await api('/api/messages');
+              state.messages = await api('/api/messages?expectedSessionId=' + encodeURIComponent(state.transcriptSessionId));
               state.transcriptDirty = false;
             } catch {
               /* keep the transcript marked dirty; a switch simply leaves it alone */
@@ -9871,7 +9885,7 @@
       async function abortTurn() {
         if (state.controller) state.controller.abort();
         try {
-          await api('/api/abort', { method: 'POST' });
+          await api('/api/abort?expectedSessionId=' + encodeURIComponent(state.transcriptSessionId), { method: 'POST' });
         } catch {
           /* stream teardown already aborted the turn */
         }
@@ -9886,7 +9900,7 @@
 
         if (cmd === '/clear') {
           try {
-            const payload = await postJson('/api/clear', {});
+            const payload = await postJson('/api/clear?expectedSessionId=' + encodeURIComponent(state.transcriptSessionId), {});
             renderStatus(payload.status);
             // reset_boundary is a message, so this can be the first write of a
             // draft session — re-read the list rather than leave it stale.
@@ -10082,13 +10096,35 @@
       // =======================================================================
       // Session actions
       // =======================================================================
+      const drafts = new Map();
+
+      function showSession({ status, messages }) {
+        const previous = state.transcriptSessionId;
+        if (previous && previous !== status.sessionId) {
+          if (promptInput.value || pendingAttachments.length) {
+            drafts.set(previous, { text: promptInput.value, attachments: pendingAttachments.slice() });
+          }
+          const draft = drafts.get(status.sessionId);
+          drafts.delete(status.sessionId);
+          promptInput.value = draft?.text || '';
+          pendingAttachments.length = 0;
+          if (draft) pendingAttachments.push(...draft.attachments);
+          renderAttachments();
+          autosize();
+          clearPreviewReference();
+        }
+        state.transcriptSessionId = status.sessionId;
+        renderStatus(status);
+        renderMessages(messages || []);
+        restorePendingQueue();
+        if (previous) void drainPendingQueue();
+      }
+
       async function createNewSession() {
         if (state.running) return toast(tr('toast.abortFirst'), 'error');
         try {
           const payload = await postJson('/api/sessions/new', {});
-          renderStatus(payload.status);
-          state.transcriptSessionId = payload.status.sessionId;
-          renderMessages(payload.messages || []);
+          showSession(payload);
           await refreshComposerSettings();
           if (state.lastStatus) renderComposerControls(state.lastStatus);
           await refreshSessions();
@@ -14604,8 +14640,10 @@
 
       async function addFiles(files) {
         if (!files || !files.length) return;
+        const sessionId = state.transcriptSessionId;
         for (const file of Array.from(files)) {
           const item = await processImageFile(file);
+          if (state.transcriptSessionId !== sessionId) return;
           if (item) {
             pendingAttachments.push(item);
           }
@@ -14630,6 +14668,7 @@
       }
 
       function submit() {
+        if (!state.transcriptSessionId) return toast(tr('toast.sessionConflict'), 'error');
         const value = promptInput.value;
         const attachments = pendingAttachments.slice();
         if (!value.trim() && attachments.length === 0) return;
@@ -14801,9 +14840,7 @@
         }
         try {
           const payload = await postJson('/api/sessions/load', { sessionIdOrPath: reference });
-          renderStatus(payload.status);
-          state.transcriptSessionId = payload.status.sessionId;
-          renderMessages(payload.messages || []);
+          showSession(payload);
           await refreshComposerSettings();
           if (state.lastStatus) renderComposerControls(state.lastStatus);
           toast(tr('toast.loadedSession', { id: reference.slice(0, 8) }), 'ok');
@@ -14823,12 +14860,12 @@
         try {
           const payload = await postJson('/api/sessions/delete', { sessionIdOrPath: reference });
           toast(tr('toast.sessionDeleted'), 'ok');
-          if (payload.activeDeleted) {
-            renderStatus(payload.status);
-            renderMessages(payload.messages || []);
+          if (payload.deletedId === state.transcriptSessionId) {
+            showSession(payload);
             await refreshComposerSettings();
             if (state.lastStatus) renderComposerControls(state.lastStatus);
           }
+          drafts.delete(payload.deletedId);
           await refreshSessions();
         } catch (err) {
           toast(err.message, 'error');
@@ -15079,19 +15116,14 @@
 
         try {
           const status = await api('/api/status');
-          renderStatus(status);
-          renderMessages(await api('/api/messages'));
-          state.transcriptSessionId = status.sessionId;
+          const messages = await api('/api/messages?expectedSessionId=' + encodeURIComponent(status.sessionId));
+          showSession({ status, messages });
         } catch (err) {
           if (state.unauthorized) return;
           toast(tr('toast.bootFailed', { message: err.message }), 'error');
           renderEmptyState();
         }
         if (state.unauthorized) return;
-
-        // Restore prompts held before a reload; they render as ghost bubbles
-        // and drain once the link is confirmed healthy (below).
-        restorePendingQueue();
 
         await refreshSessions();
         await refreshHistory();

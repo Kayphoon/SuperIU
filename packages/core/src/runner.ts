@@ -883,6 +883,10 @@ export class AgentRunner {
       activeSessionId === reference ||
       (resolved !== null && activeFilePath !== null && path.resolve(activeFilePath) === path.resolve(resolved));
 
+    if ((resolved && path.basename(resolved) === 'main.jsonl') || (isActive && this.session.header.kind === 'main')) {
+      throw new Error('The main session cannot be deleted');
+    }
+
     if (!resolved) {
       if (isActive) {
         this.session.close();
