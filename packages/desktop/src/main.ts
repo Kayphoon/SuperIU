@@ -524,7 +524,7 @@ function createWindow(url?: string): BrowserWindow {
   });
 
   attachSpaRecovery(win);
-  attachLocalPreview(win);
+  attachLocalPreview(win, () => serverHandle?.port);
   if (url) void win.loadURL(url);
   return win;
 }

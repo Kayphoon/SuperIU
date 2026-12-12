@@ -37,7 +37,7 @@ function createPreview(target: URL): WebContentsView {
   return view;
 }
 
-export function attachLocalPreview(win: BrowserWindow): void {
+export function attachLocalPreview(win: BrowserWindow, localPort: () => number | undefined): void {
   const host = win.webContents;
   let view: WebContentsView | undefined;
   let bounds: Electron.Rectangle | null = null;
@@ -81,7 +81,7 @@ export function attachLocalPreview(win: BrowserWindow): void {
   }
 
   function open(raw: string): void {
-    const target = previewUrl(raw, host.getURL());
+    const target = previewUrl(raw, host.getURL(), localPort());
     close();
     if (!target) return report({ status: 'invalid' });
     const current = createPreview(target);
