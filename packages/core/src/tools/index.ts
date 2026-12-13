@@ -3,6 +3,7 @@ import { createReadFileTool, createWriteFileTool, type FsToolOptions } from './f
 
 export * from './bash.js';
 export * from './fs.js';
+export * from './browser.js';
 
 export interface ToolCollectionOptions extends BashToolOptions, FsToolOptions {}
 

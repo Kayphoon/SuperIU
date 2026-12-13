@@ -22,7 +22,6 @@
   "dependencies": {
     "@agent/core": "workspace:*",
     "@agent/protocol": "workspace:*",
-    "@deepseek-ai/dsh": "0.2.2-rc.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {

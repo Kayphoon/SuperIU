@@ -660,10 +660,10 @@ async function runSmokeTests() {
     sessionA.appendMessage({ role: 'user', content: 'real conversation' });
     const fileA = sessionA.getFilePath();
     assert(fileA, 'expected a persisted session file for A');
-    // Backdate A so recency is decided by write order rather than by how close
-    // together the two appends land on the filesystem clock.
-    const past = new Date(Date.now() - 60_000);
-    await fs.utimes(fileA, past, past);
+    // Discovery sorts recorded activity, so same-millisecond writes need distinct entry times.
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const lines = await readJsonl(fileA);
+    await fs.writeFile(fileA, lines.map(line => JSON.stringify({ ...line, timestamp: past })).join('\n') + '\n');
 
     const before = listSessions(cwd, workspace);
     assert(before.length === 1, `expected 1 listed session, got ${before.length}`);

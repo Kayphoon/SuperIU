@@ -244,6 +244,26 @@ describe('resolveGatewayConfig', () => {
     });
   });
 
+  it('uses a direct address ahead of an old alias while preserving explicit modes', () => {
+    const dir = makeTmpDir();
+    writeDesktopSettings(dir, {
+      remote: { alias: 'previous-vps' },
+      customUrl: { url: 'https://chat.example.com' }
+    });
+    expect(resolveGatewayConfig(dir).mode).toBe('custom_url');
+    for (const connectionMode of ['local', 'remote']) {
+      writeDesktopSettings(dir, { connectionMode });
+      expect(resolveGatewayConfig(dir).mode).toBe(connectionMode);
+    }
+  });
+
+  it('does not carry a saved token to an address supplied by the environment', () => {
+    const dir = makeTmpDir();
+    writeDesktopSettings(dir, { customUrl: { url: 'https://old.example.com', token: 'old-key' } });
+    process.env.SUPERIU_CUSTOM_URL = 'https://new.example.com';
+    expect(resolveGatewayConfig(dir).customUrl).toEqual({ url: 'https://new.example.com' });
+  });
+
   it('resolves custom_url mode from environment variables overriding settings', () => {
     const dir = makeTmpDir();
     writeDesktopSettings(dir, {

@@ -422,6 +422,7 @@ body {
 }
 
 input[type="text"],
+input[type="password"],
 input[type="number"],
 select {
   width: 100%;
@@ -570,6 +571,24 @@ input[type="number"] { -moz-appearance: textfield; }
   font-size: 12px;
 }
 .trust svg { flex: none; opacity: 0.8; }
+
+.direct .page { justify-content: center; }
+.direct .header, .direct .card { animation: none; }
+.direct .mode-cards, .direct .page-foot, .direct .panel.is-hidden,
+.direct.loading .card, body:not(.direct) #change-mode { display: none; }
+#change-mode { align-self: center; margin: 20px 0; }
+.direct.loading #change-mode { margin-top: 0; }
+.direct .header p { overflow-wrap: anywhere; }
+.direct.loading .header p::before {
+  content: ''; display: inline-block; width: 10px; height: 10px;
+  border: 2px solid var(--accent-track); border-top-color: var(--accent);
+  border-radius: 50%; margin-right: 8px; vertical-align: -2px;
+  animation: spin 0.8s linear infinite;
+}
+#panel-custom-url .field { margin-top: 12px; }
+#panel-custom-url .local-error[hidden] + .field { margin-top: 0; }
+#panel-custom-url .actions { margin-top: 14px; }
+#panel-custom-url .local-error { margin-top: 0; }
 
 /* ── Pipeline panel ─────────────────────────────────────────────────────── */
 .pipeline-head {
@@ -959,26 +978,23 @@ input[type="number"] { -moz-appearance: textfield; }
 
       <!-- ░░ Panel 3 · custom URL connection ░░ -->
       <div class="panel is-hidden" id="panel-custom-url" aria-hidden="true">
-        <h2 class="panel-title">自定义服务地址配置</h2>
-        <p class="panel-sub">直接连接一个已经运行的 SuperIU 服务，无需 SSH 隧道。</p>
+        <p class="local-error" id="direct-error" role="alert" hidden></p>
 
         <div class="field" id="field-custom-url">
           <div class="field-head">
             <label for="input-custom-url">服务地址</label>
           </div>
-          <input type="text" id="input-custom-url" placeholder="http://192.168.1.100:7345 或 https://..."
+          <input type="text" id="input-custom-url" placeholder="https://… 或一次性配对链接"
                  spellcheck="false" autocapitalize="off" autocorrect="off">
-          <p class="hint">服务端的完整地址，需以 <code>http://</code> 或 <code>https://</code> 开头。</p>
         </div>
 
         <div class="field" id="field-custom-token">
           <div class="field-head">
-            <label for="input-custom-token">配对密钥</label>
+            <label for="input-custom-token">配对凭据</label>
             <span class="tag-optional">可选</span>
           </div>
-          <input type="text" id="input-custom-token" placeholder="可选配对密钥或 Token"
-                 spellcheck="false" autocapitalize="off" autocorrect="off">
-          <p class="hint">如服务端启用了配对校验，请填入密钥或 Token。</p>
+          <input type="password" id="input-custom-token" placeholder="配对链接、一次性配对码或密钥" autocomplete="off">
+          <p class="hint">已配对可留空。远程配对请使用 HTTPS。</p>
         </div>
 
         <div class="field">
@@ -993,14 +1009,6 @@ input[type="number"] { -moz-appearance: textfield; }
 
         <div class="actions">
           <button type="button" class="btn btn-primary" id="btn-start-custom-url">开始连接</button>
-        </div>
-
-        <div class="trust">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/>
-            <path d="M3.5 12h17M12 3.5c2.4 2.3 3.7 5.3 3.7 8.5s-1.3 6.2-3.7 8.5c-2.4-2.3-3.7-5.3-3.7-8.5S9.6 5.8 12 3.5Z" stroke="currentColor" stroke-width="1.8"/>
-          </svg>
-          <span>直连已有服务实例，支持局域网、Docker 或内网穿透 / Cloudflare Tunnel。</span>
         </div>
       </div>
 
@@ -1060,6 +1068,7 @@ input[type="number"] { -moz-appearance: textfield; }
     </div>
   </section>
 
+  <a class="btn-back" id="change-mode" href="onboarding.html">其他连接方式</a>
   <footer class="page-foot">SuperIU Desktop · 首次启动引导</footer>
   <p class="visually-hidden" role="status" aria-live="polite" id="sr-status"></p>
 </main>
@@ -1557,47 +1566,57 @@ if (els.btnCustomUrlBack) {
 }
 
 els.inputCustomUrl.addEventListener('input', function () {
-  els.inputCustomUrl.removeAttribute('aria-invalid');
+  els.inputCustomToken.value = '';
 });
 
 function setCustomUrlBusy(busy) {
+  els.modeCards.inert = busy;
+  els.inputCustomUrl.disabled = busy;
+  els.inputCustomToken.disabled = busy;
+  els.customUrlRemember.disabled = busy;
   els.btnStartCustomUrl.disabled = busy;
-  els.btnStartCustomUrl.textContent = busy ? '正在连接…' : '连接';
+  els.btnStartCustomUrl.textContent = busy ? '正在连接…' : '重试';
 }
 
-els.btnStartCustomUrl.addEventListener('click', function () {
+async function connectDirect(restore) {
   var url = els.inputCustomUrl.value.trim();
-  if (!url || !/^https?:\/\//i.test(url)) {
-    els.inputCustomUrl.setAttribute('aria-invalid', 'true');
-    els.inputCustomUrl.focus();
-    els.sr.textContent = '请输入有效的服务地址（以 http:// 或 https:// 开头）。';
-    return;
-  }
-  els.inputCustomUrl.removeAttribute('aria-invalid');
-
   var token = els.inputCustomToken.value.trim();
-  var remember = els.customUrlRemember ? els.customUrlRemember.checked : true;
-  var call = bridge.connectCustomUrl;
+  var parsed = URL.parse(url);
+  if (parsed && parsed.pathname.startsWith('/auth/connect/')) {
+    els.inputCustomUrl.value = parsed.origin;
+  }
+  // A successful exchange can be followed by a failed page load. Retry with
+  // the server cookie instead of re-submitting a consumed one-time code.
+  els.inputCustomToken.value = '';
+  var error = $('direct-error');
+  error.hidden = true;
   setCustomUrlBusy(true);
-
-  var pending = call
-    ? call({ url: url, token: token || undefined, saveDefault: remember })
-    : new Promise(function (resolve) { setTimeout(resolve, 1100); });
-
-  Promise.resolve(pending)
-    .then(function () {
-      if (!call) {
-        els.sr.textContent = '已在真实应用中生效；此处为预览，未连接桌面主进程。';
-      }
-      // With a real bridge the main process closes this window on success.
-    })
-    .catch(function (err) {
-      els.inputCustomUrl.setAttribute('aria-invalid', 'true');
-      els.sr.textContent = (err && err.message) || String(err || '连接失败，请重试。');
-    })
-    .finally(function () {
-      setCustomUrlBusy(false);
+  if (document.body.classList.contains('direct')) {
+    document.body.classList.add('loading');
+    document.querySelector('.header h1').textContent = '正在打开对话';
+    document.querySelector('.header p').textContent = parsed?.host || 'SuperIU';
+  }
+  try {
+    if (!bridge.connectCustomUrl) throw new Error('请在桌面端连接服务。');
+    await bridge.connectCustomUrl(restore ? undefined : {
+      url: url, token: token || undefined, saveDefault: els.customUrlRemember.checked
     });
+  } catch (err) {
+    document.body.classList.remove('loading');
+    if (document.body.classList.contains('direct')) {
+      document.querySelector('.header h1').textContent = '暂时无法打开对话';
+    }
+    var message = (err.message || '').split('Error: ').pop();
+    error.textContent = /^[\u4e00-\u9fff]/.test(message) ? message : '无法连接服务，请检查网络和服务地址后重试。';
+    error.hidden = false;
+    setCustomUrlBusy(false);
+    els.btnStartCustomUrl.focus();
+  }
+}
+
+els.btnStartCustomUrl.addEventListener('click', function () { connectDirect(false); });
+els.panelCustomUrl.addEventListener('keydown', function (event) {
+  if (event.key === 'Enter' && event.target.tagName === 'INPUT') els.btnStartCustomUrl.click();
 });
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -1916,6 +1935,15 @@ function syncAutoUpdateInterval() {
 els.autoUpdateIdle.addEventListener('change', syncAutoUpdateInterval);
 
 (async function boot() {
+  var direct = new URLSearchParams(location.search).get('direct');
+  if (direct !== null) {
+    document.title = 'SuperIU';
+    document.body.classList.add('direct');
+    els.inputCustomUrl.value = direct;
+    switchMode('customUrl');
+    await connectDirect(true);
+    return;
+  }
   buildSteps();
   updateHostHint();
 

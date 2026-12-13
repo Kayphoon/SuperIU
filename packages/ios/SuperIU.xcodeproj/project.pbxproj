@@ -1,0 +1,440 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0A864C7F2BA4223112B07F02 /* Conversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09B46AFF0BC1A9FE7964F4D3 /* Conversation.swift */; };
+		378B19C2F20C67DBB744605D /* Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C1F034003DC53B9F25B7EA /* Service.swift */; };
+		47C248989FAB088D51338BEF /* SuperIUApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D38A69B3CA54CA5EF3ED45 /* SuperIUApp.swift */; };
+		5ED90A25559DC30EBEB4A35E /* Panels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C393B2FE7E0DA4F20BDC181B /* Panels.swift */; };
+		7D0D0B787CFE0E7EE8D67172 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B3AC91281704EAB23986FE /* Workspace.swift */; };
+		7E8AFA0D23934FAAF394764C /* Tasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836EAF8CFD6BB8C085F043E5 /* Tasks.swift */; };
+		D7E7686AA27C0206E244BCB8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EE0D12297A405452E483BE46 /* Assets.xcassets */; };
+		DBC49CD82532B048AF077982 /* ServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A701DD92047406027479A03 /* ServiceTests.swift */; };
+		E08162D5B39B98F5BE794991 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0664EAF861FAB7B5DE255AD3 /* Views.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B227C2B554E0A468E17E8281 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 269584B7E6DFD253D9FE31E5 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BCA46F3D2FD9151BCB98B9E6;
+			remoteInfo = SuperIU;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0664EAF861FAB7B5DE255AD3 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
+		09B46AFF0BC1A9FE7964F4D3 /* Conversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Conversation.swift; sourceTree = "<group>"; };
+		1B00650B4FB01FC5A2AEC890 /* SuperIU.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SuperIU.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3A701DD92047406027479A03 /* ServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceTests.swift; sourceTree = "<group>"; };
+		7AA64AEFC47D76E2083C6BF1 /* SuperIUTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SuperIUTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		836EAF8CFD6BB8C085F043E5 /* Tasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tasks.swift; sourceTree = "<group>"; };
+		B4B3AC91281704EAB23986FE /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
+		C393B2FE7E0DA4F20BDC181B /* Panels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels.swift; sourceTree = "<group>"; };
+		D3D38A69B3CA54CA5EF3ED45 /* SuperIUApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuperIUApp.swift; sourceTree = "<group>"; };
+		D5C1F034003DC53B9F25B7EA /* Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Service.swift; sourceTree = "<group>"; };
+		EE0D12297A405452E483BE46 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		476D520A1F9DD851C24E0A55 /* SuperIU */ = {
+			isa = PBXGroup;
+			children = (
+				EE0D12297A405452E483BE46 /* Assets.xcassets */,
+				09B46AFF0BC1A9FE7964F4D3 /* Conversation.swift */,
+				C393B2FE7E0DA4F20BDC181B /* Panels.swift */,
+				D5C1F034003DC53B9F25B7EA /* Service.swift */,
+				D3D38A69B3CA54CA5EF3ED45 /* SuperIUApp.swift */,
+				836EAF8CFD6BB8C085F043E5 /* Tasks.swift */,
+				0664EAF861FAB7B5DE255AD3 /* Views.swift */,
+				B4B3AC91281704EAB23986FE /* Workspace.swift */,
+			);
+			path = SuperIU;
+			sourceTree = "<group>";
+		};
+		76F6D6CB7E2FA89906CB50BC /* SuperIUTests */ = {
+			isa = PBXGroup;
+			children = (
+				3A701DD92047406027479A03 /* ServiceTests.swift */,
+			);
+			path = SuperIUTests;
+			sourceTree = "<group>";
+		};
+		9F6FBEA1A5FF02727DB2F717 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1B00650B4FB01FC5A2AEC890 /* SuperIU.app */,
+				7AA64AEFC47D76E2083C6BF1 /* SuperIUTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		F558C212FD78A5D0845A58AF = {
+			isa = PBXGroup;
+			children = (
+				476D520A1F9DD851C24E0A55 /* SuperIU */,
+				76F6D6CB7E2FA89906CB50BC /* SuperIUTests */,
+				9F6FBEA1A5FF02727DB2F717 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5C79B2DE6428E8CDEDA58066 /* SuperIUTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EC63C7572B94BDB001FE4096 /* Build configuration list for PBXNativeTarget "SuperIUTests" */;
+			buildPhases = (
+				393EF60791BA2F3D4F0D5568 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F7DCBB0B10AD57D211CC6C6C /* PBXTargetDependency */,
+			);
+			name = SuperIUTests;
+			packageProductDependencies = (
+			);
+			productName = SuperIUTests;
+			productReference = 7AA64AEFC47D76E2083C6BF1 /* SuperIUTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		BCA46F3D2FD9151BCB98B9E6 /* SuperIU */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 707D28BC0E349B479CD74717 /* Build configuration list for PBXNativeTarget "SuperIU" */;
+			buildPhases = (
+				2BA6F6FF48442886132E5FD2 /* Sources */,
+				0DAACB09AE64D3989F948A59 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SuperIU;
+			packageProductDependencies = (
+			);
+			productName = SuperIU;
+			productReference = 1B00650B4FB01FC5A2AEC890 /* SuperIU.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		269584B7E6DFD253D9FE31E5 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					5C79B2DE6428E8CDEDA58066 = {
+						ProvisioningStyle = Automatic;
+					};
+					BCA46F3D2FD9151BCB98B9E6 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = BE581933649F83EF4CBB0E49 /* Build configuration list for PBXProject "SuperIU" */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = F558C212FD78A5D0845A58AF;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 9F6FBEA1A5FF02727DB2F717 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BCA46F3D2FD9151BCB98B9E6 /* SuperIU */,
+				5C79B2DE6428E8CDEDA58066 /* SuperIUTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0DAACB09AE64D3989F948A59 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D7E7686AA27C0206E244BCB8 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2BA6F6FF48442886132E5FD2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0A864C7F2BA4223112B07F02 /* Conversation.swift in Sources */,
+				5ED90A25559DC30EBEB4A35E /* Panels.swift in Sources */,
+				378B19C2F20C67DBB744605D /* Service.swift in Sources */,
+				47C248989FAB088D51338BEF /* SuperIUApp.swift in Sources */,
+				7E8AFA0D23934FAAF394764C /* Tasks.swift in Sources */,
+				E08162D5B39B98F5BE794991 /* Views.swift in Sources */,
+				7D0D0B787CFE0E7EE8D67172 /* Workspace.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		393EF60791BA2F3D4F0D5568 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DBC49CD82532B048AF077982 /* ServiceTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		F7DCBB0B10AD57D211CC6C6C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BCA46F3D2FD9151BCB98B9E6 /* SuperIU */;
+			targetProxy = B227C2B554E0A468E17E8281 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0F635A0B51D2B8DDE3E77584 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		2430ECDFE93E8DD6D2538A3F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_KEY_CFBundleDisplayName = SuperIU;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kayphoon.superiu.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		4734EC0BBB0D44C65DB9D7C4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kayphoon.superiu.ios.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SuperIU.app/SuperIU";
+			};
+			name = Release;
+		};
+		BE9C0082C2000151B802A2BA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C5EF41F230D9C377BC94F27E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_KEY_CFBundleDisplayName = SuperIU;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kayphoon.superiu.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		E036AC926D3F8095B122BAF0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kayphoon.superiu.ios.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SuperIU.app/SuperIU";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		707D28BC0E349B479CD74717 /* Build configuration list for PBXNativeTarget "SuperIU" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C5EF41F230D9C377BC94F27E /* Debug */,
+				2430ECDFE93E8DD6D2538A3F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BE581933649F83EF4CBB0E49 /* Build configuration list for PBXProject "SuperIU" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BE9C0082C2000151B802A2BA /* Debug */,
+				0F635A0B51D2B8DDE3E77584 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EC63C7572B94BDB001FE4096 /* Build configuration list for PBXNativeTarget "SuperIUTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E036AC926D3F8095B122BAF0 /* Debug */,
+				4734EC0BBB0D44C65DB9D7C4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 269584B7E6DFD253D9FE31E5 /* Project object */;
+}

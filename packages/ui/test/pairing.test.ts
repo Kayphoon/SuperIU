@@ -17,7 +17,7 @@
  * kernel reports as the socket peer.
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as net from 'node:net';
@@ -410,6 +410,27 @@ describe('auth enablement', () => {
 // ---------------------------------------------------------------------------
 
 describe('AuthLayer over HTTP', () => {
+  it('requires pairing through a local proxy in strict mode', async () => {
+    vi.stubEnv('SUPERIU_WEB_AUTH', 'strict');
+    try {
+      const server = await startServer({ port: 0, host: '127.0.0.1', workspaceDir: tempDir(),
+        quiet: true, gatewayPath: null, mcpConfigPath: null });
+      servers.push(server);
+      expect((await fetch(`${server.url}/api/status`)).status).toBe(401);
+      expect((await fetch(`${server.url}/api/chat/stream?fromSeqId=0`)).status).toBe(401);
+      expect((await fetch(`${server.url}/api/abort`, { method: 'POST' })).status).toBe(401);
+      expect((await fetch(`${server.url}/api/pairing/code`, { method: 'POST' })).status).toBe(401);
+      const pair = await fetch(`${server.url}/api/pair`, {
+        method: 'POST', body: JSON.stringify({ code: server.mintConnectCode().code })
+      });
+      const headers = { Authorization: `Bearer ${cookieValue(pair, 'superiu_pair')}` };
+      expect((await fetch(`${server.url}/api/status`, { headers })).status).toBe(200);
+      expect((await fetch(`${server.url}/api/chat/stream?fromSeqId=0`, { headers })).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('exempts a loopback peer even with auth forced on', async () => {
     const handle = await startAuthServer('127.0.0.1', true);
     expect(handle.pairingEnabled).toBe(true);
@@ -473,10 +494,10 @@ describe('AuthLayer over HTTP', () => {
     expect(mintBody.url).toContain('/auth/connect/');
   });
 
-  it('survives a malformed Host header on a DSH upgrade', async () => {
+  it('rejects retired upgrades even with a malformed Host header', async () => {
     const handle = await startAuthServer('127.0.0.1', false);
     const upgrade = await rawUpgrade('127.0.0.1', handle.port, '[');
-    expect(upgrade).toContain('503 Service Unavailable');
+    expect(upgrade).toContain('404 Not Found');
     const status = await fetch(`http://127.0.0.1:${handle.port}/api/status`);
     expect(status.status).toBe(200);
   });
@@ -494,14 +515,38 @@ describe('AuthLayer over HTTP', () => {
     expect(res.headers.get('www-authenticate')).toBeNull();
   });
 
-  enforced('gates DSH HTTP and WebSocket routes with pairing auth', async () => {
-    const handle = await startAuthServer('0.0.0.0', true);
-    const res = await fetch(`http://${lanIp}:${handle.port}/dsh/`, {
-      headers: { 'sec-fetch-mode': 'cors' }
-    });
-    expect(res.status).toBe(401);
-    const upgrade = await rawUpgrade(lanIp, handle.port, `${lanIp}:${handle.port}`);
-    expect(upgrade).toContain('401 Unauthorized');
+  it('leaves an independent DSH service and its data alone even with legacy configuration', async () => {
+    const external = http.createServer((_, res) => res.end('__ModuleLoader__'));
+    const connection = vi.fn();
+    external.on('connection', connection);
+    await new Promise<void>(resolve => external.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = (external.address() as net.AddressInfo).port;
+      vi.stubEnv('SUPERIU_DSH_URL', `http://127.0.0.1:${port}/`);
+      const workspaceDir = tempDir();
+      const log = path.join(workspaceDir, '.superiu', 'dsh.log');
+      fs.mkdirSync(path.dirname(log), { recursive: true });
+      fs.writeFileSync(log, 'existing log');
+      const service = await startServer({ port: 0, workspaceDir, quiet: true, mcpConfigPath: null });
+      try {
+        expect(await (await fetch(service.url)).text()).not.toContain('dsh-link');
+        for (const route of ['/api/dsh/connect', '/api/dsh/status', '/dsh', '/dsh/', '/dsh.html', '/dsh.js']) {
+          const response = await fetch(`${service.url}${route}`, {
+            method: route.endsWith('/connect') ? 'POST' : 'GET', headers: { accept: 'text/html' }
+          });
+          expect(response.status, route).toBe(404);
+        }
+        expect(await rawUpgrade('127.0.0.1', service.port, 'localhost')).toContain('404 Not Found');
+      } finally {
+        await service.close();
+      }
+      expect(connection).not.toHaveBeenCalled();
+      expect(fs.readFileSync(log, 'utf8')).toBe('existing log');
+      expect(await (await fetch(`http://127.0.0.1:${port}`)).text()).toBe('__ModuleLoader__');
+    } finally {
+      vi.unstubAllEnvs();
+      external.close();
+    }
   });
 
   enforced('sends a WWW-Authenticate challenge only for navigation', async () => {

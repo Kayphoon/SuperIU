@@ -40,6 +40,19 @@ describe('Session deletion', () => {
     expect(deletedAgain).toBe(false);
   });
 
+  it('protects the permanent conversation when empty, active, and loaded elsewhere', () => {
+    const runner = new AgentRunner({ workspaceDir: workspace, newSession: true });
+    const main = runner.loadSession('main');
+    const id = main.getSessionId();
+    expect(() => runner.deleteSession(id)).toThrow(/cannot be deleted/);
+    main.appendMessage({ role: 'user', content: 'keep' });
+    runner.createSession();
+    expect(() => runner.deleteSession(id)).toThrow(/cannot be deleted/);
+    expect(deleteSessionFile(main.getFilePath()!, workspace, workspace)).toBe(false);
+    expect(runner.loadSession('main').getSessionId()).toBe(id);
+    expect(runner.getMessages()).toMatchObject([{ content: 'keep' }]);
+  });
+
   it('runner.deleteSession deletes an inactive session without interrupting active session', () => {
     const inactiveSession = createPersistedSession('session 1');
     const inactiveId = inactiveSession.getSessionId();

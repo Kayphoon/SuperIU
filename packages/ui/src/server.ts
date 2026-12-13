@@ -3,18 +3,22 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { featureCommand } from './features.js';
 import {
   AgentRunner,
+  FeatureEngine,
   DEFAULT_MAIN_MODEL,
   DEFAULT_REASONING_EFFORT,
   DEFAULT_REVIEW_MODEL,
   MODEL_ROLES,
+  SessionManager,
   formatContextLimit,
   getEmotionPromptModifier,
   modelMetadataFor,
   parseReasoningEffort,
   resolveMemoryDir,
   supportsReasoningEffort,
+  type BrowserDriver,
   type ContextMessage,
   type EmotionState,
   type McpServerConfig,
@@ -31,8 +35,8 @@ import type { PermissionVerdict, ReviewResult } from '@agent/core';
 import { AuthLayer, authModeFromEnv } from './auth/middleware.js';
 import { GatewayServer, DeviceRegistry, EventHub } from './gateway/index.js';
 import type { GatewayRunner } from './gateway/index.js';
-import { DshManager } from './dsh.js';
-import { DshProxy, isDshPath } from './dsh_proxy.js';
+import { PreviewProxy } from './preview_proxy.js';
+export { startPreviewRelay } from './preview_proxy.js';
 
 // Re-export the gateway surface so `@agent/ui` is the single import a host needs
 // to boot both the web shell and the WebSocket gateway.
@@ -1069,8 +1073,14 @@ let gatewayRef: GatewayServer | undefined;
 // Created by startServer: importing this module must have no side effects.
 let settings: UiSettings = loadSettings();
 let runner: AgentRunner = null as unknown as AgentRunner;
+let features: FeatureEngine | undefined;
+function featureEngine(check: string) {
+  return features ??= new FeatureEngine(activeWorkspaceDir, {
+    callStep: params => runner.engine.stepCaller.callStep(params)
+  }, check);
+}
+
 let activeAuth: AuthLayer | null = null;
-let activeDshManager: DshManager | undefined;
 let activeWorkspaceDir = process.cwd();
 /** MCP config path pinned by `startServer`; `undefined` = the manager default. */
 let activeMcpConfigPath: string | null | undefined;
@@ -1241,12 +1251,28 @@ function modelMetadataView(): Record<string, ModelMetadata> {
   );
 }
 
+// Reopening the same conversation on another device creates a new binding.
+// Its durable session ID alone cannot detect a switch away and back.
+const browserContexts = new WeakMap<SessionManager, string>();
+
+function browserContext(): string {
+  let id = browserContexts.get(runner.session);
+  if (!id) {
+    id = crypto.randomUUID();
+    browserContexts.set(runner.session, id);
+  }
+  return id;
+}
+
 function buildStatus() {
   const sessionFile = runner.getSessionFile();
   const contextUsage = runner.getContextUsage();
   return {
     status: runner.status,
     sessionId: runner.getSessionId(),
+    browserContext: browserContext(),
+    featuresEnabled: Boolean(process.env.SUPERIU_FEATURE_CHECK?.trim()),
+    isMain: runner.session.header.kind === 'main',
     leafId: runner.getLeafId(),
     sessionFile,
     /**
@@ -1288,8 +1314,9 @@ function buildStatus() {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
-  const body = JSON.stringify(payload);
+function sendJson(res: http.ServerResponse, status: number, payload: unknown, secrets?: string[]): void {
+  const body = JSON.stringify(payload, secrets && ((_key, value) =>
+    typeof value === 'string' ? redactSecrets(value, value.length, secrets) : value));
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
@@ -1887,11 +1914,13 @@ async function buildMcpPayload(target: AgentRunner) {
 
 const API_METHODS: Record<string, string[]> = {
   '/api/status': ['GET'],
+  '/api/features': ['POST'],
   '/api/models': ['GET'],
   '/api/models/fetch': ['POST'],
   '/api/model': ['POST'],
   '/api/settings': ['GET', 'POST'],
   '/api/sessions': ['GET', 'DELETE'],
+  '/api/sessions/main': ['GET'],
   '/api/sessions/new': ['POST'],
   '/api/sessions/load': ['POST'],
   '/api/sessions/delete': ['POST'],
@@ -1901,8 +1930,6 @@ const API_METHODS: Record<string, string[]> = {
   '/api/abort': ['POST'],
   '/api/approve': ['POST'],
   '/api/shutdown': ['POST'],
-  '/api/dsh/status': ['GET'],
-  '/api/dsh/connect': ['POST'],
   '/api/update': ['GET', 'POST'],
   '/api/mcp': ['GET'],
   '/api/mcp/server': ['POST', 'DELETE'],
@@ -1911,6 +1938,8 @@ const API_METHODS: Record<string, string[]> = {
   '/api/mcp/raw': ['POST'],
   '/api/mcp/delete': ['POST'],
   '/api/upload': ['POST'],
+  '/api/browser/claim': ['POST'],
+  '/api/browser/result': ['POST'],
   '/api/chat': ['POST'],
   '/api/chat/stream': ['GET']
 };
@@ -1996,14 +2025,44 @@ async function handleGetAttachment(
 async function handleApi(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  pathname: string
+  url: URL
 ): Promise<boolean> {
+  const { pathname, searchParams } = url;
   const method = req.method ?? 'GET';
   const allowed = API_METHODS[pathname];
 
   if (allowed && !allowed.includes(method)) {
     res.setHeader('Allow', allowed.join(', '));
     sendError(res, 405, `Method not allowed: ${method} ${pathname} (allowed: ${allowed.join(', ')})`);
+    return true;
+  }
+
+  if (pathname === '/api/features') {
+    const check = process.env.SUPERIU_FEATURE_CHECK?.trim();
+    if (!check) {
+      sendError(res, 403, 'Set SUPERIU_FEATURE_CHECK on a trusted server to enable /feature.');
+      return true;
+    }
+    if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '') || req.headers['sec-fetch-site'] === 'cross-site') {
+      sendError(res, 403, 'Expected a same-origin JSON request.');
+      return true;
+    }
+    try {
+      const body = await readJsonBody(req);
+      if (typeof body.command !== 'string' || body.command.length > 8000) throw new Error('Invalid feature command');
+      if (draining) {
+        sendError(res, 503, 'Server is updating.');
+        return true;
+      }
+      if (/^\/feature\s+approve\b/.test(body.command.trim()) && (runner.status !== 'idle' || activeTurnStatus())) {
+        sendError(res, 409, 'Wait for the current conversation before merging.');
+        return true;
+      }
+      const result = await featureCommand(featureEngine(check), body.command, body.language === 'en');
+      sendJson(res, 200, result, resolvedCredentials(runner));
+    } catch (err) {
+      sendError(res, 409, redactSecrets(errorMessage(err), 1000, resolvedCredentials(runner)));
+    }
     return true;
   }
 
@@ -2048,20 +2107,6 @@ async function handleApi(
 
   if (pathname === '/readyz' && method === 'GET') {
     sendJson(res, 200, { status: 'ready', version: serverVersion, pid: process.pid });
-    return true;
-  }
-
-  if (pathname === '/api/dsh/status' && method === 'GET') {
-    sendJson(res, 200, activeDshManager?.getStatus() ?? { state: 'idle', managed: false });
-    return true;
-  }
-
-  if (pathname === '/api/dsh/connect' && method === 'POST') {
-    if (!activeDshManager || !activeAuth) {
-      sendError(res, 503, 'DSH manager is unavailable.');
-      return true;
-    }
-    sendJson(res, 200, await activeDshManager.connect(activeAuth.publicOrigin(req)));
     return true;
   }
 
@@ -2235,9 +2280,27 @@ async function handleApi(
     return true;
   }
 
+  if (pathname === '/api/sessions/main' && method === 'GET') {
+    // Viewing the permanent conversation must not rebind a desktop task or expose its stream.
+    const active = runner.session.header.kind === 'main';
+    const main = active ? runner.session : SessionManager.openMain(activeWorkspaceDir);
+    const turn = activeTurnStatus();
+    sendJson(res, 200, {
+      status: {
+        sessionId: main.getSessionId(), isMain: true, leafId: main.getLeafId(),
+        model: main.header.model || settings.modelName,
+        status: active ? runner.status : turn || runner.status !== 'idle' ? 'busy' : 'idle',
+        activeTurn: active ? turn : null
+      },
+      messages: serializeMessages(main.getMessages())
+    });
+    return true;
+  }
+
   if (pathname === '/api/sessions' && method === 'GET') {
     const sessions = runner.listSessions().map((session: SessionDescriptor) => ({
       id: session.id,
+      isMain: session.kind === 'main',
       title: session.title ?? '',
       // Same `?? ''` convention as `title`: the renderer always receives a
       // string, so its presence check is a plain truthiness test and never
@@ -2260,13 +2323,26 @@ async function handleApi(
     return true;
   }
 
+  if (pathname === '/api/messages' || pathname === '/api/clear' || pathname === '/api/abort') {
+    const expected = searchParams.get('expectedSessionId');
+    if (expected !== null && expected !== runner.getSessionId()) {
+      sendError(res, 409, 'The active session has changed.');
+      return true;
+    }
+  }
+
   if (pathname === '/api/messages' && method === 'GET') {
     sendJson(res, 200, serializeMessages(runner.getMessages()));
     return true;
   }
 
   if (pathname === '/api/sessions/new' && method === 'POST') {
+    if (runner.status !== 'idle' || activeTurnStatus()) {
+      sendError(res, 409, 'Cannot switch sessions during a turn.');
+      return true;
+    }
     runner.createSession();
+    activeTurn = null;
     const currentRoute = runner.getModelRoutes().main;
     settings.modelName = currentRoute.model;
     const headerEffort = parseReasoningEffort(runner.session.header.reasoningEffort);
@@ -2288,13 +2364,23 @@ async function handleApi(
     }
 
     const reference = typeof body.sessionIdOrPath === 'string' ? body.sessionIdOrPath.trim() : '';
+    if (body.expectedBrowserContext !== undefined && body.expectedBrowserContext !== browserContext()) {
+      sendError(res, 409, 'The active session has changed.');
+      return true;
+    }
+    if (runner.status !== 'idle' || activeTurnStatus()) {
+      sendError(res, 409, 'Cannot switch sessions during a turn.');
+      return true;
+    }
     if (!reference) {
       sendError(res, 400, 'Missing required field: sessionIdOrPath');
       return true;
     }
 
     try {
+      const previous = runner.getSessionId();
       runner.loadSession(reference);
+      if (runner.getSessionId() !== previous) activeTurn = null;
       const currentRoute = runner.getModelRoutes().main;
       const provider = providerForModel(currentRoute.model);
       runner.setModel('main', {
@@ -2329,8 +2415,7 @@ async function handleApi(
     (pathname === '/api/sessions' && method === 'DELETE')
   ) {
     let reference = '';
-    const reqUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-    const queryRef = reqUrl.searchParams.get('sessionIdOrPath') || reqUrl.searchParams.get('id');
+    const queryRef = searchParams.get('sessionIdOrPath') || searchParams.get('id');
     if (queryRef) {
       reference = queryRef.trim();
     } else {
@@ -2354,8 +2439,13 @@ async function handleApi(
       return true;
     }
 
+    if (runner.status !== 'idle' || activeTurnStatus()) {
+      sendError(res, 409, 'Cannot delete sessions during a turn.');
+      return true;
+    }
     try {
       const result = runner.deleteSession(reference);
+      if (result.activeDeleted) activeTurn = null;
       sendJson(res, 200, {
         ok: true,
         deletedId: result.deletedId,
@@ -2372,13 +2462,17 @@ async function handleApi(
   }
 
   if (pathname === '/api/clear' && method === 'POST') {
+    if (runner.status !== 'idle' || activeTurnStatus()) {
+      sendError(res, 409, 'Cannot clear a session during a turn.');
+      return true;
+    }
     runner.reset();
+    activeTurn = null;
     sendJson(res, 200, { status: buildStatus(), messages: serializeMessages(runner.getMessages()) });
     return true;
   }
 
   if (pathname === '/api/history' && method === 'GET') {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     const query = url.searchParams.get('q') ?? undefined;
     const limitParam = Number.parseInt(url.searchParams.get('limit') ?? '', 10);
     const limit = Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 20;
@@ -2387,9 +2481,31 @@ async function handleApi(
   }
 
   if (pathname === '/api/abort' && method === 'POST') {
-    resolvePendingApprovals(false);
-    runner.abort();
+    if (activeTurn && !activeTurn.settled) activeTurn.abort();
+    else {
+      resolvePendingApprovals(false);
+      runner.abort();
+    }
     sendJson(res, 200, { ok: true, status: runner.status });
+    return true;
+  }
+
+  if ((pathname === '/api/browser/claim' || pathname === '/api/browser/result') && method === 'POST') {
+    const body = await readJsonBody(req).catch(() => null);
+    const pending = activeTurn?.browserRequest;
+    if (!body || !pending || pending.id !== body.id || pending.expires <= Date.now()) {
+      sendError(res, 400, 'Invalid or expired browser request');
+    } else if (pathname === '/api/browser/claim' && pending.claimed) {
+      sendError(res, 409, 'Browser request already claimed');
+    } else if (pathname === '/api/browser/claim') {
+      pending.claimed = true;
+      sendJson(res, 200, { remainingMs: pending.expires - Date.now() });
+    } else if (!pending.claimed || typeof body.result !== 'string' || body.result.length > 10_000) {
+      sendError(res, 400, 'Invalid browser result');
+    } else {
+      pending.finish(body.result);
+      sendJson(res, 200, { ok: true });
+    }
     return true;
   }
 
@@ -2591,7 +2707,6 @@ async function handleApi(
   ) {
     // The name arrives as `?name=…` (DELETE) or in the JSON body (POST); a
     // DELETE may carry a body too, so fall back to it either way.
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     let name = url.searchParams.get('name')?.trim() ?? '';
     if (!name) {
       try {
@@ -2728,10 +2843,14 @@ const TURN_JOURNAL_MAX_EVENTS = 2000;
  * reattach. Overridden by `startServer`'s `chatGraceMs` so tests need not wait
  * out the production window.
  */
-let chatGraceMs = 90_000;
+const DEFAULT_CHAT_GRACE_MS = 90_000;
+let chatGraceMs = DEFAULT_CHAT_GRACE_MS;
 
-/** Monotonic source of per-turn ids; unique within one server process. */
-let turnCounter = 0;
+function configuredChatGraceMs(): number {
+  const seconds = Number(process.env.SUPERIU_CHAT_GRACE_SECONDS);
+  return Number.isInteger(seconds) && seconds > 0 && seconds <= 86_400
+    ? seconds * 1000 : DEFAULT_CHAT_GRACE_MS;
+}
 
 /** One journaled frame: the payload exactly as written, with `seqId` stamped in. */
 interface JournaledFrame {
@@ -2804,11 +2923,13 @@ interface TurnSink {
  */
 interface ActiveTurn {
   journal: EventJournal;
-  /** The live sink, or `null` while the turn is unobserved (grace window open). */
-  sink: TurnSink | null;
+  browserRequest?: { id: string; claimed: boolean; expires: number; finish(result?: string): void };
+  /** Desktop, terminal and phone can all observe the same turn. */
+  sinks: Set<TurnSink>;
   /** Armed when no sink is attached; fires `abort` if none reattaches in time. */
   graceTimer: NodeJS.Timeout | null;
-  /** Aborts the in-flight turn; only the grace timer calls this. */
+  /** Explicit cancellation and grace expiry share a single abort. */
+  cancelled: boolean;
   abort: () => void;
   /** True once the turn has settled (success or failure). */
   settled: boolean;
@@ -2824,11 +2945,11 @@ function activeTurnStatus(): { turnId: string; lastSeqId: number } | null {
 
 /** Arm the grace window once, so a turn without a sink is not aborted at once. */
 function armGrace(turn: ActiveTurn): void {
-  if (turn.settled || turn.graceTimer) return;
+  if (turn.settled || turn.cancelled || turn.sinks.size || turn.graceTimer) return;
   turn.graceTimer = setTimeout(() => {
     turn.graceTimer = null;
     // A reattach cancels this timer; if it fired, nobody came back.
-    if (turn.settled || turn.sink) return;
+    if (turn.settled || turn.sinks.size) return;
     turn.abort();
   }, chatGraceMs);
   turn.graceTimer.unref();
@@ -2848,6 +2969,7 @@ function writeSseHead(res: http.ServerResponse): void {
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no'
   });
+  res.flushHeaders();
 }
 
 /**
@@ -2909,23 +3031,34 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
     return;
   }
 
-  if (runner.status !== 'idle') {
+  if ((body.expectedSessionId !== undefined && body.expectedSessionId !== runner.getSessionId()) ||
+      (body.browserContext !== undefined && body.browserContext !== browserContext())) {
+    sendError(res, 409, 'The active session has changed.');
+    return;
+  }
+  if (runner.status !== 'idle' || activeTurnStatus()) {
     sendError(res, 409, 'Agent is busy. Abort or wait for the current turn.');
     return;
   }
 
+  // A reconnect can outlive both a session switch and a server restart.
+  const journal = new EventJournal(crypto.randomUUID());
+  res.setHeader('X-SuperIU-Turn-Id', journal.turnId);
   writeSseHead(res);
 
   // Capture the runner for this turn: a later rebuild replaces the module-level
   // `runner`, and a stale grace timer must abort the turn it belongs to.
   const turnRunner = runner;
 
-  const journal = new EventJournal(`turn-${++turnCounter}`);
   const turn: ActiveTurn = {
     journal,
-    sink: null,
+    sinks: new Set(),
     graceTimer: null,
+    cancelled: false,
     abort: () => {
+      if (turn.cancelled) return;
+      turn.cancelled = true;
+      cancelGrace(turn);
       // The gate promise only settles through this map, so the abort must
       // release a parked approval or the turn would hang instead of ending.
       resolvePendingApprovals(false);
@@ -2952,7 +3085,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
       if (!postClosed && !res.writableEnded) res.end();
     }
   };
-  turn.sink = postSink;
+  turn.sinks.add(postSink);
 
   /**
    * Journal the frame, then fan it out to the attached sink (if any). The
@@ -2961,7 +3094,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
    */
   const write = (payload: Record<string, unknown>): JournaledFrame => {
     const frame = journal.append(payload);
-    turn.sink?.write(frame.payload);
+    for (const sink of turn.sinks) sink.write(frame.payload);
     return frame;
   };
 
@@ -2976,9 +3109,10 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
   // can still answer them.
   res.on('close', () => {
     postClosed = true;
+    turn.browserRequest?.finish();
     clearInterval(heartbeat);
-    if (turn.sink === postSink) turn.sink = null;
-    if (!turn.settled) armGrace(turn);
+    turn.sinks.delete(postSink);
+    armGrace(turn);
   });
 
   /**
@@ -2991,6 +3125,28 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
   approvalWaits.clear();
   approvalStartedAt.clear();
   approvalToolNames.clear();
+
+  // Send once to the originating POST only. Replaying a click to a reattached
+  // stream or another device would repeat a side effect in the wrong window.
+  const browser: BrowserDriver | undefined = body.browserContext !== undefined ? async (action, signal) => {
+    if (postClosed || signal?.aborted) throw new Error('Preview disconnected');
+    return new Promise<string>((resolve, reject) => {
+      const id = crypto.randomUUID();
+      const cancel = () => finish();
+      const timeout = 15_000;
+      const timer = setTimeout(cancel, timeout);
+      function finish(result?: string) {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+        delete turn.browserRequest;
+        if (result === undefined) reject(new Error('Browser disconnected or timed out. Check state before retrying.'));
+        else resolve(result);
+      }
+      turn.browserRequest = { id, finish, claimed: false, expires: Date.now() + timeout };
+      signal?.addEventListener('abort', cancel, { once: true });
+      postSink.write({ type: 'browser', id, action });
+    });
+  } : undefined;
 
   const runTurn = (
     target: AgentRunner,
@@ -3037,6 +3193,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
       }
     };
     return target.run(turnPrompt, callbacks, {
+      browser,
       ...(modelOverride ? { model: modelOverride } : {}),
       ...(attachments && attachments.length > 0 ? { attachments } : {})
     });
@@ -3090,9 +3247,8 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
     clearInterval(heartbeat);
     // End the POST response (a no-op once the client dropped) and any reattached
     // stream, so neither waits for a frame that will never come.
-    if (!postClosed && !res.writableEnded) res.end();
-    turn.sink?.end();
-    turn.sink = null;
+    for (const sink of turn.sinks) sink.end();
+    turn.sinks.clear();
     if (pendingDrainUpdate) {
       const drain = pendingDrainUpdate;
       pendingDrainUpdate = null;
@@ -3132,6 +3288,11 @@ function handleChatStream(req: http.IncomingMessage, res: http.ServerResponse): 
   const fromSeqId = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 
   const turn = activeTurn;
+  const expected = url.searchParams.get('turnId');
+  if (expected && expected !== turn?.journal.turnId) {
+    sendError(res, 409, 'The active turn has changed.');
+    return;
+  }
   if (!turn) {
     writeSseHead(res);
     res.write(`data: ${JSON.stringify({ type: 'sync', activeTurn: null })}\n\n`);
@@ -3167,14 +3328,11 @@ function handleChatStream(req: http.IncomingMessage, res: http.ServerResponse): 
     closed = true;
     clearInterval(heartbeat);
     // Re-dropped while observed: reopen the grace window for another reattach.
-    if (turn.sink === sink) {
-      turn.sink = null;
-      if (!turn.settled) armGrace(turn);
-    }
+    turn.sinks.delete(sink);
+    armGrace(turn);
   });
 
-  // Replay the missed tail in order; the journal guarantees a gapless
-  // continuation because `seqId` advances even across ring-buffer eviction.
+  // Sequence numbers keep advancing across eviction so clients can detect gaps.
   for (const frame of turn.journal.since(fromSeqId)) sink.write(frame.payload);
 
   if (turn.journal.isTerminal()) {
@@ -3182,10 +3340,8 @@ function handleChatStream(req: http.IncomingMessage, res: http.ServerResponse): 
     return;
   }
 
-  // Attach as the live sink and cancel the grace window: the turn is observed
-  // again. A reattach replaces any previous sink.
   cancelGrace(turn);
-  turn.sink = sink;
+  turn.sinks.add(sink);
 }
 
 // ---------------------------------------------------------------------------
@@ -3356,11 +3512,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
   // previous instance in the same process (tests boot many servers in one run).
   if (activeTurn?.graceTimer) clearTimeout(activeTurn.graceTimer);
   activeTurn = null;
-  chatGraceMs = options.chatGraceMs ?? 90_000;
+  chatGraceMs = options.chatGraceMs ?? configuredChatGraceMs();
   SETTINGS_FILE = options.settingsFile
     ? path.resolve(options.settingsFile)
     : path.join(workspaceDir, '.superiu', 'ui-settings.json');
   activeWorkspaceDir = workspaceDir;
+  features = undefined;
+  draining = false;
 
   settings = loadSettings();
   memoryDir = await resolveMemoryDir();
@@ -3402,9 +3560,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     advertiseUrl: settings.advertiseUrl || process.env.SUPERIU_ADVERTISE_URL
   });
   activeAuth = auth;
-  const dshManager = new DshManager({ workspaceDir });
-  const dshProxy = new DshProxy(dshManager);
-  activeDshManager = dshManager;
+
+  // Old bookmarks must not render the SPA or leave an upgrade waiting forever.
+  const retiredPath = /^\/dsh(?:$|\/|\.(?:html|js)$)/;
 
   // The single request handler both listeners share, so the SPA and API answer
   // identically whether a client reaches the server over TCP or the socket.
@@ -3414,12 +3572,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
 
     void (async () => {
       try {
+        if (preview.handle(req, res)) return;
         if (await auth.handle(req, res, url)) return;
-        if (isDshPath(pathname)) {
-          dshProxy.handle(req, res, url);
+        if (retiredPath.test(pathname)) {
+          sendError(res, 404, 'Not found');
           return;
         }
-        if (await handleApi(req, res, pathname)) return;
+        if (await handleApi(req, res, url)) return;
         if (req.method === 'GET' || req.method === 'HEAD') {
           await handleStatic(req, res, pathname);
           return;
@@ -3455,6 +3614,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     });
   });
 
+  const preview = new PreviewProxy(auth, listening);
+  preview.attach(server);
+
   // Second listener for dual mode. A failure here must not leave the TCP
   // listener holding the port, so tear it down before surfacing the error.
   let socketServer: http.Server | undefined;
@@ -3475,12 +3637,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
       throw err;
     }
     socketServer = secondary;
+    preview.attach(secondary);
   }
 
   if (socketPath) secureSocketPath(socketPath);
 
-  const attachDshUpgrades = (listener: http.Server): void => {
-    listener.on('upgrade', (req, socket, head) => {
+  for (const listener of [server, socketServer]) {
+    listener?.on('upgrade', (req, socket) => {
       let pathname: string;
       try {
         pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
@@ -3488,12 +3651,11 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
         socket.destroy();
         return;
       }
-      if (!isDshPath(pathname)) return;
-      dshProxy.upgrade(req, socket, head, () => auth.authorize(req));
+      if (retiredPath.test(pathname)) {
+        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      }
     });
-  };
-  attachDshUpgrades(server);
-  if (socketServer) attachDshUpgrades(socketServer);
+  }
 
   // Boot the VPS Gateway on the SAME server so `@agent/ui` serves the SPA and
   // the WebSocket endpoint from one port. `gatewayPath: null` opts out.
@@ -3513,6 +3675,16 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     // loopback/tunnel client and a browser client share one gateway.
     if (socketServer) gateway.attachSecondary(socketServer);
     gatewayRef = gateway;
+  }
+
+  // Resume only after the listeners have started successfully, even without a client.
+  const check = process.env.SUPERIU_FEATURE_CHECK?.trim();
+  if (check) {
+    try {
+      featureEngine(check);
+    } catch (err) {
+      console.warn('[server] feature recovery unavailable:', redactSecrets(errorMessage(err)));
+    }
   }
 
   if (!options.quiet) {
@@ -3559,18 +3731,22 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
 
   const close = (): Promise<void> => {
     closing ??= new Promise<void>((resolve) => {
+      if (activeTurn && !activeTurn.settled) activeTurn.abort();
       resolvePendingApprovals(false);
+      draining = true;
+      const featureClose = features?.close();
       // Close the gateway first so its upgrade listeners stop and every client
       // receives a clean close before the HTTP servers go down.
       const gatewayClose = gateway ? gateway.close() : Promise.resolve();
-      dshProxy.close();
-      void Promise.all([gatewayClose, dshManager.close()]).then(() => {
+      preview.close();
+      void gatewayClose.then(() => {
         // Both listeners must be down before the runner is released; the socket
         // file is removed once they are.
         let remaining = socketServer ? 2 : 1;
-        const onClosed = (): void => {
+        const onClosed = async () => {
           remaining -= 1;
           if (remaining > 0) return;
+          await featureClose;
           if (socketPath) {
             try {
               fs.rmSync(socketPath, { force: true });
@@ -3579,7 +3755,6 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
             }
           }
           runner.close();
-          activeDshManager = undefined;
           // MCP stdio servers are child processes owned by the runner's
           // manager, which runner.close() does not reach: disconnect them
           // before resolving so close() leaves no spawned server behind.
@@ -3617,7 +3792,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     // gates `handleChat`; the gateway adds its own in-flight count for turns
     // started over the WebSocket, and `pendingApprovals` covers a turn parked
     // on a human.
-    isIdle: () => runner.status === 'idle' && pendingApprovals.size === 0 && (!gatewayRef || gatewayRef.isIdle()),
+    isIdle: () => !features?.busy && runner.status === 'idle' && pendingApprovals.size === 0 && (!gatewayRef || gatewayRef.isIdle()),
     setDraining: (value: boolean) => {
       draining = value;
       gatewayRef?.setDraining(value);

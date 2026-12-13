@@ -18,6 +18,12 @@ describe('local preview isolation', () => {
     expect(previewUrl(url, consoleUrl)).toBeNull();
   });
 
+  it('keeps the local engine private after switching to a direct connection', () => {
+    const direct = 'https://console.example.com';
+    expect(previewUrl('localhost:4000/api/status', direct, 4000)).toBeNull();
+    expect(previewUrl('127.0.0.1:5173', direct, 4000)?.port).toBe('5173');
+  });
+
   it('limits resources and hot updates to the selected server', () => {
     const app = new URL('http://127.0.0.1:5173');
     expect(allowsPreviewRequest(app, 'http://127.0.0.1:5173/src/index.js')).toBe(true);

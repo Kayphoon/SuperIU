@@ -7,6 +7,7 @@
  * exposed on `window.superiuDesktop` by `preload.ts`.
  */
 import type { NativeCaptureSettings, NativeCaptureState } from './native_capture_settings.js';
+import type { BrowserAction } from '@agent/core';
 
 /** Main → renderer: a native menu item asked the SPA to do something. */
 export const MENU_CHANNEL = 'superiu:menu';
@@ -19,11 +20,30 @@ export const MENU_CHANNEL = 'superiu:menu';
 export const THEME_CHANNEL = 'superiu:theme';
 
 export const PREVIEW_CHANNEL = 'superiu:local-preview';
+export const BROWSER_CHANNEL = 'superiu:browser';
+export const PICKER_CHANNEL = 'superiu:preview-picker';
+export const PREVIEW_CAPTURE_CHANNEL = 'superiu:preview-capture';
+export interface PreviewElement {
+  tag: string;
+  label: string;
+  selector: string;
+  path: string;
+  source?: string;
+}
+export interface PreviewCaptureResult {
+  dataUrl: string;
+  url: string;
+}
 export type PreviewCommand =
-  | { action: 'open'; url: string }
+  | { action: 'open'; url: string; remote?: boolean }
+  | { action: 'share'; grant: string | null }
+  | { action: 'pick'; enabled: boolean }
   | { action: 'layout'; bounds: Electron.Rectangle | null }
   | { action: 'reload' | 'close' };
-export type PreviewState = { status: 'ready'; url: string } | { status: 'invalid' | 'failed' | 'loading' };
+export type PreviewState =
+  | { status: 'ready'; url: string }
+  | { status: 'picked'; element: PreviewElement | null }
+  | { status: 'invalid' | 'failed' | 'loading' | 'pair' | 'remoteFailed' | 'remoteInvalid' };
 
 /** Renderer → main: window-level chrome requests (badge, notification, quit). */
 export const INVOKE = {
@@ -138,6 +158,8 @@ export interface SuperiuDesktopBridge {
   readonly isDesktop: true;
   readonly platform: NodeJS.Platform;
   localPreview(command: PreviewCommand): void;
+  browserAction(grant: string, action: BrowserAction): Promise<string>;
+  capturePreview(): Promise<PreviewCaptureResult | null>;
   onLocalPreview(callback: (state: PreviewState) => void): void;
   onMenu(callback: (payload: MenuPayload) => void): () => void;
   /**
@@ -184,9 +206,10 @@ export interface SuperiuDesktopBridge {
   /**
    * Connect directly to an already-running SuperIU service at `url`, optionally
    * presenting a pairing token. `saveDefault` records the choice (and marks
-   * onboarding complete) so it is restored on the next launch.
+   * onboarding complete) so it is restored on the next launch. Only the local
+   * startup window may omit options to restore the saved service.
    */
-  connectCustomUrl?(options: { url: string; token?: string; saveDefault?: boolean }): Promise<void>;
+  connectCustomUrl?(options?: { url: string; token?: string; saveDefault?: boolean }): Promise<void>;
   /**
    * Record the first-run choice of the local in-process engine and start it.
    * Only `{ mode: 'local' }` is supported; the remote path goes through

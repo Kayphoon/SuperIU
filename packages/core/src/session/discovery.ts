@@ -214,7 +214,7 @@ export function deleteSessionFile(
   workspaceDir?: string
 ): boolean {
   const resolved = resolveSessionFile(reference, cwd, workspaceDir);
-  if (!resolved) return false;
+  if (!resolved || path.basename(resolved) === 'main.jsonl') return false;
   try {
     if (fs.existsSync(resolved)) {
       fs.unlinkSync(resolved);

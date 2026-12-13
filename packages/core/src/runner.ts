@@ -12,7 +12,7 @@ import type {
 } from './types.js';
 import type { ContextMessage } from './context/types.js';
 import type { WorkstationInfo } from './context/types.js';
-import { createTools } from './tools/index.js';
+import { createTools, type BrowserDriver } from './tools/index.js';
 import { ContextAssembler } from './context/index.js';
 import { AgentLoopEngine, type ToolDefinition } from './loop/engine.js';
 import { AiSdkStepAdapter } from './loop/adapter.js';
@@ -832,13 +832,17 @@ export class AgentRunner {
   /** Switch to another session by file path, file name, session id, or id prefix. */
   public loadSession(reference: string): SessionManager {
     const workspaceDir = this.config.workspaceDir ?? process.cwd();
-    const resolved = resolveSessionFile(reference, workspaceDir, workspaceDir);
-    if (!resolved) {
-      throw new Error(`Session '${reference}' not found`);
+    let session: SessionManager;
+    if (reference === 'main') {
+      session = SessionManager.openMain(workspaceDir);
+    } else {
+      const resolved = resolveSessionFile(reference, workspaceDir, workspaceDir);
+      if (!resolved) throw new Error(`Session '${reference}' not found`);
+      session = SessionManager.open(resolved);
     }
 
     this.session.close();
-    this.bindSession(SessionManager.open(resolved));
+    this.bindSession(session);
     if (this.session.header.model) {
       this.setModel('main', {
         model: this.session.header.model,
@@ -878,6 +882,10 @@ export class AgentRunner {
     const isActive =
       activeSessionId === reference ||
       (resolved !== null && activeFilePath !== null && path.resolve(activeFilePath) === path.resolve(resolved));
+
+    if ((resolved && path.basename(resolved) === 'main.jsonl') || (isActive && this.session.header.kind === 'main')) {
+      throw new Error('The main session cannot be deleted');
+    }
 
     if (!resolved) {
       if (isActive) {
@@ -1102,6 +1110,7 @@ export class AgentRunner {
       model?: string;
       modelRoute?: Partial<ModelRoute>;
       attachments?: MessageAttachment[];
+      browser?: BrowserDriver;
     } = {}
   ): Promise<string> {
     if (this.status !== 'idle') {
@@ -1127,6 +1136,7 @@ export class AgentRunner {
         model: options.model,
         modelRoute: options.modelRoute,
         attachments: options.attachments,
+        browser: options.browser,
         callbacks: {
           onStepStart: (stepIndex) => {
             callbacks?.onStepStart?.(stepIndex);

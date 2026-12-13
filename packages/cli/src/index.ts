@@ -6,6 +6,10 @@ import { resolveLanguage, t } from './language.js';
 import { redactSecrets } from './redact.js';
 
 export async function startCli() {
+  if (process.argv.includes('--remote')) {
+    const { startRemote } = await import('./remote.js');
+    return startRemote();
+  }
   // Async setup must complete BEFORE the readline interface exists (see the
   // piped-stdin note below); the runner is synchronous, so the gate resolves the
   // interface lazily at call time instead of capturing it here.

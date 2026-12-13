@@ -11,7 +11,7 @@ import {
   type SessionHeader,
   type SessionMessageEntry
 } from './types.js';
-import { createSessionFilePath, createSessionId } from './paths.js';
+import { createSessionFilePath, createSessionId, getSessionDir } from './paths.js';
 import { sessionSummary, sessionTitle } from './title.js';
 
 export interface SessionManagerOptions {
@@ -119,6 +119,29 @@ export class SessionManager {
       : createSessionFilePath(header.id, timestamp, cwd, options.workspaceDir);
 
     return new SessionManager(header, filePath, inMemory, false);
+  }
+
+  /** A workspace's main conversation keeps its identity even before its first message. */
+  public static openMain(workspaceDir: string): SessionManager {
+    const cwd = path.resolve(workspaceDir);
+    const dir = getSessionDir(cwd, cwd);
+    const file = path.join(dir, 'main.jsonl');
+    if (!fs.existsSync(file)) {
+      fs.mkdirSync(dir, { recursive: true });
+      const { header } = SessionManager.create({ cwd, workspaceDir: cwd, title: 'SuperIU' });
+      header.kind = 'main';
+      try {
+        fs.writeFileSync(file, `${JSON.stringify(header)}\n`, { flag: 'wx', mode: 0o600 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+    }
+    // Normal open() may replace a malformed header. Never discard an existing main log.
+    const header = SessionManager.readHeader(file);
+    if (header?.kind !== 'main') throw new Error('Invalid main session header');
+    const session = new SessionManager(header, file, false, true);
+    session.loadEntries();
+    return session;
   }
 
   /** Open an existing session file. A missing or header-less file is replaced by a fresh session. */
