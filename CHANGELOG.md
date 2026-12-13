@@ -14,6 +14,20 @@ SuperIU 的重要变更均记录于此。每个版本小节必须同时包含中
 
 - No new changes yet; the rolling `latest` channel currently ships the most recent tagged release.
 
+## v0.2.83 (2026-12-13)
+
+### 中文
+
+- 支持 SSH 隧道连接远程服务后自动探测服务端已配置的公网 HTTPS 入口，后台静默完成配对与证书指纹固定并记住直连配置；下次启动桌面端优先免 SSH 直连 HTTPS/WSS，直连不可用时自动回退 SSH。
+- `superiu-server` 新增纯 Node 内置自签 TLS（支持裸公网 IP SAN），在非回环监听且配置同端口 `https://<公网IP>:<port>` 外部地址时自动启用 HTTPS/WSS，同时保持 Unix socket 为纯 HTTP 供 SSH 隧道转发。
+- 统一桌面端直连模式与伴随 `GatewayClient`（同源 `/ws` 支持配对密钥鉴权），直连模式下同样保留延迟显示、断连横幅、实时预览中继与本地沙箱反向 RPC，并在远程设置卡片中展示直连状态与 SSH 回退主机。
+
+### English
+
+- Added automatic SSH-to-HTTPS/WSS direct upgrade: after connecting over SSH, SuperIU Desktop detects a configured public HTTPS entry in the background, silently pairs and pins self-signed certificates, and uses direct HTTPS/WSS on subsequent launches with automatic SSH fallback on failure.
+- Added built-in pure-Node self-signed TLS (with bare public IP SANs) to `superiu-server`, auto-enabled for non-loopback listeners with a matching `https://<public-ip>:<port>` `advertiseUrl` while keeping the Unix socket plain HTTP for SSH tunnels.
+- Unified direct connections with a companion same-origin `/ws` `GatewayClient` authenticated by the pairing key, preserving RTT indicators, disconnect banners, pinned preview relay, and local-sandbox reverse RPC, and surfacing direct upgrade and SSH fallback status in Remote settings.
+
 ## v0.2.82 (2026-12-13)
 
 ### 中文
