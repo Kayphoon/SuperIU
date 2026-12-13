@@ -14,6 +14,18 @@ SuperIU 的重要变更均记录于此。每个版本小节必须同时包含中
 
 - No new changes yet; the rolling `latest` channel currently ships the most recent tagged release.
 
+## v0.2.82 (2026-12-13)
+
+### 中文
+
+- 移除桌面端独立的原生 macOS 截图助手与剪贴板历史功能（包括相关全局快捷键、本地缓存及通用设置面板中的对应配置项）。
+- 保留网页工作台实时预览中的手动前后对比截图、元素点选与输入框粘贴图片能力。
+
+### English
+
+- Removed the standalone native macOS screenshot capture and clipboard history helper, including its global shortcuts, local cache, and General settings controls.
+- Preserved manual before/after comparison screenshots, element picking in Live Preview, and image paste in the composer.
+
 ## v0.2.81 (2026-12-13)
 
 ### 中文
