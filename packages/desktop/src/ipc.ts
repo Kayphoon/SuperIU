@@ -88,6 +88,10 @@ export interface ConnectionInfoPayload {
   localPort?: number;
   customUrl?: string;
   advertiseUrl?: string;
+  /** Remembered HTTPS/WSS direct URL ready for next-launch fast connect (or active direct URL). */
+  directUrl?: string;
+  /** SSH alias available as automatic fallback when connected over upgraded HTTPS/WSS. */
+  fallbackAlias?: string;
   state: 'idle' | 'connected' | 'connecting' | 'reconnecting' | 'closed';
   rttMs?: number;
   /**
@@ -194,6 +198,7 @@ export interface SuperiuDesktopBridge {
     saveDefault?: boolean;
     autoUpdateIdle?: boolean;
     autoUpdateIntervalHours?: number;
+    advertiseUrl?: string;
   }): Promise<void>;
   onRemoteProgress?(callback: (step: { id: string; status: string; detail?: string }) => void): () => void;
   /**

@@ -59,7 +59,10 @@ function hasVisibleBounds(bounds: Electron.Rectangle | null): bounds is Electron
 }
 
 export function attachLocalPreview(
-  win: BrowserWindow, localPort: () => number | undefined, directService: () => string | null
+  win: BrowserWindow,
+  localPort: () => number | undefined,
+  directService: () => string | null,
+  directTlsFingerprint?: () => string | undefined
 ): void {
   const host = win.webContents;
   let view: WebContentsView | undefined;
@@ -134,7 +137,7 @@ export function attachLocalPreview(
         const cookies = await host.session.cookies.get({ url: service.origin, name: 'superiu_pair', httpOnly: true });
         if (generation !== attempt) return;
         if (!cookies[0]) return report({ status: 'pair' });
-        const pending = await startPreviewRelay(service, address, cookies[0].value);
+        const pending = await startPreviewRelay(service, address, cookies[0].value, directTlsFingerprint?.());
         if (generation !== attempt) return pending.close();
         relay = pending;
       } catch {

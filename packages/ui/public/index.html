@@ -5976,15 +5976,23 @@
                     <span class="text-muted" data-i18n="settings.remote.advertiseUrlLabel">外部访问服务地址 (Web / iOS)</span>:
                     <span id="remote-connected-advertise" class="ml-1 text-primary"></span>
                   </div>
+                  <div id="remote-connected-direct-wrap" class="col-span-2 truncate" hidden>
+                    <span class="text-muted" data-i18n="settings.remote.directUpgradeReady">下次免 SSH 直连</span>:
+                    <span id="remote-connected-direct" class="ml-1 text-primary"></span>
+                  </div>
                 </div>
                 <div id="remote-connected-details-custom" class="grid grid-cols-2 gap-2 text-[12px] pt-1 border-t border-line font-mono" hidden>
                   <div class="col-span-2">
                     <span class="text-muted" data-i18n="connection.customUrl">自定义服务</span>:
-                    <strong class="text-primary ml-1" data-i18n="settings.remote.tabCustomUrl">自定义服务地址</strong>
+                    <strong id="remote-connected-custom-kind" class="text-primary ml-1" data-i18n="settings.remote.tabCustomUrl">自定义服务地址</strong>
                   </div>
                   <div class="col-span-2 truncate">
                     <span class="text-muted" data-i18n="settings.remote.currentHost">当前主机</span>:
                     <strong id="remote-connected-custom-url" class="text-primary ml-1 break-all"></strong>
+                  </div>
+                  <div id="remote-connected-fallback-wrap" class="col-span-2 truncate" hidden>
+                    <span class="text-muted" data-i18n="settings.remote.fallbackSshHost">SSH 回退主机</span>:
+                    <span id="remote-connected-fallback-alias" class="ml-1 text-primary"></span>
                   </div>
                 </div>
                 <div class="flex justify-end pt-2 border-t border-line">
@@ -12192,8 +12200,9 @@
 
         const isConnected = Boolean(
           activeConnectionInfo &&
-          (activeConnectionInfo.mode === 'remote' || activeConnectionInfo.mode === 'custom_url') &&
-          (activeConnectionInfo.state === 'connected' || !activeConnectionInfo.state)
+          ((activeConnectionInfo.mode === 'remote' &&
+            (activeConnectionInfo.state === 'connected' || !activeConnectionInfo.state)) ||
+            (activeConnectionInfo.mode === 'custom_url' && Boolean(activeConnectionInfo.customUrl)))
         );
 
         if (isConnected) {
@@ -12210,14 +12219,36 @@
             }
 
             if (isCustom) {
+              const isUpgradedDirect = Boolean(activeConnectionInfo.fallbackAlias);
+              const descKey = isUpgradedDirect
+                ? 'settings.remote.directUpgradedDesc'
+                : 'settings.remote.customUrlConnectedDesc';
               if (desc) {
-                desc.textContent = tr('settings.remote.customUrlConnectedDesc');
-                desc.setAttribute('data-i18n', 'settings.remote.customUrlConnectedDesc');
+                desc.textContent = tr(descKey);
+                desc.setAttribute('data-i18n', descKey);
               }
               if (sshDetails) sshDetails.hidden = true;
               if (customDetails) customDetails.hidden = false;
+              const kindEl = $('remote-connected-custom-kind');
+              if (kindEl) {
+                const kindKey = isUpgradedDirect
+                  ? 'settings.remote.directUpgradedBadge'
+                  : 'settings.remote.tabCustomUrl';
+                kindEl.textContent = tr(kindKey);
+                kindEl.setAttribute('data-i18n', kindKey);
+              }
               const hostEl = $('remote-connected-custom-url');
               if (hostEl) hostEl.textContent = activeConnectionInfo.customUrl || '—';
+              const fallbackWrap = $('remote-connected-fallback-wrap');
+              const fallbackEl = $('remote-connected-fallback-alias');
+              if (fallbackWrap && fallbackEl) {
+                if (activeConnectionInfo.fallbackAlias) {
+                  fallbackEl.textContent = activeConnectionInfo.fallbackAlias;
+                  fallbackWrap.hidden = false;
+                } else {
+                  fallbackWrap.hidden = true;
+                }
+              }
             } else {
               if (desc) {
                 desc.textContent = tr('settings.remote.connectedDesc');
@@ -12236,6 +12267,16 @@
                   advWrap.hidden = false;
                 } else {
                   advWrap.hidden = true;
+                }
+              }
+              const directWrap = $('remote-connected-direct-wrap');
+              const directEl = $('remote-connected-direct');
+              if (directWrap && directEl) {
+                if (activeConnectionInfo.directUrl) {
+                  directEl.textContent = activeConnectionInfo.directUrl;
+                  directWrap.hidden = false;
+                } else {
+                  directWrap.hidden = true;
                 }
               }
             }

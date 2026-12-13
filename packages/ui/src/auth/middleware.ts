@@ -60,6 +60,8 @@ export interface AuthLayerOptions {
   pairingPath?: string;
   /** Public origin to advertise in connect links (e.g. `https://ai.example.com`). */
   advertiseUrl?: string;
+  /** SHA-256 certificate fingerprint (64 lowercase hex) when serving built-in TLS. */
+  tlsFingerprint?: string;
 }
 
 /** Translate `SUPERIU_WEB_AUTH` into a mode. */
@@ -165,6 +167,7 @@ export class AuthLayer {
   private readonly mode: AuthMode;
   private readonly now: () => Date;
   private advertiseUrl?: string;
+  private tlsFingerprint?: string;
   /** Failed attempts per peer address, newest last. */
   private readonly failures = new Map<string, number[]>();
   /** Last `Set-Cookie` time per key id. */
@@ -175,6 +178,7 @@ export class AuthLayer {
     this.mode = options.mode ?? 'auto';
     this.now = options.now ?? (() => new Date());
     this.advertiseUrl = options.advertiseUrl?.trim() || undefined;
+    this.tlsFingerprint = options.tlsFingerprint?.trim().toLowerCase() || undefined;
     const pairingPath =
       options.pairingPath ?? path.join(options.workspaceDir, '.superiu', 'pairing.json');
     this.store =
@@ -189,6 +193,10 @@ export class AuthLayer {
 
   getAdvertiseUrl(): string | undefined {
     return this.advertiseUrl;
+  }
+
+  getTlsFingerprint(): string | undefined {
+    return this.tlsFingerprint;
   }
 
   /** Whether auth is currently enforced. */

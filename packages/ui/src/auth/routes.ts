@@ -177,7 +177,13 @@ export async function handlePairing(
   const pathname = url.pathname;
 
   if (pathname === '/api/pairing' && method === 'GET') {
-    sendJson(res, 200, { keys: layer.store.list(), ttlDays: layer.ttlDays, advertiseUrl: layer.getAdvertiseUrl() || '' });
+    const tlsFingerprint = layer.getTlsFingerprint();
+    sendJson(res, 200, {
+      keys: layer.store.list(),
+      ttlDays: layer.ttlDays,
+      advertiseUrl: layer.getAdvertiseUrl() || '',
+      ...(tlsFingerprint ? { tlsFingerprint } : {})
+    });
     return;
   }
 

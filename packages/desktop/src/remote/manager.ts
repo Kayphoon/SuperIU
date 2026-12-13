@@ -79,6 +79,8 @@ export interface RemoteConnectOptions {
   autoUpdateIdle?: boolean;
   /** Hours between idle auto-update checks; only emitted when the feature is on and the value is `> 0`. */
   autoUpdateIntervalHours?: number;
+  /** Optional public external URL advertised by the daemon. */
+  advertiseUrl?: string;
   /** Progress callback for the UI. */
   onProgress?: (step: RemoteStep) => void;
   /** Shows a native approval prompt for dangerous commands. */
@@ -97,6 +99,10 @@ export interface RemoteConnectResult {
   tunnelPort: number;
   /** The connected gateway client. */
   gatewayClient: GatewayClient;
+  /** Public external URL reported by the remote daemon, if any. */
+  advertiseUrl?: string;
+  /** Lowercase 64-char hex SHA-256 leaf certificate fingerprint if built-in TLS is active. */
+  tlsFingerprint?: string;
 }
 
 /** Version sync status between desktop and remote daemon. */
@@ -464,7 +470,13 @@ export class RemoteConnectionManager {
     this.client = client;
     this.progress(onProgress, { id: 'client', status: 'done' });
 
-    return { localUrl, tunnelPort, gatewayClient: client };
+    return {
+      localUrl,
+      tunnelPort,
+      gatewayClient: client,
+      ...(daemon.advertiseUrl ? { advertiseUrl: daemon.advertiseUrl } : {}),
+      ...(daemon.tlsFingerprint ? { tlsFingerprint: daemon.tlsFingerprint } : {})
+    };
   }
 
   /**
@@ -513,10 +525,13 @@ export class RemoteConnectionManager {
           };
 
       const requested = options.autoUpdateIdle;
+      const requestedAdv = options.advertiseUrl?.trim() || undefined;
       // `undefined` means the caller expressed no preference (the field was
       // never supplied), so the running daemon is adopted untouched. Only an
       // explicit value that disagrees triggers a restart.
-      if (requested === undefined || (running.autoUpdateIdle === true) === requested) {
+      const autoUpdateMatches = requested === undefined || (running.autoUpdateIdle === true) === requested;
+      const advertiseMatches = requestedAdv === undefined || running.advertiseUrl === requestedAdv;
+      if (autoUpdateMatches && advertiseMatches) {
         return running;
       }
 
@@ -539,6 +554,7 @@ export class RemoteConnectionManager {
       workspace,
       autoUpdateIdle: options.autoUpdateIdle,
       autoUpdateIntervalHours: options.autoUpdateIntervalHours,
+      ...(options.advertiseUrl?.trim() ? { advertiseUrl: options.advertiseUrl.trim() } : {}),
       ...(socketPath ? { socketPath } : {}),
     });
   }

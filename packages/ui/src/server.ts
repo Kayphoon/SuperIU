@@ -1,4 +1,5 @@
 import * as http from 'node:http';
+import * as https from 'node:https';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -36,7 +37,17 @@ import { AuthLayer, authModeFromEnv } from './auth/middleware.js';
 import { GatewayServer, DeviceRegistry, EventHub } from './gateway/index.js';
 import type { GatewayRunner } from './gateway/index.js';
 import { PreviewProxy } from './preview_proxy.js';
+import { ensureTlsCredentials, resolveTlsActivation } from './tls.js';
 export { startPreviewRelay } from './preview_proxy.js';
+export {
+  certFingerprint256,
+  createPinnedHttpsAgent,
+  ensureTlsCredentials,
+  generateSelfSignedCert,
+  matchesTlsFingerprint,
+  normalizeTlsFingerprint,
+  resolveTlsActivation
+} from './tls.js';
 
 // Re-export the gateway surface so `@agent/ui` is the single import a host needs
 // to boot both the web shell and the WebSocket gateway.
@@ -114,6 +125,14 @@ export interface StartServerOptions {
    * tests inject a short window so they need not wait out the production one.
    */
   chatGraceMs?: number;
+  /** Public external URL advertised to Web/iOS/Desktop clients (e.g. `https://1.2.3.4:7345`). */
+  advertiseUrl?: string;
+  /** Enable (`true`), disable (`false`), or auto-detect (`undefined`) built-in TLS on the TCP listener. */
+  tls?: boolean;
+  /** Path to a PEM certificate file for TLS. Requires `tlsKeyPath`. */
+  tlsCertPath?: string;
+  /** Path to a PEM private key file for TLS. Requires `tlsCertPath`. */
+  tlsKeyPath?: string;
 }
 
 export interface UpdateHooks {
@@ -158,6 +177,12 @@ export interface ServerHandle {
   gateway?: GatewayServer;
   /** WebSocket URL clients should connect to, when a gateway was booted. */
   gatewayUrl?: string;
+  /** Configured public external URL, when set. */
+  advertiseUrl?: string;
+  /** Whether the TCP listener is serving HTTPS/WSS. */
+  tlsEnabled: boolean;
+  /** Lowercase 64-char hex SHA-256 leaf certificate fingerprint when `tlsEnabled` is true. */
+  tlsFingerprint?: string;
   /**
    * Whether pairing authentication is enforced. Reflects the resolved mode at
    * boot; AUTO can still flip on later if a key or code is minted offline.
@@ -1300,6 +1325,8 @@ function buildStatus() {
     workstation: runner.getWorkstation(),
     emotion: runner.emotion,
     posture: describePosture(runner.emotion),
+    advertiseUrl: activeAuth?.getAdvertiseUrl() || '',
+    ...(activeAuth?.getTlsFingerprint() ? { tlsFingerprint: activeAuth.getTlsFingerprint() } : {}),
     /**
      * Non-null while a turn is in flight, so a reconnecting client knows whether
      * to reattach with `GET /api/chat/stream` or fall back to history. It is
@@ -3553,11 +3580,34 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
       : options.webAuth === false
         ? 'off'
         : authModeFromEnv(process.env.SUPERIU_WEB_AUTH);
+  const effectiveAdvertiseUrl =
+    options.advertiseUrl?.trim() || settings.advertiseUrl || process.env.SUPERIU_ADVERTISE_URL?.trim() || undefined;
+  const hasTcpListener = !socketPath || dualListen;
+  const tlsDecision = hasTcpListener
+    ? resolveTlsActivation({
+        advertiseUrl: effectiveAdvertiseUrl,
+        host,
+        port,
+        explicitTls: options.tls,
+        certPath: options.tlsCertPath,
+        keyPath: options.tlsKeyPath
+      })
+    : { enabled: false, hosts: [] };
+  const tlsMaterial = tlsDecision.enabled
+    ? ensureTlsCredentials({
+        workspaceDir,
+        hosts: tlsDecision.hosts,
+        certPath: options.tlsCertPath,
+        keyPath: options.tlsKeyPath
+      })
+    : undefined;
+
   const auth = new AuthLayer({
     workspaceDir,
     host,
     mode: authMode,
-    advertiseUrl: settings.advertiseUrl || process.env.SUPERIU_ADVERTISE_URL
+    advertiseUrl: effectiveAdvertiseUrl,
+    tlsFingerprint: tlsMaterial?.fingerprint256
   });
   activeAuth = auth;
 
@@ -3567,7 +3617,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
   // The single request handler both listeners share, so the SPA and API answer
   // identically whether a client reaches the server over TCP or the socket.
   const requestHandler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    const scheme = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http';
+    const url = new URL(req.url ?? '/', `${scheme}://${req.headers.host ?? 'localhost'}`);
     const pathname = url.pathname;
 
     void (async () => {
@@ -3599,7 +3650,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     })();
   };
 
-  const server = http.createServer(requestHandler);
+  const server: http.Server | https.Server = tlsMaterial
+    ? https.createServer({ cert: tlsMaterial.certPem, key: tlsMaterial.keyPem }, requestHandler)
+    : http.createServer(requestHandler);
 
   const listening = await new Promise<number>((resolve, reject) => {
     server.once('error', reject);
@@ -3665,6 +3718,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
       server,
       path: options.gatewayPath ?? '/ws',
       token: options.gatewayToken,
+      verifyToken: (token) => Boolean(auth.store.verify(token)),
+      allowAnonymous: options.gatewayToken ? false : !auth.isEnabled(),
       serverVersion: options.version,
       // The runner is reached through the narrow `GatewayRunner` surface: the
       // gateway only needs to run a turn, abort one, and report the current
@@ -3699,11 +3754,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     const describeModel = (configured: string, inForce: string): string =>
       configured ? configured : `${inForce} (default)`;
     console.log('=== SuperIU Web UI (@agent/ui) ===');
+    const tcpScheme = tlsMaterial ? 'https' : 'http';
+    const wsScheme = tlsMaterial ? 'wss' : 'ws';
     const listeningLabel = dualListen
-      ? `${socketPath} + http://${host}:${listening}`
+      ? `${socketPath} + ${tcpScheme}://${host}:${listening}`
       : socketPath
         ? socketPath
-        : `http://${host}:${listening}`;
+        : `${tcpScheme}://${host}:${listening}`;
     console.log(`  Listening:   ${listeningLabel}`);
     console.log(`  Main model:  ${describeModel(settings.modelName, effective.main.model)}`);
     console.log(`  Language:    ${settings.language}`);
@@ -3723,7 +3780,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     console.log(`  Workspace:   ${workstation.cwd}`);
     console.log(`  Assets:      ${PUBLIC_DIR}`);
     console.log(`  Pairing:     ${auth.isEnabled() ? 'required' : 'off (loopback / no keys)'}`);
-    if (gateway) console.log(`  Gateway:     ws://${host}:${listening}${gateway.path}`);
+    if (gateway) console.log(`  Gateway:     ${wsScheme}://${host}:${listening}${gateway.path}`);
     console.log('');
   }
 
@@ -3772,20 +3829,25 @@ export async function startServer(options: StartServerOptions = {}): Promise<Ser
     return closing;
   };
 
+  const tcpScheme = tlsMaterial ? 'https' : 'http';
+  const wsScheme = tlsMaterial ? 'wss' : 'ws';
   shutdownHook = () => void close();
   return {
     port: listening,
     host,
-    url: dualListen || !socketPath ? `http://${host}:${listening}` : `http://unix:${socketPath}`,
+    url: dualListen || !socketPath ? `${tcpScheme}://${host}:${listening}` : `http://unix:${socketPath}`,
     socketPath,
     language: settings.language,
     theme: settings.theme,
     gateway,
     gatewayUrl: gateway
       ? dualListen || !socketPath
-        ? `ws://${host}:${listening}${gateway.path}`
+        ? `${wsScheme}://${host}:${listening}${gateway.path}`
         : `ws+unix://${socketPath}${gateway.path}`
       : undefined,
+    advertiseUrl: auth.getAdvertiseUrl(),
+    tlsEnabled: Boolean(tlsMaterial),
+    tlsFingerprint: tlsMaterial?.fingerprint256,
     pairingEnabled: auth.isEnabled(),
     mintConnectCode: (advertiseUrl?: string, label?: string) => auth.mintConnectCode(advertiseUrl, label),
     // `runner.status` is the core's authoritative in-flight signal and already

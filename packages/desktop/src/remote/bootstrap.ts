@@ -87,6 +87,8 @@ export interface RemoteStartOptions {
   autoUpdateIdle?: boolean;
   /** Hours between idle auto-update checks; only emitted when the feature is on and the value is `> 0`. */
   autoUpdateIntervalHours?: number;
+  /** Optional public external URL advertised by the daemon (`--advertise-url`). */
+  advertiseUrl?: string;
 }
 
 /** Parsed daemon state returned by {@link RemoteBootstrapper.start}. */
@@ -104,6 +106,12 @@ export interface RemoteDaemonState {
   version?: string;
   /** Whether the running daemon was started with idle auto-update enabled. */
   autoUpdateIdle?: boolean;
+  /** Public external URL advertised by the running daemon, if configured. */
+  advertiseUrl?: string;
+  /** Whether the running daemon's TCP listener has built-in TLS enabled. */
+  tlsEnabled?: boolean;
+  /** Lowercase 64-char hex SHA-256 leaf certificate fingerprint when TLS is enabled. */
+  tlsFingerprint?: string;
 }
 
 /** Default install location for the daemon binary. */
@@ -416,6 +424,9 @@ export class RemoteBootstrapper {
       }
     } else if (options.autoUpdateIdle === false) {
       args.push('--no-auto-update-idle');
+    }
+    if (options.advertiseUrl?.trim()) {
+      args.push('--advertise-url', shellQuote(options.advertiseUrl.trim()));
     }
 
     const argsLine = args.join(' ');

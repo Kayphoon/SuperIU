@@ -31,6 +31,8 @@ export interface CustomUrlConfig {
   url: string;
   /** Legacy or environment credential exchanged at /api/pair. */
   token?: string;
+  /** Optional pinned SHA-256 certificate fingerprint (64 lowercase hex) for self-signed HTTPS/WSS. */
+  tlsFingerprint?: string;
 }
 
 /** A resolved connection configuration for the shell. */
@@ -40,6 +42,8 @@ export interface GatewayConfig {
   url?: string;
   /** Pre-shared token presented during the handshake. */
   token?: string;
+  /** Optional pinned SHA-256 certificate fingerprint (64 lowercase hex) for `wss://`. */
+  tlsFingerprint?: string;
   /** Local workspace directory the sandbox is anchored to. */
   workspaceRoot: string;
   /** Stable device id persisted across launches, when one is configured. */
@@ -68,13 +72,17 @@ export interface RemoteConfig {
   autoUpdateIntervalHours?: number;
   /** Public external address for Web and mobile iOS clients. */
   advertiseUrl?: string;
+  /** Upgraded HTTPS/WSS public origin discovered over SSH for next-launch fast connect. */
+  directUrl?: string;
+  /** Pinned SHA-256 certificate fingerprint (64 lowercase hex) for `directUrl`, when self-signed. */
+  directTlsFingerprint?: string;
 }
 
 /** Parsed subset of `ui-settings.json` relevant to the desktop connection. */
 export interface DesktopSettings {
   connectionMode?: string;
-  gateway?: { url?: string; token?: string; deviceId?: string; deviceName?: string };
-  customUrl?: { url?: string; token?: string };
+  gateway?: { url?: string; token?: string; deviceId?: string; deviceName?: string; tlsFingerprint?: string };
+  customUrl?: { url?: string; token?: string; tlsFingerprint?: string };
   remote?: {
     alias?: string;
     workspace?: string;
@@ -84,6 +92,8 @@ export interface DesktopSettings {
     autoUpdateIdle?: boolean;
     autoUpdateIntervalHours?: number;
     advertiseUrl?: string;
+    directUrl?: string;
+    directTlsFingerprint?: string;
   };
   workspaceRoot?: string;
   /** Set by the desktop shell once the user has chosen a mode. */
@@ -135,6 +145,12 @@ export function writeDesktopSettings(workspaceRoot: string, patch: Partial<Deskt
   }
 }
 
+function normalizeFingerprint(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/[:\s-]/g, '').toLowerCase();
+  return /^[0-9a-f]{64}$/.test(cleaned) ? cleaned : undefined;
+}
+
 /**
  * Resolve the effective connection configuration.
  *
@@ -164,6 +180,13 @@ export function resolveGatewayConfig(workspaceRoot: string): GatewayConfig {
   const settingCustomToken = settings.customUrl?.token?.trim() || undefined;
   // Never send a saved credential to an override address.
   const customToken = envCustomToken ?? (customUrl === settingCustomUrl ? settingCustomToken : undefined);
+  const envCustomPin = normalizeFingerprint(process.env.SUPERIU_CUSTOM_TLS_FINGERPRINT);
+  const settingCustomPin = normalizeFingerprint(settings.customUrl?.tlsFingerprint);
+  const customTlsFingerprint =
+    envCustomPin ?? (customUrl === settingCustomUrl ? settingCustomPin : undefined);
+  const gatewayTlsFingerprint =
+    normalizeFingerprint(process.env.SUPERIU_GATEWAY_TLS_FINGERPRINT) ??
+    normalizeFingerprint(settings.gateway?.tlsFingerprint);
 
   // Remote alias: env wins, empty string is "unset".
   const envAlias = process.env.SUPERIU_REMOTE_ALIAS?.trim() || undefined;
@@ -227,17 +250,32 @@ export function resolveGatewayConfig(workspaceRoot: string): GatewayConfig {
         advertiseUrl:
           process.env.SUPERIU_ADVERTISE_URL?.trim() ||
           settings.remote?.advertiseUrl?.trim() ||
-          undefined
+          undefined,
+        directUrl: settings.remote?.directUrl?.trim() || undefined,
+        directTlsFingerprint: normalizeFingerprint(settings.remote?.directTlsFingerprint)
       }
     : undefined;
 
   const customUrlConfig: CustomUrlConfig | undefined =
-    mode === 'custom_url' ? { url: customUrl ?? '', token: customToken } : undefined;
+    mode === 'custom_url'
+      ? {
+          url: customUrl ?? '',
+          token: customToken,
+          ...(customTlsFingerprint ? { tlsFingerprint: customTlsFingerprint } : {})
+        }
+      : undefined;
 
   return {
     mode,
     url: mode === 'custom_url' ? customUrl : url,
     token: mode === 'custom_url' ? customToken : token,
+    ...(mode === 'custom_url'
+      ? customTlsFingerprint
+        ? { tlsFingerprint: customTlsFingerprint }
+        : {}
+      : gatewayTlsFingerprint
+        ? { tlsFingerprint: gatewayTlsFingerprint }
+        : {}),
     deviceId: settings.gateway?.deviceId?.trim() || undefined,
     workspaceRoot: resolvedWorkspaceRoot,
     remote,
