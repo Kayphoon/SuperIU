@@ -5034,8 +5034,12 @@
         color: #ffb340;
       }
     </style>
+    <link rel="stylesheet" href="/workspace.css" />
+    <link rel="stylesheet" href="/agents.css" />
+    <link rel="stylesheet" href="/local-preview.css" />
+    <link rel="stylesheet" href="/review.css" />
   </head>
-  <body>
+  <body data-view="chat">
     <!-- Connect / Pairing Screen (auth-gated) -->
     <div id="connect-screen" class="siu-connect-screen" hidden>
       <div class="siu-connect-backdrop"></div>
@@ -5188,9 +5192,26 @@
             </button>
           </div>
 
+          <span class="workspace-brand">SuperIU</span>
+          <nav id="workspace-nav" class="no-drag">
+            <button data-view="chat" aria-current="page">
+              <svg viewBox="0 0 24 24"><path d="M5 18 3 21l1-6a9 9 0 1 1 4 4Z"/></svg>
+              <span data-i18n="views.chat">对话</span>
+            </button>
+            <button data-view="agents">
+              <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="6" rx="2"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="6" rx="2"/><rect x="16" y="16" width="6" height="6" rx="2"/></svg>
+              <span data-i18n="views.agents">编排</span><i id="agents-notice" hidden></i>
+            </button>
+            <button id="btn-preview" data-view="preview" aria-expanded="false" aria-controls="local-preview" data-i18n-title="preview.title" hidden>
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M15 9v11"/></svg>
+              <span data-i18n="views.preview">网页</span>
+            </button>
+            <button data-view="review">
+              <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="17" rx="3"/><path d="M9 4V2h6v2M8 12l3 3 5-6"/></svg>
+              <span data-i18n="views.review">审阅</span><i id="review-notice" hidden></i>
+            </button>
+          </nav>
           <div class="siu-titlebar-center">
-            <span class="text-[12.5px] font-medium text-primary">SuperIU</span>
-            <span class="siu-divider"></span>
             <div id="connection-badge" class="inline-flex items-center gap-1.5 min-w-0 no-drag pointer-events-auto cursor-default" hidden>
               <span id="connection-dot" class="siu-status-dot"></span>
               <span id="connection-label" class="font-mono text-[11px] text-muted max-w-[120px] truncate inline-block"></span>
@@ -5202,12 +5223,6 @@
           </div>
 
           <div class="siu-titlebar-actions">
-            <button id="btn-preview" class="siu-btn no-drag" aria-expanded="false" aria-controls="local-preview" hidden>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>
-              </svg>
-              <span data-i18n="preview.title">网页预览</span>
-            </button>
             <button
               id="btn-titlebar-update"
               class="siu-titlebar-update no-drag hidden"
@@ -5276,11 +5291,23 @@
           </div>
         </aside>
 
+        <section id="agents-view" hidden></section>
+        <section id="review-view" hidden></section>
         <main class="siu-main">
+          <div id="conversation-bar">
+            <button id="btn-main-session" data-i18n-title="views.home">
+              <svg viewBox="0 0 24 24"><path d="m14 3 7 7-3 1-4 4-1 5-9-9 5-1 4-4ZM8 16l-5 5"/></svg>
+              <span data-i18n="views.main">主会话</span>
+            </button>
+            <span id="conversation-title" hidden></span>
+            <button id="btn-conversation-new" data-i18n="views.new">＋ 新任务</button>
+          </div>
+          <button id="resume-conversation" data-i18n="views.resume" hidden></button>
           <div id="transcript" class="siu-transcript"></div>
 
           <div class="siu-composer">
             <div class="siu-composer-inner">
+              <button id="workspace-progress" hidden></button>
               <!-- Slash autocomplete. Populated by renderCompletions(); kept in
                    the markup (rather than built per keystroke) so the list is a
                    stable node the keydown handler can address. -->
@@ -5448,7 +5475,7 @@
                   </div>
                   <!-- Right actions -->
                   <div class="flex items-center gap-1.5 shrink-0">
-                    <button id="btn-abort" class="siu-btn-stop hidden" title="中止本轮" data-i18n-title="composer.stop.title" aria-label="中止本轮" data-i18n-aria-label="composer.stop.title">
+                    <button id="btn-abort" class="siu-btn-stop" hidden title="中止本轮" data-i18n-title="composer.stop.title" aria-label="中止本轮" data-i18n-aria-label="composer.stop.title">
                       <span class="siu-stop-glyph"></span>
                     </button>
                     <button id="btn-send" class="siu-btn-send" title="发送" data-i18n-title="composer.send.title" aria-label="发送" data-i18n-aria-label="composer.send">
@@ -6547,6 +6574,7 @@
     <script type="module" src="/notifications.js"></script>
     <script type="module">
       import { clearPreviewReference, previewGrant, replyToBrowser, takePreviewReference } from '/local-preview.js';
+      import { mountWorkspace } from '/workspace.js';
 
       const Notifications = window.SuperIUNotifications;
       if (!Notifications) console.warn('notifications.js unavailable — desktop alerts disabled');
@@ -7541,6 +7569,10 @@
 
             const payload = await response.json().catch(() => ({}));
             if (!response.ok) {
+              // A disabled feature or stale decision must never put chat into offline queueing.
+              if (response.status >= 400 && response.status < 500) {
+                return Promise.reject(new Error(payload.error || tr('toast.requestFailed')));
+              }
               if (payload.error) throw new Error(payload.error);
               console.error(`[api] ${path} failed: ${response.status} ${response.statusText}`);
               throw new Error(tr('toast.requestFailed'));
@@ -7776,6 +7808,10 @@
       }
 
       function toggleSidebarForWidth() {
+        if (document.body.dataset.view !== 'chat') {
+          workspace.go('chat');
+          if (!mobileSidebarQuery.matches) return setSidebarCollapsed(false);
+        }
         if (mobileSidebarQuery.matches) setMobileSidebarOpen(!mobileSidebarOpen());
         else toggleSidebar();
       }
@@ -8669,6 +8705,7 @@
         };
 
         const settle = async (approved, remember) => {
+          workspace.removeApproval(card);
           approve.disabled = true;
           if (approveSession) approveSession.disabled = true;
           reject.disabled = true;
@@ -8696,6 +8733,7 @@
 
       /** Retire an unanswered card: a dead tool call must not keep live buttons. */
       function retireApproval(approval) {
+        workspace.removeApproval(approval.card);
         approval.approve.disabled = true;
         if (approval.approveSession) approval.approveSession.disabled = true;
         approval.reject.disabled = true;
@@ -8911,6 +8949,7 @@
         }
         // Kept so a language switch can re-render this panel without a fetch.
         state.lastStatus = payload;
+        $('resume-conversation').hidden = !state.transcriptSessionId || payload.sessionId === state.transcriptSessionId;
         setStatus(payload.status);
         $('info-session').textContent = payload.sessionId || '—';
         $('info-session').title = payload.sessionId || '';
@@ -9045,6 +9084,8 @@
        * leads with it, so including it here would print it twice.
        */
       function sessionLabel(session) {
+        if (session.isMain) return tr('views.main');
+        if (session.localDraft) return tr('views.draft');
         return session.title || tr('session.untitled');
       }
 
@@ -9052,6 +9093,12 @@
         if (state.unauthorized) return [];
         try {
           const sessions = await api('/api/sessions');
+          // A new task has no server history until its first send.
+          for (const [id, draft] of drafts) {
+            if (draft.local && !sessions.some(session => session.id === id)) {
+              sessions.unshift({ id, localDraft: true, summary: draft.text, timestamp: draft.timestamp });
+            }
+          }
           state.sessions = sessions.map(session => ({ ...session, active: session.id === state.transcriptSessionId }));
           renderSessions(state.sessions);
           return state.sessions;
@@ -9081,6 +9128,7 @@
         // its first option, which makes an unrelated past session look like
         // the one that is open.
         const active = sessions.find((session) => session.active);
+        $('conversation-title').textContent = active ? sessionLabel(active) : tr('session.untitled');
 
         const select = $('session-select');
         if (select) {
@@ -9121,6 +9169,7 @@
             for (const session of sessions) {
               const item = el('li', 'siu-session-item');
               item.dataset.active = String(session.active);
+              item.dataset.main = String(session.isMain);
               item.setAttribute('role', 'button');
               item.tabIndex = 0;
 
@@ -9517,6 +9566,7 @@
               closeBubble();
               const approval = approvalCard(event);
               group.body.appendChild(approval.card);
+              workspace.addApproval(approval.card, event);
               openApprovals.push(approval);
               if (Notifications) {
                 Notifications.notifyApprovalRequired(
@@ -9947,6 +9997,7 @@
         if (!diff) clearTimeout(featureRefresh);
         try {
           const result = await postJson('/api/features', { command, language: getLanguage?.() });
+          if (!diff) void workspace.refresh();
           if (session !== state.transcriptSessionId || (card && !card.isConnected)) return;
           const follow = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
           const panel = card || el('div', 'siu-turn ' + enterClass());
@@ -10207,34 +10258,44 @@
       // Session actions
       // =======================================================================
       const drafts = new Map();
+      let emptyTask = false;
 
-      function showSession({ status, messages }) {
+      function showSession({ status, messages }, displayed = status, draftId = displayed.sessionId) {
         const previous = state.transcriptSessionId;
-        if (previous && previous !== status.sessionId) {
+        if (previous && previous !== displayed.sessionId) {
           if (promptInput.value || pendingAttachments.length) {
-            drafts.set(previous, { text: promptInput.value, attachments: pendingAttachments.slice() });
+            drafts.set(previous, {
+              text: promptInput.value, attachments: pendingAttachments.slice(),
+              local: emptyTask && !state.messages.length, timestamp: new Date().toISOString()
+            });
           }
-          const draft = drafts.get(status.sessionId);
-          drafts.delete(status.sessionId);
+          const draft = drafts.get(draftId);
+          drafts.delete(draftId);
           promptInput.value = draft?.text || '';
+          state.historyIndex = -1;
+          state.historyDraft = '';
           pendingAttachments.length = 0;
           if (draft) pendingAttachments.push(...draft.attachments);
           renderAttachments();
           autosize();
           clearPreviewReference();
         }
-        state.transcriptSessionId = status.sessionId;
+        state.transcriptSessionId = displayed.sessionId;
+        emptyTask = !displayed.isMain && displayed.sessionPersisted === false;
+        if (document.body.dataset.view !== 'preview') workspace.go('chat');
+        $('btn-main-session').setAttribute('aria-pressed', String(Boolean(displayed.isMain)));
+        $('conversation-title').hidden = Boolean(displayed.isMain);
         renderStatus(status);
         renderMessages(messages || []);
         restorePendingQueue();
         if (previous) void drainPendingQueue();
       }
 
-      async function createNewSession() {
+      async function createNewSession(draftId) {
         if (state.running) return toast(tr('toast.abortFirst'), 'error');
         try {
           const payload = await postJson('/api/sessions/new', {});
-          showSession(payload);
+          showSession(payload, payload.status, draftId);
           await refreshComposerSettings();
           if (state.lastStatus) renderComposerControls(state.lastStatus);
           await refreshSessions();
@@ -14943,6 +15004,7 @@
 
       async function switchSession(reference) {
         if (!reference) return;
+        if (state.sessions.some(s => s.id === reference && s.localDraft)) return createNewSession(reference);
         if (state.running) {
           toast(tr('toast.abortFirst'), 'error');
           await refreshSessions();
@@ -14963,6 +15025,10 @@
 
       async function deleteSession(reference) {
         if (!reference) return;
+        if (state.sessions.some(s => s.id === reference && s.localDraft)) {
+          drafts.delete(reference);
+          return refreshSessions();
+        }
         if (state.running) {
           toast(tr('toast.abortFirst'), 'error');
           return;
@@ -14990,6 +15056,12 @@
       $('btn-sidebar-new')?.addEventListener('click', () => {
         closeMobileSidebar();
         void createNewSession();
+      });
+      $('btn-conversation-new').addEventListener('click', () => void createNewSession());
+      $('btn-main-session').addEventListener('click', () => void switchSession('main'));
+      $('resume-conversation').addEventListener('click', () => {
+        if (emptyTask && !state.messages.length) return void createNewSession(state.transcriptSessionId);
+        void switchSession($('conversation-title').hidden ? 'main' : state.transcriptSessionId);
       });
       $('btn-clear')?.addEventListener('click', () => {
         closeMobileSidebar();
@@ -15203,9 +15275,10 @@
       // =======================================================================
       // Boot
       // =======================================================================
+      const workspace = mountWorkspace({ postJson, toast, closeMobileSidebar, autosize });
       (async function boot() {
         autosize();
-        if (localStorage.getItem('superiu.sidebar-collapsed') === 'true') {
+        if (localStorage.getItem('superiu.sidebar-collapsed') !== 'false') {
           setSidebarCollapsed(true);
         }
         // The narrow layout starts with the drawer closed and the toggle button
@@ -15226,8 +15299,19 @@
 
         try {
           const status = await api('/api/status');
-          const messages = await api('/api/messages?expectedSessionId=' + encodeURIComponent(status.sessionId));
-          showSession({ status, messages });
+          if (window.superiuDesktop && status.isMain === false && !status.activeTurn && status.status === 'idle') {
+            if (status.sessionPersisted) {
+              // Opening the desktop must not take over an existing mobile task.
+              const main = await api('/api/sessions/main');
+              showSession({ status, messages: main.messages }, main.status);
+            } else {
+              showSession(await postJson('/api/sessions/load', { sessionIdOrPath: 'main', expectedBrowserContext: status.browserContext }));
+            }
+          } else {
+            const messages = await api('/api/messages?expectedSessionId=' + encodeURIComponent(status.sessionId));
+            showSession({ status, messages });
+          }
+          if (status.featuresEnabled) void workspace.refresh();
         } catch (err) {
           if (state.unauthorized) return;
           toast(tr('toast.bootFailed', { message: err.message }), 'error');

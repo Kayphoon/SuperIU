@@ -61,6 +61,7 @@ export class FeatureEngine {
   private feature?: Feature;
   private controller?: AbortController;
   private job?: Promise<void>;
+  private readonly runningKeys = new Set<string>();
 
   constructor(workspace: string, private readonly caller: StepModelCaller, private readonly checkCommand: string) {
     if (!checkCommand.trim()) throw new Error('A feature check command is required.');
@@ -178,7 +179,7 @@ export class FeatureEngine {
   snapshot() {
     if (!this.feature) return null;
     const { leadHistory, ...view } = this.feature;
-    return structuredClone({ ...view, rounds: leadHistory.filter(m => m.role === 'assistant').length });
+    return structuredClone({ ...view, runningKeys: [...this.runningKeys], rounds: leadHistory.filter(m => m.role === 'assistant').length });
   }
 
   diff(id: string, stat = false) {
@@ -280,6 +281,7 @@ export class FeatureEngine {
       controller.abort();
       this.save(f);
     }).finally(() => {
+      this.runningKeys.clear();
       this.controller = undefined;
       this.job = undefined;
     });
@@ -334,12 +336,16 @@ export class FeatureEngine {
       for (const task of stage.todos) {
         if (running.size >= 3) break;
         if (running.has(task.key) || stage.done.includes(task.key)) continue;
-        if (task.dependsOn.every(key => stage.done.includes(key))) running.set(task.key, launch(task));
+        if (task.dependsOn.every(key => stage.done.includes(key))) {
+          this.runningKeys.add(task.key);
+          running.set(task.key, launch(task));
+        }
       }
       if (!running.size) throw new Error(`Dependency cycle in ${stage.name}`);
       const { key, head, result } = await Promise.race(running.values());
       signal.throwIfAborted();
       running.delete(key);
+      this.runningKeys.delete(key);
       if (exploring) {
         (stage.findings ??= []).push(text.parse(result.findings));
       } else {

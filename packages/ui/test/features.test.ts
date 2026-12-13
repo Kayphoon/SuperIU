@@ -74,12 +74,20 @@ it('grow keeps the same Lead history, invalidates old cards and lands one tested
   const session = async () => (await (await fetch(`${server.url}/api/status`)).json() as { sessionId: string }).sessionId;
   const original = await session();
   const { id } = await send('/feature new grow | first');
-  await waitFor('running');
+  const running = await waitFor('running');
+  expect(running).toMatchObject({
+    id, activeStage: 0, runningKeys: ['grow'], requests: [{ goal: 'grow', acceptance: ['first'] }],
+    stages: [{ todos: [{ key: 'grow', dependsOn: [] }], done: [] }]
+  });
+  expect(running).not.toHaveProperty('checkpoint');
+  expect(running).not.toHaveProperty('leadHistory');
   expect(server.isIdle()).toBe(false);
   await send(`/feature add ${id} grow2 | second`);
   expect(steps).toEqual(['plan grow']);
   release();
   const first = await waitFor('ready');
+  expect(first).toMatchObject({ runningKeys: [], checks: { ok: true }, stat: expect.stringContaining('grow2.cjs') });
+  expect(await send(`/feature diff ${id}`)).toMatchObject({ id, card: first.card, head: expect.stringMatching(/^[0-9a-f]{40}$/) });
   expect(steps).toEqual(['plan grow', 'grow', 'plan grow2', 'grow2']);
   await send(`/feature add ${id} grow3 | third`);
   await send(`/feature approve ${first.card}`, 409);

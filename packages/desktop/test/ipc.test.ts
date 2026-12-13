@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { INVOKE } from '../src/ipc.js';
+import { INVOKE, PREVIEW_CAPTURE_CHANNEL } from '../src/ipc.js';
 
 describe('ipc transport channels', () => {
   it('exposes the reconnect-transport invoke channel', () => {
@@ -17,5 +17,9 @@ describe('ipc transport channels', () => {
 
   it('exposes the report-network-failure invoke channel', () => {
     expect(INVOKE.reportNetworkFailure).toBe('superiu:report-network-failure');
+  });
+
+  it('exposes the native preview capture invoke channel', () => {
+    expect(PREVIEW_CAPTURE_CHANNEL).toBe('superiu:preview-capture');
   });
 });

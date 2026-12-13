@@ -87,10 +87,10 @@ function appRoot(): string {
   return app.getAppPath();
 }
 
-/** Window geometry: generous default, sane floor for the three-pane layout. */
+/** The narrow workspace stacks the navigation above a single pane. */
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 860;
-const MIN_WIDTH = 960;
+const MIN_WIDTH = 360;
 const MIN_HEIGHT = 640;
 
 // ---------------------------------------------------------------------------

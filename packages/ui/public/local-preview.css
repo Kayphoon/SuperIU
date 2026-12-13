@@ -1,0 +1,877 @@
+/* SuperIU · C Web Workbench (local-preview)
+ *
+ * Mounted on top of #local-preview + .siu-main while preserving View A/B/D
+ * when #local-preview is hidden. Uses --view-* tokens with --siu-* fallbacks
+ * so dark/light themes stay aligned with the desktop shell.
+ */
+
+#local-preview {
+  --prv-bg: var(--view-bg, var(--siu-bg-app, #0a0c11));
+  --prv-panel: var(--view-panel, var(--siu-bg-panel, #0e1016));
+  --prv-elevated: var(--siu-bg-elevated, var(--prv-panel));
+  --prv-inset: var(--siu-bg-inset, rgba(255, 255, 255, 0.06));
+  --prv-hover: var(--siu-bg-hover, rgba(255, 255, 255, 0.08));
+  --prv-border: var(--view-border, var(--siu-border, rgba(255, 255, 255, 0.12)));
+  --prv-border-subtle: var(--siu-border-subtle, var(--prv-border));
+  --prv-ink: var(--view-ink, var(--siu-text-primary, #e9edf4));
+  --prv-sub: var(--siu-text-secondary, var(--prv-muted));
+  --prv-muted: var(--view-muted, var(--siu-text-muted, #7e8798));
+  --prv-blue: var(--view-blue, var(--siu-accent, #0a84ff));
+  --prv-blue-weak: var(--siu-accent-weak, rgba(10, 132, 255, 0.14));
+  --prv-blue-bd: var(--siu-accent-border, rgba(10, 132, 255, 0.34));
+  --prv-success: var(--siu-success-fg, #16a375);
+  --prv-warn: var(--siu-warn-fg, #f59e0b);
+  --prv-danger: var(--siu-danger-fg, #ef4444);
+  --prv-stage-bg: rgba(255, 255, 255, 0.03);
+  --prv-stage-dot: rgba(255, 255, 255, 0.12);
+  --prv-seg-bg: rgba(255, 255, 255, 0.06);
+  --prv-seg-active: rgba(255, 255, 255, 0.13);
+  --prv-seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --prv-compare-bg: rgba(10, 132, 255, 0.08);
+  --prv-compare-bd: rgba(10, 132, 255, 0.24);
+  --prv-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+[data-color-scheme='light'] #local-preview {
+  --prv-stage-bg: #e9ecf0;
+  --prv-stage-dot: #b9c0c8;
+  --prv-seg-bg: #eef1f5;
+  --prv-seg-active: #ffffff;
+  --prv-seg-shadow: 0 1px 3px rgba(13, 32, 37, 0.12);
+  --prv-compare-bg: #f3f7fd;
+  --prv-compare-bd: #d4e6ff;
+  --prv-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+/* ── Workspace split: webpage workbench left (primary), chat right ──────── */
+
+.siu-workspace:has(#local-preview:not([hidden])) {
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  background: var(--view-bg, var(--siu-bg-app));
+}
+
+.siu-workspace:has(#local-preview:not([hidden])) > #local-preview.siu-preview {
+  order: -1;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 8px 10px 10px;
+  border-left: 0;
+  border-right: 1px solid var(--prv-border);
+  background: var(--prv-bg);
+  color: var(--prv-ink);
+  container-type: inline-size;
+}
+
+.siu-workspace:has(#local-preview:not([hidden])) > .siu-main {
+  order: 0;
+  flex: 0 0 clamp(356px, 34%, 468px);
+  width: clamp(356px, 34%, 468px);
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+/* Solo mode (wide) or full webpage mode (narrow): hide chat column */
+.siu-workspace:has(#local-preview[data-solo='true']:not([hidden])) > .siu-main,
+.siu-workspace:has(#local-preview[data-narrow-pane='preview']:not([hidden])) > .siu-main {
+  display: none;
+}
+
+.siu-workspace:has(#local-preview[data-solo='true']:not([hidden])) > #local-preview.siu-preview {
+  padding-right: 10px;
+  border-right: 0;
+}
+
+/* Move toasts to the chat column on the right so native WebContentsView never covers them */
+body:has(#local-preview:not([hidden])) .siu-toastbar-host {
+  left: auto;
+  right: 16px;
+  transform: none;
+  max-width: min(360px, 32vw);
+}
+
+body:has(#local-preview:not([hidden])) #superiu-toast-stack {
+  left: auto;
+  right: 14px;
+  max-width: min(360px, 32vw);
+}
+
+/* ── Browser card shell inside #local-preview ───────────────────────────── */
+
+.siu-preview-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--prv-border);
+  border-radius: 12px;
+  background: var(--prv-panel);
+  box-shadow: var(--prv-card-shadow);
+  overflow: hidden;
+}
+
+/* ── Toolbar ────────────────────────────────────────────────────────────── */
+
+#local-preview #preview-form.siu-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--prv-border);
+  background: var(--prv-panel);
+  color: var(--prv-sub);
+}
+
+.siu-preview-url-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 210px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--prv-border-subtle);
+  background: var(--prv-inset);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.siu-preview-url-pill:focus-within {
+  border-color: var(--prv-blue);
+  box-shadow: 0 0 0 2px var(--prv-blue-weak);
+}
+
+.siu-preview-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--prv-muted);
+  opacity: 0.65;
+}
+
+.siu-preview-dot[data-status='ready'] {
+  background: var(--prv-success);
+  opacity: 1;
+}
+
+.siu-preview-dot[data-status='loading'] {
+  background: var(--prv-warn);
+  opacity: 1;
+  animation: siu-prv-pulse 1.1s ease-in-out infinite;
+}
+
+.siu-preview-dot[data-status='failed'],
+.siu-preview-dot[data-status='invalid'],
+.siu-preview-dot[data-status='pair'],
+.siu-preview-dot[data-status='remoteFailed'],
+.siu-preview-dot[data-status='remoteInvalid'] {
+  background: var(--prv-danger);
+  opacity: 1;
+}
+
+@keyframes siu-prv-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+#local-preview #preview-source {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--prv-border);
+  border-radius: 6px;
+  background: var(--prv-panel);
+  color: var(--prv-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  flex: none;
+}
+
+#local-preview #preview-form.siu-preview-bar #preview-address {
+  flex: 1 1 80px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--prv-ink);
+  font: 13px/20px var(--siu-font-mono, ui-monospace, monospace);
+}
+
+#local-preview #preview-form.siu-preview-bar #preview-address:focus {
+  outline: none;
+}
+
+#local-preview #preview-open {
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  flex: none;
+}
+
+#local-preview #preview-reload {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  border-radius: 7px;
+  color: var(--prv-sub);
+  flex: none;
+}
+
+#local-preview #preview-reload:hover {
+  background: var(--prv-hover);
+  color: var(--prv-ink);
+}
+
+/* Picking banner inside toolbar */
+.siu-preview-picking-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 3px 6px 3px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--prv-blue-bd);
+  background: var(--prv-blue-weak);
+  color: var(--prv-blue);
+}
+
+#local-preview #preview-picking {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--prv-blue);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.siu-preview-pick-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--prv-blue-bd);
+  border-radius: 7px;
+  background: var(--prv-panel);
+  color: var(--prv-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+}
+
+.siu-preview-pick-cancel:hover {
+  background: var(--prv-hover);
+}
+
+/* Segmented controls (devices, browse/pick, compare view tabs) */
+.siu-preview-devices,
+.siu-preview-mode,
+.siu-preview-compare-tabs,
+.siu-preview-narrow-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--prv-seg-bg);
+  flex: none;
+}
+
+.siu-preview-seg-btn,
+#local-preview #preview-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  height: auto;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--prv-sub);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.siu-preview-devices .siu-preview-seg-btn {
+  width: 32px;
+  padding: 0;
+}
+
+.siu-preview-seg-btn:hover:not(:disabled):not([aria-pressed='true']),
+#local-preview #preview-pick:hover:not(:disabled):not([aria-pressed='true']) {
+  background: var(--prv-hover);
+  color: var(--prv-ink);
+}
+
+.siu-preview-seg-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.siu-preview-seg-btn[aria-pressed='true'] {
+  background: var(--prv-seg-active);
+  color: var(--prv-ink);
+  box-shadow: var(--prv-seg-shadow);
+}
+
+#local-preview #preview-pick[aria-pressed='true'] {
+  background: var(--prv-blue);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: var(--prv-seg-shadow);
+}
+
+#local-preview #preview-pick[aria-pressed='true']:hover {
+  filter: brightness(0.95);
+}
+
+.siu-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+#local-preview #preview-share {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#local-preview #preview-share[aria-pressed='true'] {
+  color: var(--prv-blue);
+  background: var(--prv-blue-weak);
+  border-color: var(--prv-blue-bd);
+}
+
+.siu-preview-tool-btn,
+#local-preview #preview-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--prv-sub);
+  cursor: pointer;
+  flex: none;
+}
+
+.siu-preview-tool-btn:hover,
+#local-preview #preview-close:hover {
+  background: var(--prv-hover);
+  color: var(--prv-ink);
+}
+
+.siu-preview-tool-btn[aria-pressed='true'] {
+  background: var(--prv-blue-weak);
+  color: var(--prv-blue);
+  border-color: var(--prv-blue-bd);
+}
+
+.siu-preview-narrow-tabs {
+  display: none;
+}
+
+/* ── Manual Before / After Comparison Strip ─────────────────────────────── */
+
+.siu-preview-compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--prv-compare-bd);
+  background: var(--prv-compare-bg);
+  color: var(--prv-ink);
+  font-size: 13px;
+}
+
+.siu-preview-compare-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--prv-ink);
+  white-space: nowrap;
+}
+
+.siu-preview-capture-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.siu-preview-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 29px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--prv-border);
+  background: var(--prv-panel);
+  color: var(--prv-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.siu-preview-chip:hover:not(:disabled) {
+  border-color: var(--prv-blue-bd);
+  background: var(--prv-hover);
+}
+
+.siu-preview-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.siu-preview-chip[data-captured='true'] {
+  border-color: var(--prv-blue-bd);
+}
+
+.siu-preview-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--prv-muted);
+  opacity: 0.45;
+}
+
+.siu-preview-swatch[data-kind='before'] {
+  background: #15803d;
+}
+
+.siu-preview-swatch[data-kind='after'] {
+  background: var(--prv-blue);
+}
+
+.siu-preview-chip[data-captured='true'] .siu-preview-swatch,
+.siu-preview-seg-btn .siu-preview-swatch {
+  opacity: 1;
+}
+
+.siu-preview-compare-note {
+  flex: 1 1 90px;
+  font-size: 12px;
+  color: var(--prv-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-preview-compare-note[data-error='true'] {
+  color: var(--prv-danger);
+}
+
+.siu-preview-clear {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--prv-blue);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+
+.siu-preview-clear:hover {
+  background: var(--prv-blue-weak);
+}
+
+/* ── Preview Stage & Mobile Frame ───────────────────────────────────────── */
+
+#local-preview #preview-viewport {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: var(--prv-panel);
+  overflow: hidden;
+}
+
+#local-preview #preview-viewport[data-device='mobile'] {
+  padding: 12px;
+  background-color: var(--prv-stage-bg);
+  background-image: radial-gradient(var(--prv-stage-dot) 0.9px, transparent 1px);
+  background-size: 13px 13px;
+}
+
+#preview-stage-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--prv-panel);
+  overflow: hidden;
+}
+
+#local-preview #preview-viewport[data-device='mobile'] #preview-stage-frame {
+  width: min(390px, 100%);
+  max-width: 390px;
+  height: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--prv-border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+}
+
+#local-preview #preview-hint {
+  max-width: 340px;
+  padding-inline: 16px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--prv-muted);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.siu-preview-empty-icon {
+  color: var(--prv-muted);
+  opacity: 0.72;
+}
+
+/* ── Static Before / After Comparison Viewer ────────────────────────────── */
+
+#preview-compare-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--prv-bg);
+  overflow: auto;
+  z-index: 2;
+}
+
+.siu-preview-shots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  flex: 0 0 auto;
+  align-items: start;
+}
+
+.siu-preview-shots[data-mode='split'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.siu-preview-shot {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--prv-border);
+  background: var(--prv-panel);
+  min-width: 0;
+}
+
+.siu-preview-shot figcaption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--prv-sub);
+  min-width: 0;
+}
+
+.siu-preview-shot-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--prv-ink);
+  white-space: nowrap;
+}
+
+.siu-preview-shot-url {
+  margin-left: auto;
+  font: 11.5px/1.4 var(--siu-font-mono, ui-monospace, monospace);
+  color: var(--prv-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-preview-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(100vh - 230px);
+  object-fit: contain;
+  border-radius: 7px;
+  border: 1px solid var(--prv-border-subtle);
+  background: var(--prv-bg);
+}
+
+.siu-preview-compare-foot {
+  margin-top: auto;
+  padding-top: 6px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--prv-muted);
+}
+
+/* ── Container queries inside #local-preview ────────────────────────────── */
+
+@container (max-width: 620px) {
+  .siu-preview-devices,
+  .siu-preview-compare-title,
+  .siu-preview-compare-note:not([data-error='true']):not([data-busy='true']) {
+    display: none;
+  }
+
+  .siu-preview-shots[data-mode='split'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 520px) {
+  #local-preview #preview-form.siu-preview-bar {
+    display: flex;
+    gap: 5px;
+    padding: 6px 7px;
+  }
+
+  #local-preview #preview-pick,
+  #local-preview #preview-reload,
+  #local-preview #preview-share {
+    grid-area: auto;
+    justify-self: auto;
+  }
+
+  .siu-preview-url-pill {
+    flex-basis: 100%;
+    min-height: 32px;
+    padding: 2px 3px 2px 8px;
+  }
+
+  .siu-preview-compare {
+    padding: 5px 7px;
+    gap: 5px;
+  }
+
+  .siu-preview-seg-btn,
+  #local-preview #preview-pick,
+  .siu-preview-chip {
+    min-height: 28px;
+    padding: 0 7px;
+    font-size: 12px;
+  }
+
+  #local-preview #preview-share {
+    min-height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  #local-preview #preview-close {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+  }
+}
+
+@container (max-width: 400px) {
+  .siu-preview-actions {
+    gap: 4px;
+  }
+
+  .siu-preview-seg-btn,
+  #local-preview #preview-pick,
+  .siu-preview-chip {
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+
+  #local-preview #preview-share {
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+}
+
+/* ── Narrow window responsive layout (<= 959px) ─────────────────────────── */
+
+@media (max-width: 959px) {
+  .siu-workspace:has(#local-preview:not([hidden])) {
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .siu-workspace:has(#local-preview:not([hidden])) > #local-preview.siu-preview {
+    order: -1;
+    flex: 1 1 58%;
+    min-height: 220px;
+    width: 100%;
+    padding: 6px 6px 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--prv-border);
+  }
+
+  .siu-workspace:has(#local-preview:not([hidden])) > .siu-main {
+    order: 0;
+    flex: 1 1 42%;
+    min-height: 200px;
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .siu-workspace:has(#local-preview:not([hidden])) > .siu-main #conversation-bar {
+    flex: none;
+    position: relative;
+    z-index: 2;
+  }
+
+  .siu-workspace:has(#local-preview:not([hidden])) > .siu-main .siu-composer {
+    position: static;
+    flex: none;
+    padding: 0 8px calc(8px + var(--siu-safe-bottom, 0px));
+  }
+
+  .siu-workspace:has(#local-preview:not([hidden])) > .siu-main #prompt {
+    min-height: 38px;
+    padding: 8px 12px 4px;
+  }
+
+  .siu-workspace:has(#local-preview:not([hidden])) > .siu-main .siu-composer-toolbar {
+    padding: 2px 10px 8px;
+  }
+
+  .siu-workspace:has(#local-preview:not([hidden])) > .siu-main #preview-reference {
+    margin: 6px 8px 0;
+    padding: 4px 4px 4px 8px;
+  }
+
+  /* Full webpage pane on narrow window */
+  .siu-workspace:has(#local-preview[data-narrow-pane='preview']:not([hidden])) > #local-preview.siu-preview {
+    flex: 1 1 100%;
+    padding-bottom: 6px;
+    border-bottom: 0;
+  }
+
+  /* Chat-focused pane on narrow window: keep compact preview header bar to switch back */
+  .siu-workspace:has(#local-preview[data-narrow-pane='chat']:not([hidden])) > #local-preview.siu-preview {
+    flex: 0 0 auto;
+    min-height: 0;
+    padding: 6px;
+  }
+
+  #local-preview[data-narrow-pane='chat'] #preview-viewport,
+  #local-preview[data-narrow-pane='chat'] .siu-preview-compare {
+    display: none;
+  }
+
+  .siu-workspace:has(#local-preview[data-narrow-pane='chat']:not([hidden])) > .siu-main {
+    flex: 1 1 100%;
+    min-height: 0;
+  }
+
+  #local-preview #preview-solo {
+    display: none;
+  }
+
+  #local-preview .siu-preview-narrow-tabs {
+    display: inline-flex;
+  }
+
+  body:has(#local-preview:not([hidden])) .siu-toastbar-host {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 24px);
+  }
+
+  body:has(#local-preview:not([hidden])) #superiu-toast-stack {
+    left: 12px;
+    right: 12px;
+    max-width: calc(100vw - 24px);
+  }
+}
+
+@media (max-width: 620px) {
+  .siu-workspace:has(#local-preview:not([hidden])) > #local-preview.siu-preview {
+    padding: 4px 4px 0;
+  }
+
+  .siu-preview-shell {
+    border-radius: 10px;
+  }
+
+  #local-preview #preview-viewport[data-device='mobile'] {
+    padding: 0;
+    background: var(--prv-panel);
+  }
+
+  #local-preview #preview-viewport[data-device='mobile'] #preview-stage-frame {
+    width: 100%;
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}

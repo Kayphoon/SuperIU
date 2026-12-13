@@ -1271,6 +1271,7 @@ function buildStatus() {
     status: runner.status,
     sessionId: runner.getSessionId(),
     browserContext: browserContext(),
+    featuresEnabled: Boolean(process.env.SUPERIU_FEATURE_CHECK?.trim()),
     isMain: runner.session.header.kind === 'main',
     leafId: runner.getLeafId(),
     sessionFile,
@@ -1313,8 +1314,9 @@ function buildStatus() {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
-  const body = JSON.stringify(payload);
+function sendJson(res: http.ServerResponse, status: number, payload: unknown, secrets?: string[]): void {
+  const body = JSON.stringify(payload, secrets && ((_key, value) =>
+    typeof value === 'string' ? redactSecrets(value, value.length, secrets) : value));
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
@@ -2057,7 +2059,7 @@ async function handleApi(
         return true;
       }
       const result = await featureCommand(featureEngine(check), body.command, body.language === 'en');
-      sendJson(res, 200, { ...result, text: redactSecrets(result.text, result.text.length, resolvedCredentials(runner)) });
+      sendJson(res, 200, result, resolvedCredentials(runner));
     } catch (err) {
       sendError(res, 409, redactSecrets(errorMessage(err), 1000, resolvedCredentials(runner)));
     }
@@ -2362,6 +2364,10 @@ async function handleApi(
     }
 
     const reference = typeof body.sessionIdOrPath === 'string' ? body.sessionIdOrPath.trim() : '';
+    if (body.expectedBrowserContext !== undefined && body.expectedBrowserContext !== browserContext()) {
+      sendError(res, 409, 'The active session has changed.');
+      return true;
+    }
     if (runner.status !== 'idle' || activeTurnStatus()) {
       sendError(res, 409, 'Cannot switch sessions during a turn.');
       return true;

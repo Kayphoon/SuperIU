@@ -22,12 +22,17 @@ export const THEME_CHANNEL = 'superiu:theme';
 export const PREVIEW_CHANNEL = 'superiu:local-preview';
 export const BROWSER_CHANNEL = 'superiu:browser';
 export const PICKER_CHANNEL = 'superiu:preview-picker';
+export const PREVIEW_CAPTURE_CHANNEL = 'superiu:preview-capture';
 export interface PreviewElement {
   tag: string;
   label: string;
   selector: string;
   path: string;
   source?: string;
+}
+export interface PreviewCaptureResult {
+  dataUrl: string;
+  url: string;
 }
 export type PreviewCommand =
   | { action: 'open'; url: string; remote?: boolean }
@@ -154,6 +159,7 @@ export interface SuperiuDesktopBridge {
   readonly platform: NodeJS.Platform;
   localPreview(command: PreviewCommand): void;
   browserAction(grant: string, action: BrowserAction): Promise<string>;
+  capturePreview(): Promise<PreviewCaptureResult | null>;
   onLocalPreview(callback: (state: PreviewState) => void): void;
   onMenu(callback: (payload: MenuPayload) => void): () => void;
   /**

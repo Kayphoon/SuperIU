@@ -23,6 +23,7 @@
 import type {
   MenuPayload,
   NotificationPayload,
+  PreviewCaptureResult,
   PreviewCommand,
   PreviewState,
   SuperiuDesktopBridge,
@@ -37,6 +38,7 @@ import type { NativeCaptureSettings, NativeCaptureState } from './native_capture
 const MENU_CHANNEL: typeof import('./ipc.js').MENU_CHANNEL = 'superiu:menu';
 const PREVIEW_CHANNEL: typeof import('./ipc.js').PREVIEW_CHANNEL = 'superiu:local-preview';
 const BROWSER_CHANNEL: typeof import('./ipc.js').BROWSER_CHANNEL = 'superiu:browser';
+const PREVIEW_CAPTURE_CHANNEL: typeof import('./ipc.js').PREVIEW_CAPTURE_CHANNEL = 'superiu:preview-capture';
 const THEME_CHANNEL: typeof import('./ipc.js').THEME_CHANNEL = 'superiu:theme';
 const SET_BADGE_COUNT: typeof import('./ipc.js').INVOKE.setBadgeCount = 'superiu:set-badge-count';
 const SHOW_NOTIFICATION: typeof import('./ipc.js').INVOKE.showNotification =
@@ -86,6 +88,9 @@ const bridge: SuperiuDesktopBridge = {
   },
   browserAction(grant, action) {
     return ipcRenderer.invoke(BROWSER_CHANNEL, grant, action);
+  },
+  capturePreview(): Promise<PreviewCaptureResult | null> {
+    return ipcRenderer.invoke(PREVIEW_CAPTURE_CHANNEL);
   },
   onLocalPreview(callback: (state: PreviewState) => void) {
     ipcRenderer.on(PREVIEW_CHANNEL, (_event: unknown, state: PreviewState) => callback(state));
