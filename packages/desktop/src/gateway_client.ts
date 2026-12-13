@@ -42,6 +42,7 @@ import {
 } from '@agent/protocol';
 
 import { WorkspaceSandboxWorker } from './sandbox/worker.js';
+import { createPinnedHttpsAgent, normalizeTlsFingerprint } from './tls_pin.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -59,6 +60,8 @@ export interface GatewayClientOptions {
   deviceName?: string;
   /** Authentication token issued to this device. */
   token: string;
+  /** Optional pinned SHA-256 certificate fingerprint (64 hex) for self-signed `wss://` servers. */
+  tlsFingerprint?: string;
   /**
    * Shows a native approval prompt for dangerous commands. Injected so the
    * Electron main process can wire up `dialog.showMessageBox`; without it any
@@ -224,7 +227,11 @@ export class GatewayClient {
     this.clearReconnectTimer();
     this.setState(this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting');
 
-    const socket = new WebSocket(this.url);
+    const pin = normalizeTlsFingerprint(this.opts.tlsFingerprint);
+    const socket =
+      pin && this.url.startsWith('wss://')
+        ? new WebSocket(this.url, { agent: createPinnedHttpsAgent(pin) })
+        : new WebSocket(this.url);
     this.socket = socket;
 
     socket.on('open', () => this.onOpen());

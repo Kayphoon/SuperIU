@@ -284,4 +284,43 @@ describe('resolveGatewayConfig', () => {
       token: 'new-token'
     });
   });
+
+  it('persists and normalizes remote direct upgrade URL/pin and customUrl pin', () => {
+    const dir = makeTmpDir();
+    const rawPin = 'AB:CD:'.repeat(16).slice(0, -1);
+    const normalizedPin = 'abcd'.repeat(16);
+    writeDesktopSettings(dir, {
+      connectionMode: 'remote',
+      remote: {
+        alias: 'my-vps',
+        workspace: '/home/dev',
+        advertiseUrl: 'https://203.0.113.10:7345',
+        directUrl: 'https://203.0.113.10:7345',
+        directTlsFingerprint: rawPin
+      }
+    });
+
+    const remoteConfig = resolveGatewayConfig(dir);
+    expect(remoteConfig.mode).toBe('remote');
+    expect(remoteConfig.remote?.directUrl).toBe('https://203.0.113.10:7345');
+    expect(remoteConfig.remote?.directTlsFingerprint).toBe(normalizedPin);
+
+    writeDesktopSettings(dir, {
+      connectionMode: 'custom_url',
+      customUrl: { url: 'https://203.0.113.10:7345', tlsFingerprint: rawPin }
+    });
+    const directConfig = resolveGatewayConfig(dir);
+    expect(directConfig.customUrl).toEqual({
+      url: 'https://203.0.113.10:7345',
+      tlsFingerprint: normalizedPin
+    });
+    expect(directConfig.tlsFingerprint).toBe(normalizedPin);
+
+    // Overriding URL via env must not inherit the old saved pin.
+    process.env.SUPERIU_CUSTOM_URL = 'https://other.example.com';
+    const overridden = resolveGatewayConfig(dir);
+    expect(overridden.customUrl).toEqual({ url: 'https://other.example.com' });
+    expect(overridden.tlsFingerprint).toBeUndefined();
+    delete process.env.SUPERIU_CUSTOM_URL;
+  });
 });

@@ -494,6 +494,87 @@ describe('RemoteConnectionManager socket transport', () => {
     expect(argv).toContain('--port');
     expect(argv).toContain('--host 0.0.0.0');
   });
+
+  it('forwards --advertise-url, restarts when it changes, and returns daemon TLS metadata', async () => {
+    const commands: string[] = [];
+    const fp = 'ef'.repeat(32);
+    let currentAdv: string | undefined = 'https://203.0.113.1:7345';
+    let stopped = 0;
+
+    const runner: RemoteRunner = async (_alias, cmd) => {
+      commands.push(cmd);
+      if (cmd.includes('uname -s')) {
+        return ok(
+          'OS=Linux\nARCH=x86_64\nINSTALLED=1\nVERSION=0.2.81\nRUNNING=1\nSOCKET_SUPPORT=1\n'
+        );
+      }
+      if (cmd.includes('setsid nohup') || cmd.includes('systemctl --user restart')) {
+        const match = cmd.match(/--advertise-url\s+['\\]*(https:\/\/[^\s'"]+)/);
+        if (match) currentAdv = match[1];
+        return ok('');
+      }
+      if (cmd.includes('mkdir -p')) return ok('');
+      if (cmd.includes(' stop --workspace')) {
+        stopped += 1;
+        return ok('{"stopped":true}\n');
+      }
+      if (cmd.includes('cat ') && cmd.includes('server.json')) {
+        return ok(
+          JSON.stringify({
+            running: true,
+            port: 7345,
+            socketPath: '/w/.superiu/server.sock',
+            token: 't1',
+            advertiseUrl: currentAdv,
+            tlsEnabled: true,
+            tlsFingerprint: fp
+          })
+        );
+      }
+      if (cmd.includes('status --workspace')) {
+        return ok(
+          JSON.stringify({
+            running: true,
+            port: 7345,
+            socketPath: '/w/.superiu/server.sock',
+            advertiseUrl: currentAdv,
+            tlsEnabled: true,
+            tlsFingerprint: fp
+          }) + '\n'
+        );
+      }
+      return ok('');
+    };
+
+    const manager = new RemoteConnectionManager({
+      bootstrapper: new RemoteBootstrapper(runner),
+      tunnel: { open: async () => ({ localPort: 51234 }) } as never,
+      gatewayClientFactory: () => ({ connect() {}, close() {} }) as never,
+      probeReadyz: async () => {}
+    });
+
+    // Matching advertiseUrl adopts without restarting and surfaces daemon TLS metadata.
+    const adopted = await manager.connect({
+      alias: 'host',
+      workspace: '/w',
+      advertiseUrl: 'https://203.0.113.1:7345'
+    });
+    expect(stopped).toBe(0);
+    expect(adopted.advertiseUrl).toBe('https://203.0.113.1:7345');
+    expect(adopted.tlsFingerprint).toBe(fp);
+
+    // Changing advertiseUrl restarts the daemon with the new --advertise-url flag.
+    const updated = await manager.connect({
+      alias: 'host',
+      workspace: '/w',
+      advertiseUrl: 'https://203.0.113.2:7345'
+    });
+    expect(stopped).toBe(1);
+    expect(launchArgv(commands)).toContain('--advertise-url');
+    expect(launchArgv(commands)).toContain('https://203.0.113.2:7345');
+    expect(updated.advertiseUrl).toBe('https://203.0.113.2:7345');
+    expect(updated.tlsFingerprint).toBe(fp);
+  });
 });
 
 describe('sshControlArgs', () => {

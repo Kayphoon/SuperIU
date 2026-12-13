@@ -27,7 +27,12 @@ import { fileURLToPath } from 'node:url';
 
 import { startServer, type ServerHandle } from '@agent/ui';
 
-import { connectDirect, directService } from './direct.js';
+import {
+  connectDirect,
+  directGatewayUrl,
+  directService,
+  discoverAndPairDirectUpgrade
+} from './direct.js';
 import {
   INVOKE,
   THEME_CHANNEL,
@@ -43,8 +48,10 @@ import {
   readDesktopSettings,
   resolveGatewayConfig,
   writeDesktopSettings,
-  type GatewayConfig
+  type GatewayConfig,
+  type RemoteConfig
 } from './settings.js';
+import { PinnedCertRegistry } from './tls_pin.js';
 import { GatewayClient } from './gateway_client.js';
 import { attachLocalPreview } from './local_preview.js';
 import { WorkspaceSandboxWorker } from './sandbox/worker.js';
@@ -107,8 +114,16 @@ let serverHandle: ServerHandle | null = null;
 let gatewayClient: GatewayClient | null = null;
 let remoteManager: RemoteConnectionManager | null = null;
 let activeRemoteUrl: string | null = null;
-/** URL of the directly-connected custom service, when `mode === 'custom_url'`. */
+/** URL of the directly-connected service (`custom_url` or SSH-upgraded direct HTTPS/WSS). */
 let activeCustomUrl: string | null = null;
+/** Pinned SHA-256 leaf cert fingerprint for `activeCustomUrl` when self-signed. */
+let activeCustomTlsFingerprint: string | undefined;
+/** Original SSH remote config when `activeCustomUrl` came from an SSH → HTTPS/WSS upgrade. */
+let activeDirectFallbackRemote: RemoteConfig | null = null;
+/** Monotonic guard cancelling stale background SSH → HTTPS/WSS upgrade probes. */
+let directUpgradeGeneration = 0;
+/** In-memory leaf certificate pins honoured by Electron's certificate verify proc. */
+const pinnedCerts = new PinnedCertRegistry();
 /** Retries spent on the current SPA navigation (reset when the SPA commits). */
 let remoteNavAttempts = 0;
 /** Pending SPA reload timer for a failed navigation. */
@@ -165,12 +180,25 @@ function resolveTransport(
 
 function getConnectionInfo(): ConnectionInfoPayload {
   if (activeCustomUrl) {
-    transportDownSince = null;
+    const gw = gatewayClient && gatewayClient.connectionState !== 'closed' ? gatewayClient : null;
+    const transportInfo = gw
+      ? resolveTransport(gw.connectionState, null)
+      : ((transportDownSince = null), { transport: 'ok' as const });
     return {
       mode: 'custom_url',
       customUrl: activeCustomUrl,
-      state: 'connected',
-      transport: 'ok'
+      directUrl: activeCustomUrl,
+      ...(activeDirectFallbackRemote
+        ? {
+            alias: activeDirectFallbackRemote.alias,
+            fallbackAlias: activeDirectFallbackRemote.alias,
+            remoteWorkspace: activeDirectFallbackRemote.workspace,
+            advertiseUrl: activeDirectFallbackRemote.advertiseUrl
+          }
+        : {}),
+      state: gw?.connectionState ?? 'connected',
+      rttMs: gw?.rttMs,
+      ...transportInfo
     };
   }
   if (remoteManager && activeRemoteUrl) {
@@ -183,6 +211,7 @@ function getConnectionInfo(): ConnectionInfoPayload {
       remoteWorkspace: config.remote?.workspace,
       localPort,
       advertiseUrl: config.remote?.advertiseUrl,
+      directUrl: config.remote?.directUrl,
       // A missing client is not a healthy one: during a partial teardown or
       // before `connect()` finishes there is no gateway, so report `connecting`
       // rather than letting a null client read as `connected`.
@@ -520,7 +549,12 @@ function createWindow(url?: string): BrowserWindow {
   });
 
   attachSpaRecovery(win);
-  attachLocalPreview(win, () => serverHandle?.port, () => activeCustomUrl);
+  attachLocalPreview(
+    win,
+    () => serverHandle?.port,
+    () => activeCustomUrl,
+    () => activeCustomTlsFingerprint
+  );
   if (url) void win.loadURL(url);
   return win;
 }
@@ -621,7 +655,11 @@ function focusMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     const config = resolveGatewayConfig(resolveWorkspace());
     if (activeCustomUrl) {
-      openOnboarding(activeCustomUrl);
+      if (activeDirectFallbackRemote) {
+        mainWindow = createWindow(activeCustomUrl);
+      } else {
+        openOnboarding(activeCustomUrl);
+      }
     } else if (serverHandle) {
       mainWindow = createWindow(serverHandle.url);
     } else if (activeRemoteUrl) {
@@ -735,27 +773,175 @@ async function startLocalMode(): Promise<void> {
   // leave the very first paint resolving against the OS default.
   nativeTheme.themeSource = serverHandle.theme;
 
+  directUpgradeGeneration += 1;
+  closeGateway();
   activeCustomUrl = null;
+  activeCustomTlsFingerprint = undefined;
+  activeDirectFallbackRemote = null;
   activeRemoteUrl = null;
   if (mainWindow) await mainWindow.loadURL(serverHandle.url);
   else mainWindow = createWindow(serverHandle.url);
 }
 
 // ---------------------------------------------------------------------------
-// Custom URL mode
+// Custom URL / unified direct HTTPS+WSS mode
 // ---------------------------------------------------------------------------
+
+/**
+ * Open a companion `GatewayClient` over same-origin `wss://<host>/ws` (or `ws://`
+ * for loopback) using the persisted `superiu_pair` cookie so direct connections
+ * share RTT, reconnect banners and local-sandbox reverse RPC with SSH mode.
+ *
+ * Non-fatal when a legacy server rejects pairing keys on `/ws`: the closed
+ * client is detached quietly while the HTTPS console stays usable.
+ */
+async function attachDirectGateway(
+  serviceUrl: string,
+  workspaceRoot: string,
+  deviceId?: string,
+  tlsFingerprint?: string
+): Promise<void> {
+  closeGateway();
+  let pairKey = '';
+  try {
+    const cookies = await session.defaultSession.cookies.get({
+      url: new URL(serviceUrl).origin,
+      name: 'superiu_pair',
+      httpOnly: true
+    });
+    pairKey = cookies[0]?.value ?? '';
+  } catch {
+    pairKey = '';
+  }
+
+  let wsUrl: string;
+  try {
+    wsUrl = directGatewayUrl(serviceUrl);
+  } catch {
+    return;
+  }
+
+  const client = new GatewayClient({
+    url: wsUrl,
+    token: pairKey,
+    workspaceRoot,
+    ...(deviceId ? { deviceId } : {}),
+    ...(tlsFingerprint ? { tlsFingerprint } : {}),
+    onApprovalRequired: approveDangerousCommand,
+    onStateChange: (state) => {
+      if (gatewayClient !== client) return;
+      if (state === 'closed') {
+        gatewayClient = null;
+      }
+      console.log(`[superiu] direct gateway ${state}`);
+      broadcastConnectionInfo();
+    },
+    onEvent: (event) => {
+      console.log(`[superiu] direct gateway event ${event.type} (session ${event.sessionId})`);
+    }
+  });
+  gatewayClient = client;
+  client.connect();
+}
+
+/**
+ * Attempt a fast direct HTTPS/WSS boot from a previously SSH-upgraded remote
+ * config. Returns `true` when the console loaded and WSS gateway started, or
+ * `false` so the caller can fall back seamlessly to SSH.
+ */
+async function tryStartUpgradedDirect(config: GatewayConfig): Promise<boolean> {
+  const remote = config.remote;
+  if (!remote?.directUrl) return false;
+
+  let service: ReturnType<typeof directService>;
+  try {
+    service = directService({
+      url: remote.directUrl,
+      tlsFingerprint: remote.directTlsFingerprint
+    });
+  } catch {
+    return false;
+  }
+
+  const origin = new URL(service.url).origin;
+  if (service.tlsFingerprint) {
+    pinnedCerts.pin(origin, service.tlsFingerprint);
+  }
+
+  const ses = session.defaultSession;
+  try {
+    await connectDirect(service, (url, init) => ses.fetch(url, init), 5_000);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`[superiu] direct HTTPS/WSS probe failed (${origin}): ${message}; falling back to SSH`);
+    if (service.tlsFingerprint) pinnedCerts.unpin(origin);
+    return false;
+  }
+
+  const win = createWindow();
+  const timeout = setTimeout(() => {
+    if (!win.isDestroyed()) win.destroy();
+  }, 10_000);
+  let status = 0;
+  win.webContents.once('did-navigate', (_event, _url, code) => {
+    status = code;
+  });
+  win.webContents.on('will-redirect', (event, url) => {
+    if (new URL(url).origin !== origin) event.preventDefault();
+  });
+
+  try {
+    await win.loadURL(service.url);
+    if (status !== 200) {
+      throw new Error(`unexpected HTTP status ${status}`);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`[superiu] direct console load failed (${origin}): ${message}; falling back to SSH`);
+    if (!win.isDestroyed()) win.destroy();
+    if (service.tlsFingerprint) pinnedCerts.unpin(origin);
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const previous = mainWindow;
+  mainWindow = win;
+  activeCustomUrl = service.url;
+  activeRemoteUrl = service.url;
+  activeCustomTlsFingerprint = service.tlsFingerprint;
+  activeDirectFallbackRemote = remote;
+  win.show();
+  previous?.destroy();
+  closeOnboarding();
+  void attachDirectGateway(service.url, config.workspaceRoot, config.deviceId, service.tlsFingerprint);
+  broadcastConnectionInfo();
+  console.log(
+    `[superiu] direct HTTPS/WSS fast start → ${service.url} (SSH fallback: ${remote.alias})`
+  );
+  return true;
+}
 
 /** Keep the local view visible until authentication and the remote page both succeed. */
 async function startCustomUrlMode(
-  options: { url: string; token?: string; saveDefault?: boolean },
+  options: { url: string; token?: string; tlsFingerprint?: string; saveDefault?: boolean },
   source: Electron.WebContents
 ): Promise<void> {
   const service = directService(options);
+  const origin = new URL(service.url).origin;
+  if (service.tlsFingerprint) {
+    pinnedCerts.pin(origin, service.tlsFingerprint);
+  }
   const sourceUrl = source.getURL();
   // The user may switch modes in the local window while the request is in flight.
   const cancelled = () => source.isDestroyed() || source.getURL() !== sourceUrl;
   const ses = session.defaultSession;
-  await connectDirect(service, (url, init) => ses.fetch(url, init));
+  try {
+    await connectDirect(service, (url, init) => ses.fetch(url, init));
+  } catch (err) {
+    if (service.tlsFingerprint) pinnedCerts.unpin(origin);
+    throw err;
+  }
   if (service.token) await ses.cookies.flushStore();
   if (cancelled()) return;
 
@@ -766,7 +952,7 @@ async function startCustomUrlMode(
     status = code;
   });
   win.webContents.on('will-redirect', (event, url) => {
-    if (new URL(url).origin !== new URL(service.url).origin) event.preventDefault();
+    if (new URL(url).origin !== origin) event.preventDefault();
   });
   try {
     await win.loadURL(service.url);
@@ -775,7 +961,12 @@ async function startCustomUrlMode(
     }
     if (options.saveDefault) {
       writeDesktopSettings(resolveWorkspace(), {
-        connectionMode: 'custom_url', customUrl: { url: service.url }, onboardingCompleted: true
+        connectionMode: 'custom_url',
+        customUrl: {
+          url: service.url,
+          ...(service.tlsFingerprint ? { tlsFingerprint: service.tlsFingerprint } : {})
+        },
+        onboardingCompleted: true
       });
     }
   } catch (err) {
@@ -786,14 +977,19 @@ async function startCustomUrlMode(
   }
 
   // A switch from an SSH console must also retire its reconnecting tunnel.
+  directUpgradeGeneration += 1;
   if (remoteManager) void closeRemote();
   const previous = mainWindow;
   mainWindow = win;
   activeCustomUrl = service.url;
   activeRemoteUrl = service.url;
+  activeCustomTlsFingerprint = service.tlsFingerprint;
+  activeDirectFallbackRemote = null;
   win.show();
   previous?.destroy();
   closeOnboarding();
+  const resolved = resolveGatewayConfig(resolveWorkspace());
+  void attachDirectGateway(service.url, resolved.workspaceRoot, resolved.deviceId, service.tlsFingerprint);
   broadcastConnectionInfo();
   startBackgroundUpdateLoop();
 }
@@ -1991,6 +2187,7 @@ function startGatewayMode(config: GatewayConfig): void {
     token: config.token,
     workspaceRoot: config.workspaceRoot,
     ...(config.deviceId ? { deviceId: config.deviceId } : {}),
+    ...(config.tlsFingerprint ? { tlsFingerprint: config.tlsFingerprint } : {}),
     onApprovalRequired: approveDangerousCommand,
     onStateChange: (state) => {
       console.log(`[superiu] gateway ${state}`);
@@ -2039,6 +2236,75 @@ interface RemoteModeOptions {
   paint?: boolean;
   /** Window that receives `REMOTE_PROGRESS_CHANNEL` step events. Default: `() => mainWindow`. */
   progressTarget?: () => BrowserWindow | null;
+  /** True when SSH was entered because a remembered direct HTTPS/WSS fast start failed. */
+  fallbackFromDirect?: boolean;
+}
+
+/**
+ * Background post-SSH probe: if the remote daemon advertises a reachable public
+ * HTTPS/WSS endpoint, silently pair this desktop (pinning any self-signed cert
+ * fingerprint received over SSH) and remember it in `remote.directUrl` for the
+ * next launch. Never disrupts the already-open SSH session.
+ */
+async function scheduleDirectUpgradeFromSsh(
+  tunnelBaseUrl: string,
+  remote: RemoteConfig,
+  daemonAdvertiseUrl: string | undefined,
+  fallbackFromDirect: boolean
+): Promise<void> {
+  const gen = ++directUpgradeGeneration;
+  const ses = session.defaultSession;
+  const upgrade = await discoverAndPairDirectUpgrade({
+    tunnelBaseUrl,
+    fallbackAdvertiseUrl: daemonAdvertiseUrl ?? remote.advertiseUrl,
+    onPinCert: (origin, fp) => {
+      pinnedCerts.pin(origin, fp);
+    },
+    onUnpinCert: (origin) => {
+      pinnedCerts.unpin(origin);
+    },
+    tunnelRequest: (url, init) => fetch(url, init),
+    publicRequest: (url, init) => ses.fetch(url, init),
+    flushCookies: () => ses.cookies.flushStore()
+  });
+
+  if (gen !== directUpgradeGeneration || !remoteManager) return;
+
+  const workspace = resolveWorkspace();
+  const current = readDesktopSettings(workspace);
+  if (current.remote?.alias !== remote.alias) return;
+
+  if (upgrade) {
+    const nextRemote = { ...current.remote, directUrl: upgrade.url };
+    if (upgrade.tlsFingerprint) {
+      nextRemote.directTlsFingerprint = upgrade.tlsFingerprint;
+    } else {
+      delete nextRemote.directTlsFingerprint;
+    }
+    try {
+      writeDesktopSettings(workspace, { remote: nextRemote });
+      console.log(
+        `[superiu] direct HTTPS/WSS upgrade remembered for next launch → ${upgrade.url}` +
+          `${upgrade.tlsFingerprint ? ' (pinned self-signed TLS)' : ''}`
+      );
+      broadcastConnectionInfo();
+    } catch (err) {
+      console.warn('[superiu] failed to persist upgraded direct settings:', err);
+    }
+    return;
+  }
+
+  if (fallbackFromDirect && (current.remote.directUrl || current.remote.directTlsFingerprint)) {
+    const nextRemote = { ...current.remote };
+    delete nextRemote.directUrl;
+    delete nextRemote.directTlsFingerprint;
+    try {
+      writeDesktopSettings(workspace, { remote: nextRemote });
+      broadcastConnectionInfo();
+    } catch {
+      // Non-fatal: SSH session remains active.
+    }
+  }
 }
 
 /**
@@ -2147,6 +2413,7 @@ async function startRemoteMode(config: GatewayConfig, opts: RemoteModeOptions = 
       localPort: remote.localPort,
       autoUpdateIdle: remote.autoUpdateIdle,
       autoUpdateIntervalHours: remote.autoUpdateIntervalHours,
+      advertiseUrl: remote.advertiseUrl,
       onProgress,
       onApprovalRequired: approveDangerousCommand,
       onEvent: (event) => {
@@ -2164,7 +2431,10 @@ async function startRemoteMode(config: GatewayConfig, opts: RemoteModeOptions = 
       `[superiu] remote mode → ${result.localUrl} via ${remote.alias} (workspace ${remote.workspace})`
     );
     const remoteHttpUrl = `http://127.0.0.1:${result.tunnelPort}`;
+    closeGateway();
     activeCustomUrl = null;
+    activeCustomTlsFingerprint = undefined;
+    activeDirectFallbackRemote = null;
     activeRemoteUrl = remoteHttpUrl;
     // Fresh session: cancel any reload queued against the previous port and
     // restart the retry budget from zero.
@@ -2181,6 +2451,17 @@ async function startRemoteMode(config: GatewayConfig, opts: RemoteModeOptions = 
         void mainWindow.loadURL(remoteHttpUrl);
       }
     }
+
+    // Background discovery: if the server advertises a reachable public HTTPS/WSS
+    // endpoint, silently pair and remember it so the next launch connects directly.
+    void scheduleDirectUpgradeFromSsh(
+      remoteHttpUrl,
+      remote,
+      result.advertiseUrl,
+      opts.fallbackFromDirect === true
+    ).catch((err) => {
+      console.warn('[superiu] background direct upgrade check failed:', err);
+    });
   } catch (err) {
     // Surface the failing step and STOP. Deliberately no silent fallback to
     // local mode: that would boot a second AgentRunner/DB handle set the user
@@ -2219,6 +2500,7 @@ async function startRemoteMode(config: GatewayConfig, opts: RemoteModeOptions = 
  * away.
  */
 async function closeRemote(): Promise<void> {
+  directUpgradeGeneration += 1;
   activeRemoteUrl = null;
   // The session is over: drop any pending SPA reload and its retry deadline so a
   // straggling timer cannot navigate the window against the *next* session's URL.
@@ -2320,6 +2602,11 @@ function installIpcHandlers(): void {
   });
   ipcMain.handle(INVOKE.disconnectRemote, async () => {
     if (activeCustomUrl) {
+      directUpgradeGeneration += 1;
+      closeGateway();
+      activeCustomUrl = null;
+      activeCustomTlsFingerprint = undefined;
+      activeDirectFallbackRemote = null;
       await startLocalMode();
       broadcastConnectionInfo();
       return;
@@ -2395,6 +2682,11 @@ function installIpcHandlers(): void {
           // Read-modify-write through the settings module so the SPA's own keys
           // (apiKey, providers, …) survive. Recording the choice also marks the
           // first run complete so the wizard is never shown again.
+          const previous = readDesktopSettings(resolveWorkspace()).remote;
+          const trimmedAdv = options.advertiseUrl?.trim() || undefined;
+          const keepDirect =
+            previous?.alias === options.alias &&
+            (trimmedAdv === undefined || previous?.advertiseUrl === trimmedAdv);
           writeDesktopSettings(resolveWorkspace(), {
             connectionMode: 'remote',
             remote: {
@@ -2403,7 +2695,11 @@ function installIpcHandlers(): void {
               localPort,
               ...(autoUpdateIdle !== undefined ? { autoUpdateIdle } : {}),
               ...(autoUpdateIntervalHours !== undefined ? { autoUpdateIntervalHours } : {}),
-              ...(options.advertiseUrl ? { advertiseUrl: options.advertiseUrl.trim() } : {})
+              ...(trimmedAdv ? { advertiseUrl: trimmedAdv } : {}),
+              ...(keepDirect && previous?.directUrl ? { directUrl: previous.directUrl } : {}),
+              ...(keepDirect && previous?.directTlsFingerprint
+                ? { directTlsFingerprint: previous.directTlsFingerprint }
+                : {})
             },
             onboardingCompleted: true
           });
@@ -2456,7 +2752,12 @@ function installIpcHandlers(): void {
     ) => {
       if (options) return startCustomUrlMode(options, event.sender);
       if (event.sender !== onboardingWindow?.webContents) throw new Error('无法恢复连接。');
-      const saved = activeCustomUrl ? { url: activeCustomUrl } : resolveGatewayConfig(resolveWorkspace()).customUrl;
+      const saved = activeCustomUrl
+        ? {
+            url: activeCustomUrl,
+            ...(activeCustomTlsFingerprint ? { tlsFingerprint: activeCustomTlsFingerprint } : {})
+          }
+        : resolveGatewayConfig(resolveWorkspace()).customUrl;
       if (!saved) throw new Error('请填写服务地址。');
       // Migrate old raw keys without persisting environment overrides.
       const migrate = !process.env.SUPERIU_CUSTOM_URL && !process.env.SUPERIU_CUSTOM_TOKEN &&
@@ -2554,6 +2855,12 @@ installAboutPanel();
 async function bootstrap(): Promise<void> {
   await app.whenReady();
 
+  // Enforce exact SHA-256 certificate pinning for self-signed bare-IP HTTPS/WSS
+  // hosts discovered over SSH; all unpinned hosts defer to Chromium's default CA check.
+  session.defaultSession.setCertificateVerifyProc((request, callback) => {
+    callback(pinnedCerts.verify(request.hostname, request.certificate.data));
+  });
+
   // A bundled app launched from Finder or Spotlight inherits `cwd = /`, which is
   // not writable: the engine's first `mkdir .superiu/…` would throw ENOENT and
   // the app would exit before showing a window. A GUI app has no "directory it
@@ -2589,6 +2896,19 @@ async function bootstrap(): Promise<void> {
 
   if (gateway.mode === 'remote') {
     console.log(`[superiu] workspace ${workspace}`);
+    // If a prior SSH session discovered and paired a reachable public HTTPS/WSS
+    // endpoint, try connecting directly first without spawning SSH. Any failure
+    // falls back to SSH, which then refreshes the remembered direct config.
+    if (gateway.remote?.directUrl) {
+      const directOk = await tryStartUpgradedDirect(gateway);
+      if (directOk) {
+        startBackgroundUpdateLoop();
+        return;
+      }
+      await startRemoteMode(gateway, { fallbackFromDirect: true });
+      startBackgroundUpdateLoop();
+      return;
+    }
     // A remote failure is surfaced and logged by `startRemoteMode`, which then
     // rethrows so `bootstrap().catch` below can exit non-zero. We deliberately
     // do NOT fall back to local mode: that would start a second AgentRunner the

@@ -50,6 +50,12 @@ Options:
   --socket <path>   Listen on a Unix domain socket instead of --port/--host (start)
   --token <t>       Gateway token (start). Default: $SUPERIU_GATEWAY_TOKEN or random
   --workspace <dir> Workspace root owning .superiu/. Default: current directory
+  --advertise-url <base>
+                    Public external URL (start). Default: $SUPERIU_ADVERTISE_URL or ui-settings.json
+  --tls             Enable built-in HTTPS/WSS on the TCP listener (start; $SUPERIU_TLS=1)
+  --no-tls          Disable automatic built-in TLS on the TCP listener (start; $SUPERIU_TLS=0)
+  --tls-cert <path> PEM certificate file for TLS (start; $SUPERIU_TLS_CERT)
+  --tls-key <path>  PEM private key file for TLS (start; $SUPERIU_TLS_KEY)
   --url <base>      Advertised origin for 'pair' (e.g. https://host:3000)
   --name <label>    'pair': device name for minted code (or for --rename)
   --list            'pair': list active pairing keys instead of minting
@@ -123,8 +129,14 @@ interface ParsedArgs {
   list: boolean;
   /** `pair --revoke <id>`: revoke the key with this id. */
   revoke?: string;
-  /** `pair --url <base>`: advertised origin for the connect URL. */
+  /** `pair --url <base>` or `start --advertise-url <base>`: advertised public origin. */
   advertiseUrl?: string;
+  /** `start --tls` / `--no-tls`: tri-state built-in TLS toggle. */
+  tls?: boolean;
+  /** `start --tls-cert <path>`: custom TLS certificate path. */
+  tlsCertPath?: string;
+  /** `start --tls-key <path>`: custom TLS private key path. */
+  tlsKeyPath?: string;
   /** `pair --name <label>` or `--label <label>`: device label. */
   label?: string;
   /** `pair --rename <id>`: rename key to label. */
@@ -269,10 +281,35 @@ function parseArgs(argv: string[]): ParsedArgs {
         parsed.label = value;
         break;
       }
-      case '--url': {
+      case '--url':
+      case '--advertise-url': {
         const value = takeValue();
-        if (!value) throw new UsageError('Missing value for --url');
+        if (!value) throw new UsageError(`Missing value for ${flag}`);
         parsed.advertiseUrl = value;
+        break;
+      }
+      case '--tls': {
+        if (inlineValue !== undefined) {
+          parsed.tls = /^(1|true|yes)$/i.test(inlineValue);
+        } else {
+          parsed.tls = true;
+        }
+        break;
+      }
+      case '--no-tls': {
+        parsed.tls = false;
+        break;
+      }
+      case '--tls-cert': {
+        const value = takeValue();
+        if (!value) throw new UsageError('Missing value for --tls-cert');
+        parsed.tlsCertPath = value;
+        break;
+      }
+      case '--tls-key': {
+        const value = takeValue();
+        if (!value) throw new UsageError('Missing value for --tls-key');
+        parsed.tlsKeyPath = value;
         break;
       }
       case '--auto-update-idle': {
@@ -552,6 +589,17 @@ interface DaemonState {
   token: string;
   version: string;
   startedAt: string;
+  /** Public external URL advertised by this daemon, if configured. */
+  advertiseUrl?: string;
+  /** Whether the TCP listener was booted with built-in TLS. */
+  tlsEnabled?: boolean;
+  /** Explicit `--no-tls` opt-out, persisted so restarts keep auto-TLS disabled. */
+  tlsDisabled?: boolean;
+  /** SHA-256 leaf certificate fingerprint (64 lowercase hex) when `tlsEnabled` is true. */
+  tlsFingerprint?: string;
+  /** Custom TLS cert/key paths when configured via CLI or env. */
+  tlsCertPath?: string;
+  tlsKeyPath?: string;
   /**
    * The idle self-update settings this daemon was started with. Persisted so a
    * self-update respawn — a fresh process that cannot inherit the parent's CLI
@@ -799,6 +847,13 @@ function readState(workspace: string): DaemonState | null {
     token: typeof record.token === 'string' ? record.token : '',
     version: typeof record.version === 'string' ? record.version : '0.0.0',
     startedAt: typeof record.startedAt === 'string' ? record.startedAt : '',
+    advertiseUrl: typeof record.advertiseUrl === 'string' && record.advertiseUrl ? record.advertiseUrl : undefined,
+    tlsEnabled: record.tlsEnabled === true ? true : undefined,
+    tlsDisabled: record.tlsDisabled === true ? true : undefined,
+    tlsFingerprint:
+      typeof record.tlsFingerprint === 'string' && record.tlsFingerprint ? record.tlsFingerprint : undefined,
+    tlsCertPath: typeof record.tlsCertPath === 'string' && record.tlsCertPath ? record.tlsCertPath : undefined,
+    tlsKeyPath: typeof record.tlsKeyPath === 'string' && record.tlsKeyPath ? record.tlsKeyPath : undefined,
     // Tolerated as absent: state files written before the fields existed (and
     // by builds without auto-update) simply carry no auto-update settings.
     autoUpdateIdle: record.autoUpdateIdle === true ? true : undefined,
@@ -1060,6 +1115,12 @@ async function commandStart(parsed: ParsedArgs): Promise<number> {
   }
 
   const publicDir = await materializeEmbeddedAssets();
+  const advertiseUrl = parsed.advertiseUrl?.trim() || process.env.SUPERIU_ADVERTISE_URL?.trim() || existingState?.advertiseUrl;
+  const envTls = parseTriStateEnv(process.env.SUPERIU_TLS);
+  const explicitTls =
+    parsed.tls !== undefined ? parsed.tls : envTls !== undefined ? envTls : existingState?.tlsDisabled ? false : undefined;
+  const tlsCertPath = parsed.tlsCertPath ?? process.env.SUPERIU_TLS_CERT?.trim() ?? existingState?.tlsCertPath;
+  const tlsKeyPath = parsed.tlsKeyPath ?? process.env.SUPERIU_TLS_KEY?.trim() ?? existingState?.tlsKeyPath;
 
   const handle = await startServer({
     // A Unix socket and a TCP port are independent listeners: passing both makes
@@ -1069,6 +1130,10 @@ async function commandStart(parsed: ParsedArgs): Promise<number> {
     port,
     host,
     ...(parsed.socketPath ? { socketPath: parsed.socketPath } : {}),
+    ...(advertiseUrl ? { advertiseUrl } : {}),
+    ...(explicitTls !== undefined ? { tls: explicitTls } : {}),
+    ...(tlsCertPath ? { tlsCertPath } : {}),
+    ...(tlsKeyPath ? { tlsKeyPath } : {}),
     workspaceDir: workspace,
     gatewayToken: token,
     quiet: true,
@@ -1092,7 +1157,13 @@ async function commandStart(parsed: ParsedArgs): Promise<number> {
     workspace,
     token,
     version,
-    startedAt: new Date().toISOString()
+    startedAt: new Date().toISOString(),
+    ...(handle.advertiseUrl ? { advertiseUrl: handle.advertiseUrl } : {}),
+    ...(handle.tlsEnabled ? { tlsEnabled: true } : {}),
+    ...(explicitTls === false ? { tlsDisabled: true } : {}),
+    ...(handle.tlsFingerprint ? { tlsFingerprint: handle.tlsFingerprint } : {}),
+    ...(tlsCertPath ? { tlsCertPath } : {}),
+    ...(tlsKeyPath ? { tlsKeyPath } : {})
   };
 
   // The persisted settings of the daemon being replaced are the DEFAULT: a
@@ -1205,31 +1276,26 @@ async function commandStart(parsed: ParsedArgs): Promise<number> {
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 
-  printJson({
-    event: 'ready',
+  const readyPayload = {
     pid: process.pid,
     port: handle.port,
     host: handle.host,
     url: handle.url,
     socketPath: handle.socketPath,
     gatewayUrl: handle.gatewayUrl,
+    ...(handle.advertiseUrl ? { advertiseUrl: handle.advertiseUrl } : {}),
+    ...(handle.tlsEnabled ? { tlsEnabled: true } : {}),
+    ...(handle.tlsFingerprint ? { tlsFingerprint: handle.tlsFingerprint } : {}),
     token,
     version
+  };
+  printJson({
+    event: 'ready',
+    ...readyPayload
   });
   // The literal prefix on the SAME line lets a caller that only greps stdout
   // find the payload without parsing every log line.
-  process.stdout.write(
-    `SUPERIU_READY ${JSON.stringify({
-      pid: process.pid,
-      port: handle.port,
-      host: handle.host,
-      url: handle.url,
-      socketPath: handle.socketPath,
-      gatewayUrl: handle.gatewayUrl,
-      token,
-      version
-    })}\n`
-  );
+  process.stdout.write(`SUPERIU_READY ${JSON.stringify(readyPayload)}\n`);
 
   // Keep the event loop alive for the daemon's lifetime. The HTTP server holds
   // it open already; this promise never resolves until a signal fires.
@@ -1256,6 +1322,9 @@ function commandStatus(parsed: ParsedArgs): number {
     url: state.url,
     socketPath: state.socketPath,
     gatewayUrl: state.gatewayUrl,
+    ...(state.advertiseUrl ? { advertiseUrl: state.advertiseUrl } : {}),
+    ...(state.tlsEnabled ? { tlsEnabled: true } : {}),
+    ...(state.tlsFingerprint ? { tlsFingerprint: state.tlsFingerprint } : {}),
     workspace: state.workspace,
     version: state.version,
     startedAt: state.startedAt
@@ -1307,13 +1376,16 @@ function commandToken(): number {
  */
 function advertiseBase(parsed: ParsedArgs, state: DaemonState | null): string {
   if (parsed.advertiseUrl) return parsed.advertiseUrl.replace(/\/+$/, '');
+  if (state?.advertiseUrl) return state.advertiseUrl.replace(/\/+$/, '');
+  if (process.env.SUPERIU_ADVERTISE_URL?.trim()) return process.env.SUPERIU_ADVERTISE_URL.trim().replace(/\/+$/, '');
+  const scheme = state?.tlsEnabled ? 'https' : 'http';
   const envHost =
     process.env.HOST && !['0.0.0.0', '::'].includes(process.env.HOST) ? process.env.HOST : '127.0.0.1';
   if (state && !state.socketPath && state.host && !['0.0.0.0', '::'].includes(state.host)) {
-    return `http://${state.host}:${state.port}`;
+    return `${scheme}://${state.host}:${state.port}`;
   }
   const port = state?.port || Number.parseInt(process.env.PORT ?? '3000', 10);
-  return `http://${envHost}:${port}`;
+  return `${scheme}://${envHost}:${port}`;
 }
 
 /**
@@ -1710,6 +1782,20 @@ function restartDaemon(target: string, state: DaemonState): void {
   if (state.releaseBase) {
     args.push('--release-base', state.releaseBase);
   }
+  if (state.advertiseUrl) {
+    args.push('--advertise-url', state.advertiseUrl);
+  }
+  if (state.tlsEnabled) {
+    args.push('--tls');
+  } else if (state.tlsDisabled) {
+    args.push('--no-tls');
+  }
+  if (state.tlsCertPath) {
+    args.push('--tls-cert', state.tlsCertPath);
+  }
+  if (state.tlsKeyPath) {
+    args.push('--tls-key', state.tlsKeyPath);
+  }
 
   spawn(target, args, { detached: true, stdio: 'ignore' }).unref();
 }
@@ -1799,6 +1885,20 @@ export function restartDaemonDetached(target: string, state: DaemonState, seams:
   // private mirror the operator configured.
   if (state.releaseBase) {
     args.push('--release-base', state.releaseBase);
+  }
+  if (state.advertiseUrl) {
+    args.push('--advertise-url', state.advertiseUrl);
+  }
+  if (state.tlsEnabled) {
+    args.push('--tls');
+  } else if (state.tlsDisabled) {
+    args.push('--no-tls');
+  }
+  if (state.tlsCertPath) {
+    args.push('--tls-cert', state.tlsCertPath);
+  }
+  if (state.tlsKeyPath) {
+    args.push('--tls-key', state.tlsKeyPath);
   }
 
   doSpawn(target, args, { detached: true, stdio: 'ignore' }).unref();

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { Duplex } from 'node:stream';
 import type { AuthLayer } from './auth/middleware.js';
+import { createPinnedHttpsAgent } from './tls.js';
 
 const endpoint = '/api/preview';
 const metadata = 'x-superiu-preview';
@@ -30,7 +31,7 @@ function responseHeaders(raw: http.IncomingHttpHeaders): http.OutgoingHttpHeader
 
 // Both hops carry the original WebSocket handshake, including Vite's subprotocol.
 function forwardUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL,
-  headers: http.OutgoingHttpHeaders, sockets: Set<Duplex>): void {
+  headers: http.OutgoingHttpHeaders, sockets: Set<Duplex>, agent?: https.Agent): void {
   if (req.headers.upgrade?.toLowerCase() !== 'websocket') return void socket.destroy();
   for (const [name, value] of Object.entries(req.headers)) {
     if (name.startsWith('sec-websocket-')) headers[name] = value;
@@ -38,7 +39,7 @@ function forwardUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer,
   headers.connection = 'Upgrade';
   headers.upgrade = 'websocket';
   const transport = url.protocol === 'https:' ? https : http;
-  const upstream = transport.request(url, { headers, agent: false });
+  const upstream = transport.request(url, { headers, agent: url.protocol === 'https:' && agent ? agent : false });
   sockets.add(socket);
   const timer = setTimeout(() => upstream.destroy(), 10_000);
   socket.once('close', () => {
@@ -116,7 +117,7 @@ export class PreviewProxy {
     return true;
   }
 
-  attach(server: http.Server): void {
+  attach(server: http.Server | https.Server): void {
     server.on('upgrade', (req, socket, head) => {
       if (req.url !== endpoint) return;
       const target = this.target(req);
@@ -131,9 +132,10 @@ export class PreviewProxy {
 }
 
 /** Desktop side. The temporary listener only accepts requests from this preview partition. */
-export async function startPreviewRelay(service: URL, target: URL, key: string) {
+export async function startPreviewRelay(service: URL, target: URL, key: string, tlsFingerprint?: string) {
   const remote = new URL(endpoint, service);
   const transport = remote.protocol === 'https:' ? https : http;
+  const pinnedAgent = remote.protocol === 'https:' && tlsFingerprint ? createPinnedHttpsAgent(tlsFingerprint) : undefined;
   const secret = randomUUID();
   const sockets = new Set<Duplex>();
   function envelope(req: http.IncomingMessage) {
@@ -147,7 +149,7 @@ export async function startPreviewRelay(service: URL, target: URL, key: string) 
   const server = http.createServer((req, res) => {
     const headers = envelope(req);
     if (!headers) return res.writeHead(403).end();
-    const upstream = transport.request(remote, { method: 'POST', headers }, response => {
+    const upstream = transport.request(remote, { method: 'POST', headers, ...(pinnedAgent ? { agent: pinnedAgent } : {}) }, response => {
       try {
         const info = response.headers[metadata];
         if (response.statusCode !== 200 || typeof info !== 'string') throw new Error('No preview');
@@ -176,7 +178,7 @@ export async function startPreviewRelay(service: URL, target: URL, key: string) 
   server.on('upgrade', (req, socket, head) => {
     const headers = envelope(req);
     if (!headers) return socket.destroy();
-    forwardUpgrade(req, socket, head, remote, headers, sockets);
+    forwardUpgrade(req, socket, head, remote, headers, sockets, pinnedAgent);
   });
   const url = new URL(target);
   server.listen(0, '127.0.0.1');

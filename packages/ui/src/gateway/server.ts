@@ -20,6 +20,7 @@
  */
 
 import type * as http from 'node:http';
+import type * as https from 'node:https';
 import type { Duplex } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -125,9 +126,11 @@ interface GatewayRunnerCallbacks {
   onError?: (error: Error) => void;
 }
 
+export type GatewayHttpServer = http.Server | https.Server;
+
 export interface GatewayServerOptions {
-  /** HTTP server to bind to. Omit to run standalone via {@link GatewayServer.listen}. */
-  server?: http.Server;
+  /** HTTP or HTTPS server to bind to. Omit to run standalone via {@link GatewayServer.listen}. */
+  server?: GatewayHttpServer;
   /** Path the WebSocket upgrade is accepted on. Defaults to `/ws`. */
   path?: string;
   /**
@@ -141,6 +144,12 @@ export interface GatewayServerOptions {
    * token is configured, and `false` otherwise.
    */
   allowAnonymous?: boolean;
+  /**
+   * Additional token verifier (e.g. backed by `PairingStore`) so paired
+   * clients can connect to `/ws` using their pairing key without needing a
+   * separate gateway token.
+   */
+  verifyToken?: (token: string) => boolean;
   /** Heartbeat ping cadence. Defaults to 5000ms. */
   heartbeatIntervalMs?: number;
   /** No-pong window before a device is marked offline. Defaults to 15000ms. */
@@ -175,12 +184,13 @@ export class GatewayServer {
 
   private readonly token: string | undefined;
   private readonly allowAnonymous: boolean;
+  private readonly verifyToken?: (token: string) => boolean;
   private readonly heartbeatIntervalMs: number;
   private readonly rpcTimeoutMs: number;
   private readonly serverVersion: string;
   private readonly runner?: GatewayRunner;
   private wss: WebSocketServer | undefined;
-  private attachedServer: http.Server | undefined;
+  private attachedServer: GatewayHttpServer | undefined;
   private ownsServer = false;
   private readonly heartbeatTimer: NodeJS.Timeout;
   private closed = false;
@@ -205,6 +215,7 @@ export class GatewayServer {
   constructor(options: GatewayServerOptions = {}) {
     this.path = options.path ?? '/ws';
     this.token = options.token ?? process.env.SUPERIU_GATEWAY_TOKEN;
+    this.verifyToken = options.verifyToken;
     this.allowAnonymous = options.allowAnonymous ?? !this.token;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 5_000;
     this.rpcTimeoutMs = options.rpcTimeoutMs ?? 30_000;
@@ -246,8 +257,8 @@ export class GatewayServer {
     this.draining = draining;
   }
 
-  /** Bind to an existing HTTP server, upgrading requests on {@link path}. */
-  attach(server: http.Server): void {
+  /** Bind to an existing HTTP/HTTPS server, upgrading requests on {@link path}. */
+  attach(server: GatewayHttpServer): void {
     if (this.wss) {
       throw new Error('GatewayServer is already attached to a server.');
     }
@@ -256,7 +267,7 @@ export class GatewayServer {
   }
 
   /**
-   * Bind a SECOND HTTP server to the same gateway.
+   * Bind a SECOND HTTP/HTTPS server to the same gateway.
    *
    * A dual-listen host serves the same WebSocket endpoint on a Unix domain
    * socket and a TCP port at once: {@link attach} binds the primary server, and
@@ -264,7 +275,7 @@ export class GatewayServer {
    * {@link WebSocketServer}, so either transport reaches an identical client
    * set. A no-op when the gateway has no socket server yet or is already closed.
    */
-  attachSecondary(server: http.Server): void {
+  attachSecondary(server: GatewayHttpServer): void {
     if (!this.wss || this.closed) return;
     const wss = this.wss;
     server.on('upgrade', (req, socket: Duplex, head: Buffer) => {
@@ -413,7 +424,7 @@ export class GatewayServer {
   // Wire handling
   // -------------------------------------------------------------------------
 
-  private createSocketServer(server: http.Server): WebSocketServer {
+  private createSocketServer(server: GatewayHttpServer): WebSocketServer {
     const wss = new WebSocketServer({
       noServer: true,
       perMessageDeflate: true
@@ -750,16 +761,22 @@ export class GatewayServer {
     if (!message.deviceId || typeof message.deviceId !== 'string') {
       return { ok: false, error: 'Missing deviceId.' };
     }
-    if (this.allowAnonymous && !this.token) {
-      return { ok: true, identity: message };
-    }
-    if (!this.token) {
-      return { ok: true, identity: message };
-    }
-    if (message.token !== this.token) {
+    if (this.token) {
+      if (message.token === this.token) {
+        return { ok: true, identity: message };
+      }
+      if (typeof message.token === 'string' && message.token && this.verifyToken?.(message.token)) {
+        return { ok: true, identity: message };
+      }
       return { ok: false, error: 'Invalid gateway token.' };
     }
-    return { ok: true, identity: message };
+    if (this.allowAnonymous) {
+      return { ok: true, identity: message };
+    }
+    if (typeof message.token === 'string' && message.token && this.verifyToken?.(message.token)) {
+      return { ok: true, identity: message };
+    }
+    return { ok: false, error: 'Invalid gateway token.' };
   }
 
   // -------------------------------------------------------------------------
