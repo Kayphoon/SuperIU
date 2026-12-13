@@ -14,6 +14,24 @@ SuperIU 的重要变更均记录于此。每个版本小节必须同时包含中
 
 - No new changes yet; the rolling `latest` channel currently ships the most recent tagged release.
 
+## v0.2.81 (2026-12-13)
+
+### 中文
+
+- 桌面端将对话、编排、网页和审阅放在同一窗口，放大文字与控件，并支持窄窗操作。主会话和独立任务分别保留草稿，切换设备时会校验发送目标，短暂断线后可续接当前回复。
+- 通过 HTTPS 地址和一次性配对码直连服务，无需 SSH。可以单独撤销设备。远程终端与新增的 iOS 客户端源码共用配对和会话服务。本次提供 macOS 与 Linux 下载，iOS 需自行构建。
+- 桌面端可在对话旁预览本机或已配对服务器上的网页，点选元素、查看热更新、手动截取并对比前后画面。助手操作网页需单独授权。
+- 在可信的 Git 工作区设置 `SUPERIU_FEATURE_CHECK` 并重启服务后，可以编排并行任务、追加要求、查看代码差异和检查结果，选择返工、接受或停止。服务重启后会核对进度，遇到结果不确定的检查会等待人工确认。接受只合入本地分支。
+- 移除内置 DSH 及其代理入口。已有独立 DSH 安装不受影响。
+
+### English
+
+- Switch between Chat, Agents, Web and Review in one desktop window with larger controls and narrow layouts. Each conversation keeps its own draft. Sends check the target session across devices, and brief interruptions can resume a streamed reply.
+- Connect over HTTPS with a one-time pairing code without SSH. Revoke devices individually. The remote CLI and new iOS client source share the pairing and session service. Downloads cover macOS and Linux. Build iOS separately from source.
+- Preview local or paired server pages beside chat, pick elements, see live updates and compare manual screenshots. The assistant needs separate permission to interact with a page.
+- To enable orchestration in a trusted Git workspace, set `SUPERIU_FEATURE_CHECK` and restart the service. Track parallel tasks, add requests, inspect diffs and checks, then request changes, accept or stop. Recovery waits for confirmation when a check was interrupted. Acceptance updates the local branch only.
+- Removed the bundled DSH and its proxy routes. Existing standalone DSH installations remain unchanged.
+
 ## v0.2.80 (2026-11-11)
 
 ### 中文
