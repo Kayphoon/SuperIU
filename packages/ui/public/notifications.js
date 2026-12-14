@@ -378,38 +378,38 @@ const STACK_ID = 'superiu-toast-stack';
 const TOAST_CSS = `
 /* The top offset clears the app chrome so a toast never covers the window
    controls. The 45px fallback matches --siu-chrome-h (titlebar + divider). */
-.siu-stack{position:fixed;top:calc(var(--siu-chrome-h,45px) + 12px);right:14px;z-index:2147483000;display:flex;flex-direction:column;gap:10px;
+.siu-stack{position:fixed;top:calc(var(--siu-chrome-h,58px) + 12px);right:14px;z-index:2147483000;display:flex;flex-direction:column;gap:10px;
   width:min(380px,calc(100vw - 28px));pointer-events:none}
-.siu-toast{pointer-events:auto;display:flex;gap:11px;align-items:flex-start;box-sizing:border-box;overflow:hidden;
-  padding:var(--siu-space-3,12px);border-radius:var(--siu-radius-xl,14px);
-  border:1px solid var(--siu-border,rgba(255,255,255,.10));
-  background:var(--siu-bg-elevated,rgba(20,23,31,.94));
-  backdrop-filter:blur(24px) saturate(150%);-webkit-backdrop-filter:blur(24px) saturate(150%);
-  box-shadow:var(--siu-shadow-lg,0 1px 2px rgba(0,0,0,.32),0 8px 24px rgba(0,0,0,.42),0 0 0 .5px rgba(255,255,255,.07));
-  color:var(--siu-text-primary,#e9edf4);
-  font:400 12px/17px var(--siu-font-sans,-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","Segoe UI",Roboto,sans-serif);
+.siu-toast{pointer-events:auto;display:flex;gap:12px;align-items:flex-start;box-sizing:border-box;overflow:hidden;
+  padding:14px 16px;border-radius:var(--siu-radius-card,22px);
+  border:1px solid var(--siu-border,rgba(235,228,216,.065));
+  background:var(--siu-bg-elevated,#2d2a26);
+  box-shadow:var(--siu-shadow-lg,0 12px 30px -10px rgba(0,0,0,.36));
+  color:var(--siu-text-primary,#dad4c9);
+  font:400 13.5px/1.5 var(--siu-font-sans,-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif);
   will-change:transform,opacity}
-.siu-toast[data-kind="error"]{border-color:var(--siu-danger-bd,rgba(251,113,133,.30))}
-.siu-toast[data-kind="success"]{border-color:var(--siu-success-bd,rgba(52,211,153,.30))}
-.siu-toast[data-kind="approval"]{border-color:var(--siu-think-bd,rgba(167,139,250,.26))}
-.siu-icon{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:var(--siu-radius-md,8px);
-  background:var(--siu-accent, #0a84ff);
-  color:var(--siu-text-inverse,#06070b);box-shadow:0 3px 10px -3px rgba(0,0,0,.5)}
+.siu-toast[data-kind="error"]{border-color:var(--siu-danger-bd,rgba(224,154,148,.28))}
+.siu-toast[data-kind="success"]{border-color:var(--siu-success-bd,rgba(107,183,143,.28))}
+.siu-toast[data-kind="approval"]{border-color:var(--siu-warn-bd,rgba(214,140,98,.28))}
+.siu-icon{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--siu-radius-full,999px);
+  background:var(--siu-primary-bg,#d4cdc1);
+  color:var(--siu-primary-fg,#23211e)}
 .siu-icon svg{width:14px;height:14px}
-.siu-icon img{width:16px;height:16px;border-radius:4px}
+.siu-icon img{width:18px;height:18px;border-radius:5px}
 .siu-toast-main{flex:1 1 auto;min-width:0}
-.siu-title{font-weight:600;font-size:12px;color:var(--siu-text-primary,#e9edf4)}
-.siu-toast-body{margin-top:2px;color:var(--siu-text-secondary,#a9b1c2);word-break:break-word;white-space:pre-wrap}
-.siu-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
-.siu-action{appearance:none;cursor:pointer;border-radius:var(--siu-radius-md,8px);padding:4px 10px;font:600 11.5px/1.5 inherit;letter-spacing:inherit;
-  border:1px solid var(--siu-border,rgba(255,255,255,.10));background:var(--siu-bg-hover,rgba(255,255,255,.055));
-  color:var(--siu-text-secondary,#a9b1c2);text-decoration:none;transition:background .15s,border-color .15s,color .15s}
-.siu-action:hover{background:var(--siu-bg-active,rgba(255,255,255,.085));color:var(--siu-text-primary,#e9edf4)}
-.siu-action[data-primary="true"]{border-color:transparent;background:var(--siu-accent, #0a84ff);color:var(--siu-text-inverse,#06070b)}
-.siu-action[data-primary="true"]:hover{filter:brightness(1.08)}
-.siu-close{flex:0 0 auto;appearance:none;cursor:pointer;width:22px;height:22px;display:flex;align-items:center;justify-content:center;
-  border:0;border-radius:var(--siu-radius-xs,4px);background:transparent;color:var(--siu-text-muted,#7e8798);opacity:.65;
-  touch-action:manipulation;transition:opacity .15s,background .15s,color .15s;padding:0;margin:-2px -2px 0 0}
+.siu-title{font-weight:600;font-size:14px;color:var(--siu-text-primary,#dad4c9)}
+.siu-toast-body{margin-top:2px;color:var(--siu-text-secondary,#b3aca0);word-break:break-word;white-space:pre-wrap}
+.siu-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.siu-action{appearance:none;cursor:pointer;border-radius:var(--siu-radius-full,999px);padding:5px 13px;font:550 12.5px/1.4 inherit;letter-spacing:inherit;
+  border:1px solid transparent;background:var(--siu-chip-bg,#312e2a);
+  color:var(--siu-text-secondary,#b3aca0);text-decoration:none;transition:background .14s,border-color .14s,color .14s,transform .12s}
+.siu-action:hover{background:var(--siu-chip-hover,#3b3732);color:var(--siu-text-primary,#dad4c9)}
+.siu-action:active{transform:scale(.97)}
+.siu-action[data-primary="true"]{border-color:transparent;background:var(--siu-primary-bg,#d4cdc1);color:var(--siu-primary-fg,#23211e)}
+.siu-action[data-primary="true"]:hover{background:var(--siu-primary-hover,#e2dcd1)}
+.siu-close{flex:0 0 auto;appearance:none;cursor:pointer;width:24px;height:24px;display:flex;align-items:center;justify-content:center;
+  border:0;border-radius:var(--siu-radius-full,999px);background:transparent;color:var(--siu-text-muted,#938c81);opacity:.7;
+  touch-action:manipulation;transition:opacity .14s,background .14s,color .14s;padding:0;margin:-2px -2px 0 0}
 .siu-toast:hover .siu-close,.siu-close:focus-visible{opacity:1}
 .siu-close:hover{background:var(--siu-bg-hover,rgba(255,255,255,.055));color:var(--siu-text-primary,#e9edf4);opacity:1}
 .siu-close svg{width:11px;height:11px}

@@ -22,25 +22,25 @@
   --prv-success: var(--siu-success-fg, #16a375);
   --prv-warn: var(--siu-warn-fg, #f59e0b);
   --prv-danger: var(--siu-danger-fg, #ef4444);
-  --prv-stage-bg: rgba(255, 255, 255, 0.03);
-  --prv-stage-dot: rgba(255, 255, 255, 0.12);
-  --prv-seg-bg: rgba(255, 255, 255, 0.06);
-  --prv-seg-active: rgba(255, 255, 255, 0.13);
-  --prv-seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --prv-compare-bg: rgba(10, 132, 255, 0.08);
-  --prv-compare-bd: rgba(10, 132, 255, 0.24);
-  --prv-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  --prv-stage-bg: var(--siu-bg-surface-soft, #23211e);
+  --prv-stage-dot: rgba(235, 228, 216, 0.09);
+  --prv-seg-bg: var(--siu-bg-canvas-2, #2a2824);
+  --prv-seg-active: var(--siu-bg-panel, #262421);
+  --prv-seg-shadow: var(--siu-shadow-sm, 0 2px 6px rgba(0, 0, 0, 0.16));
+  --prv-compare-bg: var(--siu-accent-weak, rgba(122, 162, 227, 0.14));
+  --prv-compare-bd: var(--siu-accent-border, rgba(122, 162, 227, 0.28));
+  --prv-card-shadow: var(--siu-shadow-sm, 0 2px 6px rgba(0, 0, 0, 0.16));
 }
 
 [data-color-scheme='light'] #local-preview {
-  --prv-stage-bg: #e9ecf0;
-  --prv-stage-dot: #b9c0c8;
-  --prv-seg-bg: #eef1f5;
-  --prv-seg-active: #ffffff;
-  --prv-seg-shadow: 0 1px 3px rgba(13, 32, 37, 0.12);
-  --prv-compare-bg: #f3f7fd;
-  --prv-compare-bd: #d4e6ff;
-  --prv-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --prv-stage-bg: var(--siu-bg-surface-soft, #f5f1ea);
+  --prv-stage-dot: rgba(46, 43, 39, 0.11);
+  --prv-seg-bg: var(--siu-bg-canvas-2, #eae4da);
+  --prv-seg-active: var(--siu-bg-panel, #faf8f4);
+  --prv-seg-shadow: var(--siu-shadow-sm, 0 1px 3px rgba(46, 43, 39, 0.04));
+  --prv-compare-bg: var(--siu-accent-weak, rgba(67, 109, 196, 0.10));
+  --prv-compare-bd: var(--siu-accent-border, rgba(67, 109, 196, 0.24));
+  --prv-card-shadow: var(--siu-shadow-sm, 0 1px 3px rgba(46, 43, 39, 0.04));
 }
 
 /* ── Workspace split: webpage workbench left (primary), chat right ──────── */
@@ -52,6 +52,7 @@
   min-height: 0;
   flex: 1;
   background: var(--view-bg, var(--siu-bg-app));
+  gap: 12px;
 }
 
 .siu-workspace:has(#local-preview:not([hidden])) > #local-preview.siu-preview {
@@ -63,10 +64,9 @@
   flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
-  padding: 10px 8px 10px 10px;
-  border-left: 0;
-  border-right: 1px solid var(--prv-border);
-  background: var(--prv-bg);
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--prv-ink);
   container-type: inline-size;
 }
@@ -87,7 +87,7 @@
 }
 
 .siu-workspace:has(#local-preview[data-solo='true']:not([hidden])) > #local-preview.siu-preview {
-  padding-right: 10px;
+  padding-right: 0;
   border-right: 0;
 }
 
@@ -113,11 +113,12 @@ body:has(#local-preview:not([hidden])) #superiu-toast-stack {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  border: 1px solid var(--prv-border);
-  border-radius: 12px;
+  border: none;
+  border-radius: 24px;
   background: var(--prv-panel);
   box-shadow: var(--prv-card-shadow);
   overflow: hidden;
+  transition: background-color 240ms ease, color 240ms ease;
 }
 
 /* ── Toolbar ────────────────────────────────────────────────────────────── */
@@ -127,8 +128,8 @@ body:has(#local-preview:not([hidden])) #superiu-toast-stack {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--prv-border);
+  padding: 10px 12px;
+  border-bottom: none;
   background: var(--prv-panel);
   color: var(--prv-sub);
 }
@@ -141,15 +142,14 @@ body:has(#local-preview:not([hidden])) #superiu-toast-stack {
   min-width: 0;
   min-height: 36px;
   padding: 3px 4px 3px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--prv-border-subtle);
+  border-radius: 999px;
+  border: none;
   background: var(--prv-inset);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: box-shadow 140ms ease, background-color 200ms ease;
 }
 
 .siu-preview-url-pill:focus-within {
-  border-color: var(--prv-blue);
-  box-shadow: 0 0 0 2px var(--prv-blue-weak);
+  box-shadow: 0 0 0 3px var(--prv-blue-weak);
 }
 
 .siu-preview-dot {
@@ -416,7 +416,7 @@ body:has(#local-preview:not([hidden])) #superiu-toast-stack {
   align-items: center;
   gap: 6px 8px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--prv-compare-bd);
+  border-bottom: none;
   background: var(--prv-compare-bg);
   color: var(--prv-ink);
   font-size: 13px;

@@ -93,6 +93,15 @@ export function mountWorkspace({ postJson, toast, closeMobileSidebar, autosize }
     }
     byId('agents-view').hidden = view !== 'agents';
     byId('review-view').hidden = view !== 'review';
+    const targetPane =
+      view === 'agents' ? byId('agents-view')
+        : view === 'review' ? byId('review-view')
+          : document.querySelector('.siu-main');
+    if (targetPane) {
+      targetPane.classList.remove('siu-view-fade');
+      void targetPane.offsetWidth;
+      targetPane.classList.add('siu-view-fade');
+    }
     render();
     if (view === 'agents' || view === 'review') void refresh();
     else autosize();
