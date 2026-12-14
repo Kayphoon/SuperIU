@@ -12,8 +12,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="SuperIU" />
     <meta name="application-name" content="SuperIU" />
-    <meta name="theme-color" content="#0a0c11" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1F1E1B" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F3EFE8" media="(prefers-color-scheme: light)" />
     <title data-i18n="app.title">SuperIU · 智能体控制台</title>
     <link rel="icon" type="image/png" href="/app-icon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -122,10 +122,12 @@
       :root {
         color-scheme: dark;
 
-        /* ── Background layers ───────────────────────────────────────────── */
-        --siu-bg-app-opaque: #0a0c11;
-        --siu-bg-panel-opaque: #0e1016;
-        --siu-bg-elevated-opaque: #14171f;
+        /* ── Background layers (v3 velvety warm charcoal — pure tonal steps) ─ */
+        --siu-bg-app-opaque: #1f1e1b;
+        --siu-bg-canvas-2: #2b2925;
+        --siu-bg-panel-opaque: #262421;
+        --siu-bg-surface-soft: #2e2b27;
+        --siu-bg-elevated-opaque: #2a2824;
 
         /* Opaque by default: correct in a browser tab, where there is no
            vibrancy material for a translucent layer to composite over. */
@@ -138,56 +140,64 @@
            lets the text behind it read straight through. */
         --siu-bg-overlay: var(--siu-bg-elevated-opaque);
 
-        --siu-bg-inset: rgba(0, 0, 0, 0.28);
-        --siu-bg-subtle: rgba(255, 255, 255, 0.03);
-        --siu-bg-hover: rgba(255, 255, 255, 0.055);
-        --siu-bg-active: rgba(255, 255, 255, 0.085);
-        --siu-bg-selected: rgba(10, 132, 255, 0.12);
-        --siu-bg-scrim: rgba(0, 0, 0, 0.46);
+        --siu-bg-inset: #211f1c;
+        --siu-bg-subtle: rgba(235, 228, 216, 0.038);
+        --siu-bg-hover: rgba(235, 228, 216, 0.06);
+        --siu-bg-active: rgba(235, 228, 216, 0.1);
+        --siu-bg-selected: rgba(122, 162, 227, 0.14);
+        --siu-bg-scrim: rgba(14, 13, 12, 0.56);
+        --siu-chip-bg: #35322d;
+        --siu-chip-hover: #3f3b35;
+        --siu-capsule-bg: #2e2b27;
+        --siu-capsule-sel: #39352f;
+        --siu-primary-bg: #d4cdc1;
+        --siu-primary-fg: #23211e;
+        --siu-primary-hover: #e2dcd1;
+        --siu-focus-ring: rgba(235, 228, 216, 0.09);
 
-        /* ── Borders ─────────────────────────────────────────────────────── */
-        --siu-border-subtle: rgba(255, 255, 255, 0.06);
-        --siu-border: rgba(255, 255, 255, 0.1);
-        --siu-border-strong: rgba(255, 255, 255, 0.16);
-        --siu-border-focus: rgba(10, 132, 255, 0.65);
+        /* ── Borders (borderless tonal separation; strong reserved for scrollbars/indicators) ─ */
+        --siu-border-subtle: transparent;
+        --siu-border: transparent;
+        --siu-border-strong: rgba(235, 228, 216, 0.11);
+        --siu-border-focus: rgba(122, 162, 227, 0.55);
 
-        /* ── Text ────────────────────────────────────────────────────────── */
-        --siu-text-primary: #e9edf4;
-        --siu-text-secondary: #a9b1c2;
-        --siu-text-muted: #7e8798;
+        /* ── Text (warm bone, softened contrast) ─────────────────────────── */
+        --siu-text-primary: #dad4c9;
+        --siu-text-secondary: #b3aca0;
+        --siu-text-muted: #938c81;
         /* Below AA by design: WCAG exempts inactive controls, and a disabled
            state that passes AA stops reading as disabled. */
-        --siu-text-disabled: #6b7488;
-        --siu-text-inverse: #06070b;
+        --siu-text-disabled: #6b655d;
+        --siu-text-inverse: #23211e;
 
-        /* ── Accent (macOS System Blue) ─────────────────────────────────── */
-        --siu-accent: #0a84ff;
-        --siu-accent-hover: #409cff;
-        --siu-accent-press: #0071e3;
-        --siu-accent-weak: rgba(10, 132, 255, 0.12);
-        --siu-accent-border: rgba(10, 132, 255, 0.28);
-        --siu-accent-text: #0a84ff;
-        /* ── Semantic state triples ──────────────────────────────────────── */
-        --siu-success-fg: #34d399;
-        --siu-success-bg: rgba(52, 211, 153, 0.12);
-        --siu-success-bd: rgba(52, 211, 153, 0.3);
-        --siu-warn-fg: #fbbf24;
-        --siu-warn-bg: rgba(251, 191, 36, 0.12);
-        --siu-warn-bd: rgba(251, 191, 36, 0.3);
-        --siu-danger-fg: #fb7185;
-        --siu-danger-bg: rgba(251, 113, 133, 0.12);
-        --siu-danger-bd: rgba(251, 113, 133, 0.3);
-        --siu-info-fg: #7dd3fc;
-        --siu-info-bg: rgba(125, 211, 252, 0.12);
-        --siu-info-bd: rgba(125, 211, 252, 0.3);
-        --siu-think-fg: #a78bfa;
-        --siu-think-bg: rgba(167, 139, 250, 0.1);
-        --siu-think-bd: rgba(167, 139, 250, 0.26);
+        /* ── Accent (softened warm cobalt) ───────────────────────────────── */
+        --siu-accent: #7aa2e3;
+        --siu-accent-hover: #90b4ea;
+        --siu-accent-press: #6590d6;
+        --siu-accent-weak: rgba(122, 162, 227, 0.15);
+        --siu-accent-border: rgba(122, 162, 227, 0.28);
+        --siu-accent-text: #7aa2e3;
+        /* ── Semantic state triples (softened saturation) ────────────────── */
+        --siu-success-fg: #6bb78f;
+        --siu-success-bg: rgba(107, 183, 143, 0.15);
+        --siu-success-bd: rgba(107, 183, 143, 0.28);
+        --siu-warn-fg: #d68c62;
+        --siu-warn-bg: rgba(214, 140, 98, 0.15);
+        --siu-warn-bd: rgba(214, 140, 98, 0.28);
+        --siu-danger-fg: #e09a94;
+        --siu-danger-bg: rgba(224, 154, 148, 0.13);
+        --siu-danger-bd: rgba(224, 154, 148, 0.28);
+        --siu-info-fg: #7aa2e3;
+        --siu-info-bg: rgba(122, 162, 227, 0.15);
+        --siu-info-bd: rgba(122, 162, 227, 0.28);
+        --siu-think-fg: #b8a3dc;
+        --siu-think-bg: rgba(184, 163, 220, 0.12);
+        --siu-think-bd: rgba(184, 163, 220, 0.24);
         /* One calm, monochrome fill for every meter in the secondary menu. */
         --siu-meter-fill: var(--siu-text-secondary);
-        --siu-chain-fg: #e879f9;
-        --siu-chain-bg: rgba(232, 121, 249, 0.1);
-        --siu-chain-bd: rgba(232, 121, 249, 0.26);
+        --siu-chain-fg: #d49fd9;
+        --siu-chain-bg: rgba(212, 159, 217, 0.12);
+        --siu-chain-bd: rgba(212, 159, 217, 0.24);
 
         /* ── Spacing ─────────────────────────────────────────────────────── */
         --siu-space-1: 4px;
@@ -200,12 +210,13 @@
         --siu-space-10: 40px;
         --siu-space-12: 48px;
 
-        /* ── Radius ──────────────────────────────────────────────────────── */
-        --siu-radius-xs: 4px;
-        --siu-radius-sm: 6px;
-        --siu-radius-md: 8px;
-        --siu-radius-lg: 10px;
-        --siu-radius-xl: 14px;
+        /* ── Radius (v3 enlarged soft radii) ─────────────────────────────── */
+        --siu-radius-xs: 8px;
+        --siu-radius-sm: 10px;
+        --siu-radius-md: 14px;
+        --siu-radius-lg: 18px;
+        --siu-radius-card: 22px;
+        --siu-radius-xl: 24px;
         --siu-radius-full: 999px;
 
         /* Total chrome height (titlebar 44 + 1px divider). The toast stack and
@@ -256,9 +267,8 @@
         --siu-vvh: 100vh;
 
         /* ── Elevation ───────────────────────────────────────────────────── */
-        --siu-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.04);
-        --siu-shadow-lg: 0 1px 2px rgba(0, 0, 0, 0.32), 0 8px 24px rgba(0, 0, 0, 0.42),
-          0 0 0 0.5px rgba(255, 255, 255, 0.07);
+        --siu-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.16);
+        --siu-shadow-lg: 0 12px 30px -10px rgba(0, 0, 0, 0.36);
       }
 
       /* Dynamic-viewport upgrade. Browsers without `dvh` keep the `100vh`
@@ -273,79 +283,83 @@
       /* Only the Electron shell has a macOS material behind it; a translucent
          layer over a plain browser page would just look washed out. */
       html[data-vibrancy='under-window'] {
-        --siu-bg-app: rgba(18, 20, 26, 0.52);
-        --siu-bg-panel: rgba(26, 28, 36, 0.7);
-        --siu-bg-elevated: rgba(34, 38, 48, 0.82);
+        --siu-bg-app: rgba(31, 30, 27, 0.72);
+        --siu-bg-panel: rgba(38, 36, 33, 0.86);
+        --siu-bg-elevated: rgba(45, 42, 38, 0.92);
       }
 
       [data-color-scheme='light'] {
         color-scheme: light;
-        --siu-bg-app-opaque: #f6f7f9;
-        --siu-bg-panel-opaque: #ffffff;
-        --siu-bg-elevated-opaque: #ffffff;
+        --siu-bg-app-opaque: #f3efe8;
+        --siu-bg-canvas-2: #eae4da;
+        --siu-bg-panel-opaque: #faf8f4;
+        --siu-bg-surface-soft: #f2ede4;
+        --siu-bg-elevated-opaque: #faf8f4;
         --siu-bg-app: var(--siu-bg-app-opaque);
         --siu-bg-panel: var(--siu-bg-panel-opaque);
         --siu-bg-elevated: var(--siu-bg-elevated-opaque);
         --siu-bg-overlay: var(--siu-bg-elevated-opaque);
-        --siu-bg-inset: rgba(0, 0, 0, 0.045);
-        --siu-bg-subtle: rgba(0, 0, 0, 0.025);
-        --siu-bg-hover: rgba(0, 0, 0, 0.045);
-        --siu-bg-active: rgba(0, 0, 0, 0.075);
-        --siu-bg-selected: rgba(0, 113, 227, 0.1);
-        --siu-bg-scrim: rgba(0, 0, 0, 0.28);
+        --siu-bg-inset: #f0ebe2;
+        --siu-bg-subtle: rgba(46, 43, 39, 0.032);
+        --siu-bg-hover: rgba(46, 43, 39, 0.05);
+        --siu-bg-active: rgba(46, 43, 39, 0.085);
+        --siu-bg-selected: rgba(67, 109, 196, 0.11);
+        --siu-bg-scrim: rgba(34, 31, 27, 0.30);
+        --siu-chip-bg: #e9e3d8;
+        --siu-chip-hover: #dfd8cb;
+        --siu-capsule-bg: #f2ede4;
+        --siu-capsule-sel: #e7e0d4;
+        --siu-primary-bg: #36332e;
+        --siu-primary-fg: #f7f4ee;
+        --siu-primary-hover: #47433d;
+        --siu-focus-ring: rgba(46, 43, 39, 0.08);
 
-        --siu-border-subtle: rgba(0, 0, 0, 0.055);
-        --siu-border: rgba(0, 0, 0, 0.1);
-        --siu-border-strong: rgba(0, 0, 0, 0.18);
-        --siu-border-focus: rgba(0, 113, 227, 0.75);
+        --siu-border-subtle: transparent;
+        --siu-border: transparent;
+        --siu-border-strong: rgba(46, 43, 39, 0.13);
+        --siu-border-focus: rgba(67, 109, 196, 0.55);
 
-        --siu-text-primary: #16181d;
-        --siu-text-secondary: #4a5361;
-        /* The spec flags this as 4.44:1 (just under AA). Raising the app-layer
-           alpha to 0.72 does not fix it — a light window material leaves the
-           ratio at 4.60:1 either way, and no alpha helps over a dark wallpaper.
-           Darkening the text is the fix that holds in every case: 5.64:1 on the
-           panel, 5.40:1 on the app layer over a light window. */
-        --siu-text-muted: #5f6875;
-        --siu-text-disabled: #868e9b;
-        --siu-text-inverse: #ffffff;
+        --siu-text-primary: #2e2b27;
+        --siu-text-secondary: #59544c;
+        --siu-text-muted: #847d73;
+        --siu-text-disabled: #a69f95;
+        --siu-text-inverse: #f7f4ee;
 
-        --siu-accent: #0071e3;
-        --siu-accent-hover: #0077ed;
-        --siu-accent-press: #005bb5;
-        --siu-accent-weak: rgba(0, 113, 227, 0.1);
-        --siu-accent-border: rgba(0, 113, 227, 0.28);
-        --siu-accent-text: #0071e3;
-        --siu-success-fg: #047857;
-        --siu-success-bg: rgba(4, 120, 87, 0.1);
-        --siu-success-bd: rgba(4, 120, 87, 0.26);
-        --siu-warn-fg: #b45309;
-        --siu-warn-bg: rgba(180, 83, 9, 0.1);
-        --siu-warn-bd: rgba(180, 83, 9, 0.26);
-        --siu-danger-fg: #be123c;
-        --siu-danger-bg: rgba(190, 18, 60, 0.1);
-        --siu-danger-bd: rgba(190, 18, 60, 0.26);
-        --siu-info-fg: #0369a1;
-        --siu-info-bg: rgba(3, 105, 161, 0.1);
-        --siu-info-bd: rgba(3, 105, 161, 0.26);
-        --siu-think-fg: #6d28d9;
-        --siu-think-bg: rgba(109, 40, 217, 0.09);
-        --siu-think-bd: rgba(109, 40, 217, 0.24);
-        --siu-chain-fg: #a21caf;
-        --siu-chain-bg: rgba(162, 28, 175, 0.09);
-        --siu-chain-bd: rgba(162, 28, 175, 0.24);
+        --siu-accent: #436dc4;
+        --siu-accent-hover: #375db0;
+        --siu-accent-press: #2e509b;
+        --siu-accent-weak: rgba(67, 109, 196, 0.11);
+        --siu-accent-border: rgba(67, 109, 196, 0.24);
+        --siu-accent-text: #436dc4;
+        --siu-success-fg: #347c59;
+        --siu-success-bg: rgba(52, 124, 89, 0.11);
+        --siu-success-bd: rgba(52, 124, 89, 0.24);
+        --siu-warn-fg: #b8673c;
+        --siu-warn-bg: rgba(184, 103, 60, 0.11);
+        --siu-warn-bd: rgba(184, 103, 60, 0.24);
+        --siu-danger-fg: #9e4239;
+        --siu-danger-bg: rgba(158, 66, 57, 0.09);
+        --siu-danger-bd: rgba(158, 66, 57, 0.24);
+        --siu-info-fg: #436dc4;
+        --siu-info-bg: rgba(67, 109, 196, 0.11);
+        --siu-info-bd: rgba(67, 109, 196, 0.24);
+        --siu-think-fg: #6b5b95;
+        --siu-think-bg: rgba(107, 91, 149, 0.09);
+        --siu-think-bd: rgba(107, 91, 149, 0.22);
+        --siu-chain-fg: #8b5a8e;
+        --siu-chain-bg: rgba(139, 90, 142, 0.09);
+        --siu-chain-bd: rgba(139, 90, 142, 0.22);
 
-        --siu-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
-        --siu-shadow-lg: 0 1px 2px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14),
-          0 0 0 0.5px rgba(0, 0, 0, 0.06);
+        --siu-shadow-sm: 0 1px 3px rgba(46, 43, 39, 0.04), 0 1px 2px rgba(46, 43, 39, 0.025);
+        --siu-shadow-lg: 0 10px 28px -10px rgba(46, 43, 39, 0.09), 0 2px 6px -2px rgba(46, 43, 39, 0.035);
       }
 
       /* Light + vibrancy must come last: both selectors have the same
          specificity, so source order decides the winner. */
       html[data-vibrancy='under-window'][data-color-scheme='light'] {
-        --siu-bg-app: rgba(246, 247, 250, 0.52);
-        --siu-bg-panel: rgba(255, 255, 255, 0.7);
-        --siu-bg-elevated: rgba(255, 255, 255, 0.86);
+        --siu-bg-app: rgba(243, 239, 232, 0.72);
+        --siu-bg-panel: rgba(250, 248, 244, 0.86);
+        --siu-bg-elevated: rgba(250, 248, 244, 0.94);
       }
       /* =====================================================================
          Base
@@ -444,34 +458,91 @@
       }
 
       /* =====================================================================
-         Motion
+         Motion (Duet v3 choreography)
          ===================================================================== */
+      .siu-app,
+      .siu-chrome,
+      .siu-session-sidebar,
+      .siu-main,
+      .siu-composer-well,
+      .siu-approval,
+      .siu-section,
+      .siu-modal,
+      .siu-menu,
+      .siu-bubble--user {
+        transition: background-color 240ms ease, color 240ms ease, border-color 240ms ease;
+      }
+
       @keyframes siu-enter {
-        from {
+        0% {
           opacity: 0;
-          transform: translateY(4px);
+          transform: scale(0.92) translateY(6px);
         }
-        to {
+        72% {
           opacity: 1;
-          transform: none;
+          transform: scale(1.01) translateY(0);
+        }
+        100% {
+          opacity: 1;
+          transform: scale(1) translateY(0);
         }
       }
       .siu-enter {
-        animation: siu-enter var(--siu-dur-slow) var(--siu-ease-out);
+        animation: siu-enter 340ms var(--siu-ease-out) both;
+        transform-origin: center bottom;
       }
 
-      @keyframes siu-pop {
+      @keyframes siu-duet-fade {
         from {
           opacity: 0;
-          transform: scale(0.98);
+          transform: translateY(5px);
         }
         to {
           opacity: 1;
-          transform: none;
+          transform: translateY(0);
+        }
+      }
+      .siu-duet-fade,
+      .siu-view-fade {
+        animation: siu-duet-fade 320ms var(--siu-ease-out) both;
+      }
+
+      @keyframes siu-pop {
+        0% {
+          opacity: 0;
+          transform: scale(0.92) translateY(5px);
+        }
+        72% {
+          opacity: 1;
+          transform: scale(1.012) translateY(0);
+        }
+        100% {
+          opacity: 1;
+          transform: scale(1) translateY(0);
         }
       }
       .siu-pop {
-        animation: siu-pop 180ms var(--siu-ease-out);
+        animation: siu-pop 280ms var(--siu-ease-out) both;
+      }
+
+      @keyframes siu-pulse-ring {
+        0% {
+          transform: scale(0.65);
+          opacity: 0.65;
+        }
+        100% {
+          transform: scale(1.9);
+          opacity: 0;
+        }
+      }
+
+      @keyframes siu-check-draw {
+        from {
+          stroke-dashoffset: 36;
+        }
+        to {
+          stroke-dashoffset: 0;
+        }
       }
 
       @keyframes siu-pulse {
@@ -549,7 +620,7 @@
         flex: none;
         z-index: 30;
         background: var(--siu-bg-app);
-        border-bottom: 1px solid var(--siu-border);
+        border-bottom: none;
       }
       .siu-titlebar {
         position: relative;
@@ -814,51 +885,40 @@
         flex: 1;
       }
 
-      /* ── 消息列表 (Session Sidebar) ───────────────────────────────────────── */
+      /* ── 消息列表 (Session Sidebar — breathes directly on warm canvas) ────── */
       .siu-session-sidebar {
         display: flex;
         flex-direction: column;
-        width: 248px;
+        width: 244px;
         flex: none;
-        border-right: 1px solid var(--siu-border);
-        background: var(--siu-bg-panel);
-        backdrop-filter: blur(28px) saturate(180%);
-        -webkit-backdrop-filter: blur(28px) saturate(180%);
+        border-right: none;
+        background: transparent;
         transition: width var(--siu-dur-slow) var(--siu-ease-out),
-          opacity var(--siu-dur-base) var(--siu-ease-out),
-          border-color var(--siu-dur-slow) var(--siu-ease-out);
+          opacity var(--siu-dur-base) var(--siu-ease-out);
         overflow: hidden;
       }
-      /* Attribute selector outranks the base class, so no !important is needed.
-         `border-right-width` (not just the colour) has to go too: `width: 0`
-         plus a 1px border still leaves a 1px strip. */
       .siu-session-sidebar[data-collapsed='true'] {
         width: 0;
-        border-right-width: 0;
         opacity: 0;
         pointer-events: none;
       }
       .siu-session-sidebar-header,
       .siu-session-sidebar-body {
-        width: 248px;
+        width: 244px;
         box-sizing: border-box;
       }
-      /* Mobile: the sidebar is an off-canvas drawer rather than a layout
-         column, so it must NOT be hidden — the whole rule set lives in the
-         mobile block at the end of this style sheet, where source order also
-         lets it outrank `.siu-session-sidebar[data-collapsed='true']`. */
 
       .siu-session-sidebar-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
         height: 44px;
-        padding: 0 var(--siu-space-3);
-        border-bottom: 1px solid var(--siu-border-subtle);
+        padding: 0 10px 0 12px;
+        border-bottom: none;
         flex: none;
       }
       .siu-session-sidebar-title {
-        font-size: 11.5px;
+        font-size: 13px;
         font-weight: 600;
         letter-spacing: -0.01em;
         color: var(--siu-text-secondary);
@@ -867,12 +927,12 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
-        padding: var(--siu-space-2);
+        padding: 4px 4px 12px;
       }
       .siu-session-list {
         display: flex;
         flex-direction: column;
-        gap: 3px;
+        gap: 5px;
         list-style: none;
         padding: 0;
         margin: 0;
@@ -881,12 +941,13 @@
         position: relative;
         display: flex;
         flex-direction: column;
-        gap: 2px;
-        padding: 8px 30px 8px 14px;
-        border-radius: var(--siu-radius-lg);
+        gap: 3px;
+        padding: 10px 30px 10px 14px;
+        border-radius: 16px;
         border: 1px solid transparent;
         cursor: pointer;
-        transition: all var(--siu-dur-fast) var(--siu-ease-out);
+        transition: background-color 140ms ease, border-color 140ms ease,
+          box-shadow 180ms ease, transform 120ms ease;
         text-align: left;
         background: transparent;
         width: 100%;
@@ -895,19 +956,12 @@
         background: var(--siu-bg-hover);
       }
       .siu-session-item[data-active='true'] {
-        background: var(--siu-accent-weak);
-        border-color: var(--siu-accent-border);
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        background: var(--siu-bg-panel);
+        border-color: var(--siu-border);
+        box-shadow: var(--siu-shadow-sm);
       }
       .siu-session-item[data-active='true']::before {
-        content: '';
-        position: absolute;
-        left: 4px;
-        top: 9px;
-        bottom: 9px;
-        width: 3px;
-        border-radius: 999px;
-        background: var(--siu-accent);
+        display: none;
       }
       .siu-session-item-delete {
         position: absolute;
@@ -971,7 +1025,7 @@
         text-overflow: ellipsis;
       }
       .siu-session-item[data-active='true'] .siu-session-item-title {
-        color: var(--siu-accent-text);
+        color: var(--siu-text-primary);
         font-weight: 600;
       }
       .siu-session-item-summary {
@@ -1188,33 +1242,35 @@
          ===================================================================== */
       .siu-menu {
         position: fixed;
-        top: 0;
-        right: 0;
+        top: 10px;
+        right: 10px;
+        bottom: 10px;
         z-index: 40;
         display: flex;
         flex-direction: column;
-        width: min(var(--siu-menu-w), 100vw);
-        height: 100%;
-        border-left: 1px solid var(--siu-border-strong);
-        background: var(--siu-bg-app);
+        width: min(var(--siu-menu-w), calc(100vw - 20px));
+        height: auto;
+        border: none;
+        border-radius: var(--siu-radius-xl);
+        background: var(--siu-bg-panel);
         box-shadow: var(--siu-shadow-lg);
         /* Overlaps the titlebar, which is a drag region; opt the whole panel
            out so every control in it stays clickable. */
         -webkit-app-region: no-drag;
-        transform: translateX(100%);
+        transform: translateX(calc(100% + 16px));
         visibility: hidden;
         /* `visibility` is delayed until the slide finishes, so the closed panel
            is still hit-testable for one transition — gate it explicitly or it
            swallows clicks on the chrome it overlaps. */
         pointer-events: none;
-        transition: transform var(--siu-dur-base) var(--siu-ease-out),
-          visibility 0s linear var(--siu-dur-base);
+        transition: transform 280ms var(--siu-ease-out),
+          visibility 0s linear 280ms;
       }
       .siu-menu[data-open='true'] {
         transform: translateX(0);
         visibility: visible;
         pointer-events: auto;
-        transition: transform var(--siu-dur-base) var(--siu-ease-out), visibility 0s;
+        transition: transform 280ms var(--siu-ease-out), visibility 0s;
       }
 
       .siu-scrim {
@@ -1243,9 +1299,9 @@
         align-items: center;
         gap: var(--siu-space-3);
         flex: none;
-        height: 48px;
+        height: 52px;
         padding: 0 var(--siu-space-4);
-        border-bottom: 1px solid var(--siu-border);
+        border-bottom: none;
       }
       .siu-menu-title {
         font-size: var(--siu-text-body);
@@ -1271,11 +1327,16 @@
       }
 
       .siu-section {
-        background: var(--siu-bg-panel);
-        border: 1px solid var(--siu-border);
+        background: var(--siu-bg-surface-soft);
+        border: none;
         border-radius: var(--siu-radius-lg);
         padding: var(--siu-space-4);
-        box-shadow: var(--siu-shadow-sm);
+        box-shadow: none;
+      }
+      [data-color-scheme='light'] .siu-section .siu-select,
+      [data-color-scheme='light'] .siu-section .siu-field,
+      [data-color-scheme='light'] .siu-section .bg-fill-subtle {
+        background: var(--siu-bg-panel);
       }
       .siu-section-title {
         font-size: var(--siu-text-micro);
@@ -1351,69 +1412,65 @@
         align-items: center;
         justify-content: center;
         gap: 6px;
-        min-height: 28px;
-        padding: 0 var(--siu-space-3);
-        border: 1px solid var(--siu-border);
-        border-radius: var(--siu-radius-md);
-        background: var(--siu-bg-inset);
+        min-height: 32px;
+        padding: 0 14px;
+        border: none;
+        border-radius: var(--siu-radius-full);
+        background: var(--siu-chip-bg);
         color: var(--siu-text-secondary);
         font-family: var(--siu-font-sans);
         font-size: var(--siu-text-sm);
         font-weight: 500;
         white-space: nowrap;
         cursor: pointer;
-        transition: background var(--siu-dur-base) var(--siu-ease-out),
-          border-color var(--siu-dur-base) var(--siu-ease-out),
-          color var(--siu-dur-base) var(--siu-ease-out);
+        transition: background-color 140ms ease,
+          color 140ms ease,
+          transform 120ms ease,
+          opacity 140ms ease;
       }
       .siu-btn:hover:not(:disabled) {
-        background: var(--siu-bg-hover);
-        border-color: var(--siu-border-strong);
+        background: var(--siu-chip-hover);
         color: var(--siu-text-primary);
       }
       .siu-btn:active:not(:disabled) {
         background: var(--siu-bg-active);
+        transform: scale(0.97);
       }
       .siu-btn:disabled {
-        opacity: 0.45;
+        opacity: 0.42;
         cursor: not-allowed;
       }
       .siu-btn--accent {
         background: var(--siu-accent-weak);
-        border-color: var(--siu-accent-border);
+        border-color: transparent;
         color: var(--siu-accent-text);
       }
       .siu-btn--accent:hover:not(:disabled) {
         background: var(--siu-accent-weak);
-        border-color: var(--siu-accent);
+        border-color: var(--siu-accent-border);
         color: var(--siu-accent-hover);
       }
       .siu-btn--primary {
-        background: var(--siu-accent);
+        background: var(--siu-primary-bg);
         border-color: transparent;
-        color: var(--siu-text-inverse);
-        font-weight: 600;
-        transition: filter var(--siu-dur-fast) var(--siu-ease-out);
+        color: var(--siu-primary-fg);
+        font-weight: 550;
       }
       .siu-btn--primary:hover:not(:disabled) {
-        background: var(--siu-accent);
+        background: var(--siu-primary-hover);
         border-color: transparent;
-        color: var(--siu-text-inverse);
-        filter: brightness(1.1);
+        color: var(--siu-primary-fg);
       }
       .siu-btn--primary:active:not(:disabled) {
-        filter: brightness(0.94);
-      }
-      .siu-btn--primary:disabled {
-        filter: none;
+        transform: scale(0.97);
       }
       .siu-btn--danger {
         background: var(--siu-danger-bg);
-        border-color: var(--siu-danger-bd);
+        border-color: transparent;
         color: var(--siu-danger-fg);
       }
       .siu-btn--danger:hover:not(:disabled) {
-        background: rgba(251, 113, 133, 0.2);
+        background: var(--siu-danger-bg);
         border-color: var(--siu-danger-bd);
         color: var(--siu-danger-fg);
       }
@@ -1427,26 +1484,25 @@
          ===================================================================== */
       .siu-field {
         width: 100%;
-        height: 32px;
+        height: 34px;
         padding: 0 var(--siu-space-3);
-        border: 1px solid var(--siu-border);
+        border: none;
         border-radius: var(--siu-radius-md);
         background: var(--siu-bg-inset);
         color: var(--siu-text-primary);
         font-family: var(--siu-font-mono);
         font-size: var(--siu-text-sm);
         outline: none;
-        transition: border-color var(--siu-dur-base) var(--siu-ease-out),
+        transition: background-color var(--siu-dur-base) var(--siu-ease-out),
           box-shadow var(--siu-dur-base) var(--siu-ease-out);
       }
       .siu-field::placeholder {
         color: var(--siu-text-disabled);
       }
       .siu-field:hover {
-        border-color: var(--siu-border-strong);
+        box-shadow: 0 0 0 2px var(--siu-focus-ring);
       }
       .siu-field:focus-visible {
-        border-color: var(--siu-border-focus);
         box-shadow: 0 0 0 3px var(--siu-accent-weak);
       }
       .siu-field:disabled {
@@ -1455,8 +1511,7 @@
         cursor: not-allowed;
       }
       .siu-field[aria-invalid='true'] {
-        border-color: var(--siu-danger-bd);
-        box-shadow: 0 0 0 3px var(--siu-danger-bg);
+        box-shadow: 0 0 0 2.5px var(--siu-danger-bg);
       }
       textarea.siu-field {
         height: auto;
@@ -1466,24 +1521,24 @@
       }
 
       .siu-select {
-        height: 26px;
+        height: 30px;
         max-width: 100%;
-        padding: 0 var(--siu-space-2);
-        border: 1px solid var(--siu-border);
-        border-radius: var(--siu-radius-sm);
+        padding: 0 var(--siu-space-3);
+        border: none;
+        border-radius: var(--siu-radius-md);
         background: var(--siu-bg-inset);
         color: var(--siu-text-secondary);
         font-family: var(--siu-font-mono);
         font-size: var(--siu-text-tiny);
         font-variant-numeric: tabular-nums;
         outline: none;
-        transition: border-color var(--siu-dur-base) var(--siu-ease-out);
+        transition: background-color var(--siu-dur-base) var(--siu-ease-out),
+          box-shadow var(--siu-dur-base) var(--siu-ease-out);
       }
       .siu-select:hover {
-        border-color: var(--siu-border-strong);
+        box-shadow: 0 0 0 2px var(--siu-focus-ring);
       }
       .siu-select:focus-visible {
-        border-color: var(--siu-border-focus);
         /* Native selects sit next to .siu-field controls; give them the same
            ring so the focus affordance is uniform across the form. */
         box-shadow: 0 0 0 3px var(--siu-accent-weak);
@@ -1593,10 +1648,10 @@
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        height: 18px;
-        padding: 0 var(--siu-space-1);
-        border: 1px solid;
-        border-radius: var(--siu-radius-xs);
+        height: 20px;
+        padding: 0 7px;
+        border: none;
+        border-radius: var(--siu-radius-full);
         font-family: var(--siu-font-mono);
         font-size: 10px;
         line-height: 1;
@@ -1654,7 +1709,7 @@
         gap: 4px;
         height: 20px;
         padding: 0 7px;
-        border: 1px solid;
+        border: none;
         border-radius: var(--siu-radius-full);
         font-family: var(--siu-font-sans);
         font-size: 11px;
@@ -1690,9 +1745,10 @@
       }
 
       /* =====================================================================
-         Status dot
+         Status dot (with Duet pulsing halo ring for live states)
          ===================================================================== */
       .siu-status-dot {
+        position: relative;
         flex: none;
         width: 8px;
         height: 8px;
@@ -1704,6 +1760,21 @@
       }
       .siu-status-dot[data-status='thinking'] {
         background: var(--siu-info-fg);
+      }
+      .siu-status-dot[data-status='running']::after,
+      .siu-status-dot[data-status='thinking']::after,
+      .siu-status-dot[data-status='tool_calling']::after {
+        content: '';
+        position: absolute;
+        inset: -4px;
+        border-radius: 50%;
+        border: 2px solid currentColor;
+        color: var(--siu-accent);
+        opacity: 0;
+        animation: siu-pulse-ring 1.8s cubic-bezier(0.2, 0.8, 0.4, 1) infinite;
+      }
+      .siu-status-dot[data-status='tool_calling']::after {
+        color: var(--siu-warn-fg);
       }
       .siu-status-dot[data-status='streaming'],
       .siu-status-dot[data-status='completed'] {
@@ -2399,39 +2470,39 @@
         font-size: 11px;
         font-weight: 500;
         line-height: 1;
-        padding: 1.5px 6px;
+        padding: 2px 7px;
         border-radius: 9999px;
-        border: 1px solid #334155;
-        color: #94a3b8;
-        background: #1e2024;
+        border: 1px solid var(--siu-border);
+        color: var(--siu-text-secondary);
+        background: var(--siu-capsule-bg);
         margin-right: 5px;
         flex: none;
       }
       [data-color-scheme='light'] .siu-tool-stack-overflow {
-        background: #ffffff;
-        border-color: #e2e8f0;
-        color: #475569;
+        background: var(--siu-capsule-bg);
+        border-color: var(--siu-border);
+        color: var(--siu-text-secondary);
       }
       .siu-tool-stack-item {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 22px;
-        height: 22px;
+        width: 24px;
+        height: 24px;
         border-radius: 50%;
-        background: #1e2024;
-        border: 1px solid #334155;
-        color: #94a3b8;
+        background: var(--siu-capsule-bg);
+        border: 1px solid var(--siu-border);
+        color: var(--siu-text-secondary);
         margin-left: -7px;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+        box-shadow: var(--siu-shadow-sm);
         flex: none;
         position: relative;
       }
       [data-color-scheme='light'] .siu-tool-stack-item {
-        background: #ffffff;
-        border-color: #e2e8f0;
-        color: #475569;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+        background: var(--siu-bg-panel);
+        border-color: var(--siu-border);
+        color: var(--siu-text-secondary);
+        box-shadow: var(--siu-shadow-sm);
       }
       .siu-tool-stack-item:first-of-type {
         margin-left: 0;
@@ -2485,7 +2556,7 @@
         position: relative;
         padding-left: 15px;
         margin-left: 10.25px;
-        border-left: 1.5px solid var(--siu-border);
+        border-left: 1.5px solid var(--siu-border-strong);
         display: flex;
         flex-direction: column;
         gap: 2px;
@@ -2573,27 +2644,24 @@
       }
 
       /* =====================================================================
-         Transcript: approval card
+         Transcript: approval card (Duet v3 soft rounded card + SVG check draw)
          ===================================================================== */
       .siu-approval {
-        padding: var(--siu-space-3);
-        border: 1px solid var(--siu-warn-bd);
-        border-left: 3px solid var(--siu-warn-fg);
-        border-radius: var(--siu-radius-lg);
-        background: var(--siu-bg-panel);
+        padding: 16px 18px;
+        border: none;
+        border-radius: var(--siu-radius-card);
+        background: var(--siu-bg-surface-soft);
         box-shadow: var(--siu-shadow-sm);
+        transition: background-color 240ms ease,
+          box-shadow 200ms ease, opacity 240ms ease;
       }
       .siu-approval[data-state='approved'] {
-        border-color: var(--siu-success-bd);
-        border-left-color: var(--siu-success-fg);
+        background: var(--siu-success-bg);
       }
       .siu-approval[data-state='rejected'] {
-        border-color: var(--siu-danger-bd);
-        border-left-color: var(--siu-danger-fg);
+        background: var(--siu-danger-bg);
       }
       .siu-approval[data-state='stale'] {
-        border-color: var(--siu-border);
-        border-left-color: var(--siu-text-disabled);
         opacity: 0.72;
       }
       .siu-approval-head {
@@ -2607,99 +2675,107 @@
         align-items: center;
         justify-content: center;
         flex: none;
-        width: 20px;
-        height: 20px;
-        border: 1px solid var(--siu-warn-bd);
-        border-radius: var(--siu-radius-xs);
+        width: 24px;
+        height: 24px;
+        border: none;
+        border-radius: var(--siu-radius-full);
         background: var(--siu-warn-bg);
         color: var(--siu-warn-fg);
       }
+      .siu-approval[data-state='approved'] .siu-approval-icon {
+        background: var(--siu-success-bg);
+        color: var(--siu-success-fg);
+      }
+      .siu-approval-check path {
+        stroke-dasharray: 36;
+        stroke-dashoffset: 36;
+        animation: siu-check-draw 320ms var(--siu-ease-out) forwards;
+      }
       .siu-approval-title {
-        font-size: var(--siu-text-body);
+        font-size: 15px;
         font-weight: 600;
-        color: var(--siu-warn-fg);
+        color: var(--siu-text-primary);
       }
       .siu-approval-name {
         font-family: var(--siu-font-mono);
-        font-size: var(--siu-text-sm);
-        color: var(--siu-text-primary);
+        font-size: 13px;
+        color: var(--siu-text-secondary);
+        background: var(--siu-chip-bg);
+        padding: 2px 10px;
+        border-radius: var(--siu-radius-full);
       }
       .siu-approval-actions {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: var(--siu-space-2);
-        margin-top: var(--siu-space-3);
+        gap: 8px;
+        margin-top: 14px;
       }
       .siu-approval-status {
         margin-left: auto;
-        font-family: var(--siu-font-mono);
-        font-size: var(--siu-text-tiny);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
         color: var(--siu-text-muted);
       }
       .siu-approval-status[data-tone='ok'] {
         color: var(--siu-success-fg);
+        font-weight: 550;
       }
       .siu-approval-status[data-tone='error'] {
         color: var(--siu-danger-fg);
+        font-weight: 550;
       }
       .siu-btn-approve,
       .siu-btn-approve-session,
       .siu-btn-reject {
-        height: 30px;
-        min-width: 100px;
-        padding: 0 var(--siu-space-3);
-        border-radius: var(--siu-radius-md);
-        font-size: var(--siu-text-sm);
+        min-height: 40px;
+        min-width: 96px;
+        padding: 0 18px;
+        border-radius: var(--siu-radius-full);
+        font-size: 14.5px;
         white-space: nowrap;
         cursor: pointer;
+        transition: background-color 140ms ease, border-color 140ms ease,
+          color 140ms ease, transform 120ms ease, opacity 140ms ease;
       }
       .siu-btn-approve {
         border: none;
-        background: var(--siu-success-fg);
-        color: var(--siu-text-inverse);
+        background: var(--siu-primary-bg);
+        color: var(--siu-primary-fg);
         font-weight: 600;
-        transition: filter var(--siu-dur-fast) var(--siu-ease-out);
       }
       .siu-btn-approve:hover:not(:disabled) {
-        filter: brightness(1.1);
+        background: var(--siu-primary-hover);
       }
       .siu-btn-approve:active:not(:disabled) {
-        filter: brightness(0.94);
+        transform: scale(0.97);
       }
       .siu-btn-approve-session {
-        border: 1px solid rgba(99, 102, 241, 0.4);
-        background: rgba(99, 102, 241, 0.12);
-        color: #818cf8;
-        font-weight: 600;
-        transition: background var(--siu-dur-fast) var(--siu-ease-out),
-          color var(--siu-dur-fast) var(--siu-ease-out),
-          filter var(--siu-dur-fast) var(--siu-ease-out);
+        border: 1px solid transparent;
+        background: var(--siu-chip-bg);
+        color: var(--siu-text-primary);
+        font-weight: 550;
       }
       .siu-btn-approve-session:hover:not(:disabled) {
-        background: rgba(99, 102, 241, 0.22);
-        color: #a5b4fc;
-        filter: brightness(1.1);
+        background: var(--siu-chip-hover);
       }
       .siu-btn-approve-session:active:not(:disabled) {
-        filter: brightness(0.94);
+        transform: scale(0.97);
       }
       .siu-btn-reject {
-        border: 1px solid var(--siu-border);
-        background: transparent;
+        border: 1px solid transparent;
+        background: var(--siu-chip-bg);
         color: var(--siu-text-secondary);
         font-weight: 500;
-        transition: background var(--siu-dur-fast) var(--siu-ease-out),
-          color var(--siu-dur-fast) var(--siu-ease-out),
-          border-color var(--siu-dur-fast) var(--siu-ease-out);
       }
       .siu-btn-reject:hover:not(:disabled) {
         background: var(--siu-danger-bg);
-        border-color: var(--siu-danger-bd);
         color: var(--siu-danger-fg);
       }
       .siu-btn-reject:active:not(:disabled) {
-        background: var(--siu-bg-active);
+        transform: scale(0.97);
       }
       .siu-btn-approve:disabled,
       .siu-btn-approve-session:disabled,
@@ -2991,7 +3067,7 @@
         height: 22px;
         max-width: 190px;
         padding: 0 var(--siu-space-2);
-        border: 1px solid var(--siu-border);
+        border: none;
         border-radius: var(--siu-radius-full);
         background: var(--siu-bg-inset);
         color: var(--siu-text-muted);
@@ -2999,9 +3075,11 @@
         font-size: var(--siu-text-micro);
         line-height: 1;
         white-space: nowrap;
-        transition: border-color var(--siu-dur-base) var(--siu-ease-out),
-          background var(--siu-dur-base) var(--siu-ease-out),
+        transition: background var(--siu-dur-base) var(--siu-ease-out),
           color var(--siu-dur-base) var(--siu-ease-out);
+      }
+      .siu-composer-well .siu-context-pill {
+        background: var(--siu-chip-bg);
       }
       .siu-pill {
         cursor: pointer;
@@ -3047,13 +3125,11 @@
          puts these after the level rules, so they win at equal specificity. */
       .siu-pill:hover,
       .siu-pill[aria-expanded='true'] {
-        border-color: var(--siu-border-strong);
         background: var(--siu-bg-hover);
         color: var(--siu-text-primary);
       }
       .siu-pill:focus-visible {
         outline: none;
-        border-color: var(--siu-accent-border);
         box-shadow: 0 0 0 3px var(--siu-accent-weak);
       }
       /* Context meter: calm while the window is half empty, amber past 60%,
@@ -3249,27 +3325,27 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: 36px;
+        height: 36px;
         padding: 0;
         border: none;
-        border-radius: 6px;
-        background: var(--siu-bg-hover);
+        border-radius: var(--siu-radius-full);
+        background: var(--siu-chip-bg);
         color: var(--siu-text-disabled);
         cursor: default;
-        transition: all var(--siu-dur-fast) var(--siu-ease-out);
-        opacity: 0.6;
+        transition: background-color 140ms ease, color 140ms ease,
+          transform 120ms ease, opacity 140ms ease;
+        opacity: 0.55;
       }
       .siu-btn-send[data-ready='true'] {
         opacity: 1;
-        background: var(--siu-accent);
-        color: #ffffff;
+        background: var(--siu-primary-bg);
+        color: var(--siu-primary-fg);
         cursor: pointer;
-        box-shadow: 0 2px 6px rgba(10, 132, 255, 0.35);
+        box-shadow: var(--siu-shadow-sm);
       }
       .siu-btn-send[data-ready='true']:hover {
-        transform: scale(1.04);
-        filter: brightness(1.1);
+        background: var(--siu-primary-hover);
       }
       .siu-btn-send[data-ready='true']:active {
         transform: scale(0.96);
@@ -3278,18 +3354,22 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: 36px;
+        height: 36px;
         padding: 0;
         border: 1px solid var(--siu-danger-bd);
-        border-radius: 6px;
+        border-radius: var(--siu-radius-full);
         background: var(--siu-danger-bg);
         color: var(--siu-danger-fg);
         cursor: pointer;
-        transition: background var(--siu-dur-fast) var(--siu-ease-out);
+        transition: background-color 140ms ease, transform 120ms ease;
       }
       .siu-btn-stop:hover {
-        background: rgba(251, 113, 133, 0.25);
+        background: var(--siu-danger-bg);
+        border-color: var(--siu-danger-fg);
+      }
+      .siu-btn-stop:active {
+        transform: scale(0.96);
       }
       .siu-stop-glyph {
         width: 9px;
@@ -3298,7 +3378,7 @@
         background: currentColor;
       }
       /* =====================================================================
-         Empty state (macOS Apple Intelligence Aura & Quick Cards)
+         Empty state (clean warm breath + natural-wrapping quick-start chips)
          ===================================================================== */
       .siu-empty {
         position: relative;
@@ -3306,37 +3386,21 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: var(--siu-space-3);
+        gap: 12px;
         text-align: center;
         padding: var(--siu-space-8) var(--siu-space-4);
       }
       .siu-empty-aura {
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        width: 380px;
-        height: 260px;
-        border-radius: 50%;
-        background: radial-gradient(
-          circle at 50% 50%,
-          rgba(0, 113, 227, 0.14) 0%,
-          rgba(168, 85, 247, 0.08) 45%,
-          transparent 70%
-        );
-        filter: blur(42px);
-        pointer-events: none;
-        z-index: 0;
+        display: none;
       }
-      /* A bare frame, not a second plate: the app icon already carries its own
-         white squircle and the ambient shadow macOS reserves in the margin. */
+      /* Real SuperIU app icon — sits cleanly without brackets or heavy frame. */
       .siu-empty-icon {
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 88px;
-        height: 88px;
-        margin-bottom: var(--siu-space-1);
+        width: 76px;
+        height: 76px;
+        margin-bottom: 2px;
         position: relative;
         z-index: 1;
         pointer-events: none;
@@ -3347,39 +3411,63 @@
         object-fit: contain;
         -webkit-user-drag: none;
       }
-      /* The plate is white; on the light app layer that is barely 2% off the
-         background. `drop-shadow` follows the icon's own alpha, so it traces
-         the squircle instead of its bounding box — a `box-shadow` would draw a
-         hard rectangle over the transparent margin. */
       [data-color-scheme='light'] .siu-empty-icon img {
-        filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.14)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.08));
+        filter: drop-shadow(0 4px 12px rgba(46, 43, 39, 0.10)) drop-shadow(0 1px 2px rgba(46, 43, 39, 0.06));
       }
       .siu-empty-eyebrow {
-        font-family: var(--siu-font-mono);
-        font-size: var(--siu-text-micro);
-        text-transform: uppercase;
-        letter-spacing: 0.24em;
-        color: var(--siu-accent);
-        font-weight: 600;
-        position: relative;
-        z-index: 1;
+        display: none;
       }
       .siu-empty-title {
-        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
-        font-size: 26px;
+        font-family: var(--siu-font-display);
+        font-size: 24px;
         font-weight: 600;
-        letter-spacing: -0.03em;
+        letter-spacing: -0.025em;
         color: var(--siu-text-primary);
         position: relative;
         z-index: 1;
       }
       .siu-empty-body {
-        max-width: 32rem;
-        font-size: 13.5px;
-        line-height: 22px;
+        max-width: 28rem;
+        font-size: 15.5px;
+        line-height: 1.6;
         color: var(--siu-text-secondary);
         position: relative;
         z-index: 1;
+      }
+      .siu-quick-replies {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        max-width: min(560px, 100%);
+        margin-top: 6px;
+        position: relative;
+        z-index: 1;
+      }
+      .siu-quick-chip {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--siu-chip-bg);
+        border: 1px solid transparent;
+        color: var(--siu-text-secondary);
+        font-size: 14.5px;
+        line-height: 1.4;
+        padding: 8px 16px;
+        min-height: 38px;
+        border-radius: var(--siu-radius-full);
+        text-align: center;
+        max-width: 100%;
+        cursor: pointer;
+        transition: background-color 140ms ease, color 140ms ease,
+          border-color 140ms ease, transform 120ms ease;
+      }
+      .siu-quick-chip:hover {
+        background: var(--siu-chip-hover);
+        color: var(--siu-text-primary);
+      }
+      .siu-quick-chip:active {
+        transform: scale(0.97);
       }
 
       /* =====================================================================
@@ -3412,7 +3500,7 @@
         max-width: 34rem;
         max-height: min(78vh, 640px);
         overflow: hidden;
-        border: 1px solid var(--siu-border-strong);
+        border: none;
         border-radius: var(--siu-radius-xl);
         background: var(--siu-bg-elevated);
         box-shadow: var(--siu-shadow-lg);
@@ -3425,9 +3513,9 @@
         align-items: center;
         gap: var(--siu-space-3);
         flex: none;
-        height: 48px;
-        padding: 0 var(--siu-space-4);
-        border-bottom: 1px solid var(--siu-border);
+        height: 50px;
+        padding: 0 var(--siu-space-5);
+        border-bottom: none;
       }
       .siu-modal-title {
         font-size: var(--siu-text-body);
@@ -3449,9 +3537,9 @@
         justify-content: flex-end;
         gap: var(--siu-space-2);
         flex: none;
-        height: 56px;
+        height: 58px;
         padding: 0 var(--siu-space-5);
-        border-top: 1px solid var(--siu-border);
+        border-top: none;
       }
       .siu-modal-close {
         display: flex;
@@ -3517,7 +3605,7 @@
         width: 100%;
         max-width: 36rem;
         overflow: hidden;
-        border: 1px solid var(--siu-border-strong);
+        border: none;
         border-radius: var(--siu-radius-xl);
         background: var(--siu-bg-elevated);
         box-shadow: var(--siu-shadow-lg);
@@ -3528,7 +3616,7 @@
         gap: var(--siu-space-2);
         height: 48px;
         padding: 0 var(--siu-space-4);
-        border-bottom: 1px solid var(--siu-border);
+        border-bottom: none;
       }
       .siu-palette-input {
         flex: 1;
@@ -3583,42 +3671,44 @@
       }
 
       /* =====================================================================
-         Toast (in-page). Mirrors notifications.js so the two stay coherent.
+         Toast (in-page, top-floating warm pill — matches Duet v3)
          ===================================================================== */
       .siu-toastbar-host {
         position: fixed;
-        bottom: var(--siu-space-6);
+        top: calc(var(--siu-safe-top, 0px) + 66px);
         left: 50%;
         z-index: 60;
-        transform: translateX(-50%);
+        transform: translateX(-50%) translateY(-6px);
         pointer-events: none;
         opacity: 0;
-        transition: opacity var(--siu-dur-slow) var(--siu-ease-out);
+        transition: opacity 220ms ease, transform 240ms var(--siu-ease-out);
       }
       .siu-toastbar-host[data-open='true'] {
         opacity: 1;
+        transform: translateX(-50%) translateY(0);
       }
       .siu-toastbar {
-        padding: var(--siu-space-3) var(--siu-space-4);
+        padding: 10px 18px;
         border: 1px solid var(--siu-border);
-        border-radius: var(--siu-radius-xl);
-        background: var(--siu-bg-elevated);
-        backdrop-filter: blur(24px) saturate(150%);
-        -webkit-backdrop-filter: blur(24px) saturate(150%);
+        border-radius: var(--siu-radius-full);
+        background: var(--siu-primary-bg);
         box-shadow: var(--siu-shadow-lg);
-        color: var(--siu-text-primary);
-        font-family: var(--siu-font-mono);
-        font-size: var(--siu-text-sm);
-        line-height: 17px;
+        color: var(--siu-primary-fg);
+        font-family: var(--siu-font-sans);
+        font-size: 14px;
+        font-weight: 500;
+        line-height: 1.45;
         max-width: min(40rem, calc(100vw - 32px));
       }
       .siu-toastbar[data-kind='error'] {
+        background: var(--siu-bg-elevated);
         border-color: var(--siu-danger-bd);
         color: var(--siu-danger-fg);
       }
       .siu-toastbar[data-kind='ok'] {
-        border-color: var(--siu-success-bd);
-        color: var(--siu-success-fg);
+        background: var(--siu-primary-bg);
+        border-color: transparent;
+        color: var(--siu-primary-fg);
       }
 
       /* =====================================================================
@@ -3788,10 +3878,12 @@
         display: flex;
         flex-direction: column;
         flex: none;
-        gap: 2px;
-        width: 190px;
-        padding: var(--siu-space-3) var(--siu-space-2);
-        border-right: 1px solid var(--siu-border);
+        gap: 3px;
+        width: 196px;
+        margin: 0 0 0 var(--siu-space-4);
+        padding: var(--siu-space-3);
+        border-right: none;
+        border-radius: var(--siu-radius-lg);
         background: var(--siu-bg-inset);
         overflow-y: auto;
       }
@@ -3844,8 +3936,8 @@
       }
       .siu-prefs-head {
         flex: none;
-        padding: var(--siu-space-4) var(--siu-space-5) var(--siu-space-3);
-        border-bottom: 1px solid var(--siu-border);
+        padding: var(--siu-space-4) var(--siu-space-5) var(--siu-space-2);
+        border-bottom: none;
       }
       .siu-prefs-title {
         font-size: var(--siu-text-body);
@@ -4402,17 +4494,17 @@
       }
       .siu-banner-error {
         background: var(--siu-danger-bg);
-        border: 1px solid var(--siu-danger-border);
+        border: none;
         color: var(--siu-danger-fg);
       }
       .siu-banner-success {
         background: var(--siu-success-bg);
-        border: 1px solid var(--siu-success-border);
+        border: none;
         color: var(--siu-success-fg);
       }
       .siu-banner-info {
         background: var(--siu-bg-inset);
-        border: 1px solid var(--siu-border);
+        border: none;
         color: var(--siu-text-secondary);
       }
       .siu-release-notes {
@@ -4420,7 +4512,7 @@
         overflow-y: auto;
         padding: var(--siu-space-3);
         background: var(--siu-bg-inset);
-        border: 1px solid var(--siu-border);
+        border: none;
         border-radius: var(--siu-radius-md);
         font-family: var(--siu-font-mono);
         font-size: var(--siu-text-tiny);
@@ -4434,17 +4526,16 @@
          ===================================================================== */
       .siu-mcp-card {
         border-radius: var(--siu-radius-lg);
-        border: 1px solid var(--siu-border);
+        border: none;
         background: var(--siu-bg-inset);
         padding: var(--siu-space-3) var(--siu-space-4);
         display: flex;
         flex-direction: column;
         gap: var(--siu-space-2);
-        transition: border-color var(--siu-dur-fast) var(--siu-ease-out),
-          background var(--siu-dur-fast) var(--siu-ease-out);
+        transition: background var(--siu-dur-fast) var(--siu-ease-out);
       }
       .siu-mcp-card:hover {
-        border-color: var(--siu-border-strong);
+        background: var(--siu-bg-surface-soft);
       }
       .siu-mcp-transport-badge {
         display: inline-flex;
@@ -4529,7 +4620,9 @@
           height: auto;
           opacity: 1;
           pointer-events: auto;
+          background: var(--siu-bg-panel);
           border-right: 1px solid var(--siu-border);
+          border-radius: 0 24px 24px 0;
           box-shadow: var(--siu-shadow-lg);
           transform: translateX(-100%);
           visibility: hidden;
@@ -4585,7 +4678,12 @@
 
         /* Dynamic viewport + safe areas for the fixed / full-height layers. */
         .siu-menu {
+          top: 0;
+          right: 0;
+          bottom: 0;
+          width: min(var(--siu-menu-w), 100vw);
           height: var(--siu-vvh, 100vh);
+          border-radius: 24px 0 0 24px;
           padding-top: var(--siu-safe-top);
           padding-bottom: var(--siu-safe-bottom);
         }
@@ -4606,7 +4704,8 @@
           max-height: 100%;
         }
         .siu-toastbar-host {
-          bottom: calc(var(--siu-space-4) + var(--siu-safe-bottom));
+          top: calc(var(--siu-safe-top, 0px) + 58px);
+          bottom: auto;
           width: max-content;
           max-width: calc(100vw - 24px);
         }
@@ -5192,7 +5291,10 @@
             </button>
           </div>
 
-          <span class="workspace-brand">SuperIU</span>
+          <span class="workspace-brand-wrap">
+            <img class="workspace-brand-icon" src="/app-icon.png" alt="" aria-hidden="true" draggable="false" />
+            <span class="workspace-brand">SuperIU</span>
+          </span>
           <nav id="workspace-nav" class="no-drag">
             <button data-view="chat" aria-current="page">
               <svg viewBox="0 0 24 24"><path d="M5 18 3 21l1-6a9 9 0 1 1 4 4Z"/></svg>
@@ -5223,6 +5325,27 @@
           </div>
 
           <div class="siu-titlebar-actions">
+            <div
+              id="theme-toggle"
+              class="siu-theme-seg no-drag"
+              role="group"
+              aria-label="切换浅色或深色主题"
+              data-i18n-aria-label="titlebar.theme.aria"
+            >
+              <button type="button" class="siu-theme-opt" data-set-theme="light" aria-pressed="false">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" stroke-linecap="round" />
+                </svg>
+                <span data-i18n="titlebar.theme.light">浅色</span>
+              </button>
+              <button type="button" class="siu-theme-opt" data-set-theme="dark" aria-pressed="false">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span data-i18n="titlebar.theme.dark">暗色</span>
+              </button>
+            </div>
             <button
               id="btn-titlebar-update"
               class="siu-titlebar-update no-drag hidden"
@@ -5643,7 +5766,7 @@
 
         <section class="siu-section">
           <h2 class="siu-section-title mb-2" data-i18n="menu.posture.title">运行姿态</h2>
-          <div id="posture-badge" class="inline-flex items-center gap-2 rounded-lg border border-accent-border bg-accent-weak px-3 py-1.5 text-[12px] font-medium text-accent-text">
+          <div id="posture-badge" class="inline-flex items-center gap-2 rounded-full bg-accent-weak px-3 py-1.5 text-[12px] font-medium text-accent-text">
             <span class="h-1.5 w-1.5 rounded-full bg-accent-text"></span>
             <span id="posture-label" data-i18n="posture.pragmatic">务实严谨</span>
           </div>
@@ -8092,6 +8215,10 @@
         '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9">' +
         '<path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+      const APPROVAL_CHECK_GLYPH =
+        '<svg class="siu-approval-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M5 12.5 10 17.5 19 7.5"/></svg>';
+
       const CLOCK_GLYPH =
         '<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">' +
         '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2" stroke-linecap="round"/></svg>';
@@ -8130,9 +8257,28 @@
         iconBox.appendChild(iconImg);
         wrap.appendChild(iconBox);
 
-        wrap.appendChild(el('div', 'siu-empty-eyebrow', tr('empty.eyebrow')));
         wrap.appendChild(el('h2', 'siu-empty-title', tr('empty.title')));
         wrap.appendChild(el('p', 'siu-empty-body', tr('empty.body')));
+
+        const quickWrap = el('div', 'siu-quick-replies');
+        quickWrap.setAttribute('role', 'group');
+        quickWrap.setAttribute('aria-label', tr('empty.quick.aria'));
+        const quickPrompts = [
+          tr('empty.quick.1'),
+          tr('empty.quick.2'),
+          tr('empty.quick.3')
+        ];
+        for (const text of quickPrompts) {
+          const chip = el('button', 'siu-quick-chip', text);
+          chip.type = 'button';
+          chip.addEventListener('click', () => {
+            promptInput.value = text;
+            autosize();
+            promptInput.focus();
+          });
+          quickWrap.appendChild(chip);
+        }
+        wrap.appendChild(quickWrap);
 
         transcript.appendChild(wrap);
       }
@@ -8685,6 +8831,7 @@
           reject.disabled = true;
           card.dataset.state = approved ? 'approved' : 'rejected';
           if (approved) {
+            icon.innerHTML = APPROVAL_CHECK_GLYPH;
             setNote(remember === 'session' ? tr('approval.approvedSession') : tr('approval.approved'), 'ok');
           } else {
             setNote(tr('approval.rejected'), 'error');
@@ -10261,6 +10408,11 @@
         $('conversation-title').hidden = Boolean(displayed.isMain);
         renderStatus(status);
         renderMessages(messages || []);
+        if (previous && previous !== displayed.sessionId) {
+          transcript.classList.remove('siu-duet-fade');
+          void transcript.offsetWidth;
+          transcript.classList.add('siu-duet-fade');
+        }
         restorePendingQueue();
         if (previous) void drainPendingQueue();
       }
@@ -14970,7 +15122,18 @@
        * value for the common case, and re-assigning the attribute would still
        * emit a mutation record (a needless style recalculation on every boot).
        */
+      function syncThemeToggle(scheme) {
+        const toggle = $('theme-toggle');
+        if (!toggle) return;
+        for (const btn of toggle.querySelectorAll('[data-set-theme]')) {
+          const active = btn.dataset.setTheme === scheme;
+          btn.setAttribute('aria-pressed', String(active));
+          btn.classList.toggle('is-active', active);
+        }
+      }
+
       function applyColorScheme(scheme) {
+        syncThemeToggle(scheme);
         if (document.documentElement.dataset.colorScheme === scheme) return;
         document.documentElement.dataset.colorScheme = scheme;
       }
@@ -15123,9 +15286,8 @@
       // Appearance applies the moment it is chosen, exactly like the language
       // select: the hint says so, and deferring to Save would leave the painted
       // scheme disagreeing with the settings file until the user pressed it.
-      $('set-theme').addEventListener('change', async (event) => {
+      async function persistThemePreference(next) {
         const previous = state.theme;
-        const next = event.target.value;
         applyTheme(next);
         try {
           const view = await postJson('/api/settings', { theme: next });
@@ -15136,6 +15298,19 @@
           applyTheme(previous);
           toast(err.message, 'error');
         }
+      }
+
+      $('set-theme').addEventListener('change', (event) => {
+        void persistThemePreference(event.target.value);
+      });
+
+      $('theme-toggle')?.addEventListener('click', (event) => {
+        const btn = event.target.closest('[data-set-theme]');
+        if (!btn) return;
+        const next = btn.dataset.setTheme;
+        if (next !== 'light' && next !== 'dark') return;
+        if (effectiveScheme(state.theme) === next && state.theme === next) return;
+        void persistThemePreference(next);
       });
 
       // =======================================================================

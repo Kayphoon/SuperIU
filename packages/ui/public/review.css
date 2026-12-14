@@ -30,21 +30,21 @@
   --rv-danger: var(--siu-danger-fg, #fb7185);
   --rv-danger-bg: var(--siu-danger-bg, rgba(251, 113, 133, 0.14));
   --rv-danger-bd: var(--siu-danger-bd, rgba(251, 113, 133, 0.34));
-  --rv-danger-solid: #e11d48;
-  --rv-danger-solid-hover: #be123c;
+  --rv-danger-solid: #b8564c;
+  --rv-danger-solid-hover: #a1473e;
 
-  --rv-add-bg: rgba(52, 211, 153, 0.13);
-  --rv-add-fg: #6ee7b7;
-  --rv-del-bg: rgba(251, 113, 133, 0.14);
-  --rv-del-fg: #fda4af;
-  --rv-hunk-bg: rgba(10, 132, 255, 0.13);
-  --rv-hunk-fg: #7dd3fc;
+  --rv-add-bg: rgba(140, 203, 166, 0.13);
+  --rv-add-fg: #8ccba6;
+  --rv-del-bg: rgba(224, 154, 148, 0.13);
+  --rv-del-fg: #e09a94;
+  --rv-hunk-bg: rgba(122, 162, 227, 0.13);
+  --rv-hunk-fg: #90b4ea;
 
   --rv-card-bg: var(--rv-elevated);
-  --rv-stage-bg: rgba(255, 255, 255, 0.025);
-  --rv-input-bg: var(--rv-bg);
-  --rv-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--rv-border);
-  --rv-scrim: rgba(0, 0, 0, 0.56);
+  --rv-stage-bg: var(--siu-bg-surface-soft, #23211e);
+  --rv-input-bg: var(--siu-bg-surface-soft, #23211e);
+  --rv-shadow-card: var(--siu-shadow-sm, 0 2px 6px rgba(0, 0, 0, 0.16));
+  --rv-scrim: var(--siu-bg-scrim, rgba(14, 13, 12, 0.56));
   --rv-pad: clamp(18px, 2.4vw, 40px);
   --rv-font-mono: var(
     --siu-font-mono,
@@ -70,25 +70,28 @@
   font-size: 15px;
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
+  transition: background-color 240ms ease, color 240ms ease, border-color 240ms ease;
 }
 
 [data-color-scheme='light'] #review-view {
-  --rv-elevated: var(--siu-bg-elevated, #ffffff);
-  --rv-surface: rgba(0, 0, 0, 0.03);
-  --rv-hover: rgba(0, 0, 0, 0.05);
-  --rv-active: rgba(0, 0, 0, 0.08);
-  --rv-ink-inverse: #ffffff;
-  --rv-add-bg: #e9f9ef;
-  --rv-add-fg: #126846;
-  --rv-del-bg: #fff1f1;
-  --rv-del-fg: #a33041;
-  --rv-hunk-bg: #eff6ff;
-  --rv-hunk-fg: #1d4ed8;
-  --rv-card-bg: #ffffff;
-  --rv-stage-bg: #f6f8fa;
-  --rv-input-bg: #ffffff;
-  --rv-shadow-card: 0 2px 6px rgba(20, 30, 50, 0.08), 0 1px 2px rgba(20, 30, 50, 0.04);
-  --rv-scrim: rgba(25, 37, 57, 0.32);
+  --rv-elevated: var(--siu-bg-panel, #faf8f4);
+  --rv-surface: rgba(46, 43, 39, 0.035);
+  --rv-hover: rgba(46, 43, 39, 0.045);
+  --rv-active: rgba(46, 43, 39, 0.075);
+  --rv-ink-inverse: var(--siu-primary-fg, #f7f4ee);
+  --rv-danger-solid: #9e4239;
+  --rv-danger-solid-hover: #883730;
+  --rv-add-bg: rgba(52, 124, 89, 0.09);
+  --rv-add-fg: #347c59;
+  --rv-del-bg: rgba(158, 66, 57, 0.09);
+  --rv-del-fg: #9e4239;
+  --rv-hunk-bg: rgba(67, 109, 196, 0.10);
+  --rv-hunk-fg: #436dc4;
+  --rv-card-bg: var(--siu-bg-panel, #faf8f4);
+  --rv-stage-bg: var(--siu-bg-surface-soft, #f5f1ea);
+  --rv-input-bg: var(--siu-bg-panel, #faf8f4);
+  --rv-shadow-card: var(--siu-shadow-sm, 0 1px 3px rgba(46, 43, 39, 0.04));
+  --rv-scrim: var(--siu-bg-scrim, rgba(34, 31, 27, 0.30));
 }
 
 #review-view:not([hidden]) {
@@ -134,9 +137,11 @@
   background: none;
   border: 1px solid transparent;
   cursor: pointer;
-  border-radius: 8px;
-  padding: 7px 11px;
+  border-radius: 999px;
+  padding: 7px 14px;
   line-height: 1.4;
+  transition: background-color 140ms ease, border-color 140ms ease,
+    color 140ms ease, transform 120ms ease;
 }
 
 #review-view button:disabled {
@@ -145,7 +150,7 @@
 }
 
 #review-view button:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: scale(0.97);
 }
 
 #review-view button:focus-visible,
@@ -227,33 +232,37 @@
 
 /* ── Buttons & tags ───────────────────────────────────────────────────── */
 #review-view .rv-btn-line {
-  border-color: var(--rv-border-strong);
-  background: var(--rv-card-bg);
+  border-color: transparent;
+  background: var(--siu-chip-bg, var(--rv-card-bg));
   color: var(--rv-ink);
 }
 
+#review-view .rv-btn-line:hover:not(:disabled) {
+  background: var(--siu-chip-hover, var(--rv-hover));
+}
+
 #review-view .rv-btn-primary {
-  background: var(--rv-ink);
-  color: var(--rv-ink-inverse);
-  border-color: var(--rv-ink);
+  background: var(--siu-primary-bg, var(--rv-ink));
+  color: var(--siu-primary-fg, var(--rv-ink-inverse));
+  border-color: transparent;
 }
 
 #review-view .rv-btn-danger {
   background: var(--rv-danger-solid);
-  color: #ffffff;
-  border-color: var(--rv-danger-solid);
+  color: #f7f4ee;
+  border-color: transparent;
 }
 
 #review-view .rv-btn-accent {
   background: var(--rv-blue);
-  color: #ffffff;
-  border-color: var(--rv-blue);
+  color: #f7f4ee;
+  border-color: transparent;
 }
 
 #review-view .rv-act {
   min-height: 44px;
-  padding: 9px 18px;
-  border-radius: 9px;
+  padding: 9px 20px;
+  border-radius: 999px;
   font-size: 15px;
   font-weight: 560;
   white-space: nowrap;
@@ -274,11 +283,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border-radius: 6px;
+  border-radius: 999px;
   background: var(--rv-surface);
-  border: 1px solid var(--rv-border);
+  border: none;
   color: var(--rv-ink-2);
-  padding: 2px 8px;
+  padding: 2px 9px;
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
@@ -287,25 +296,21 @@
 #review-view .rv-tag.rv-good {
   color: var(--rv-good);
   background: var(--rv-good-bg);
-  border-color: var(--rv-good-bd);
 }
 
 #review-view .rv-tag.rv-bad {
   color: var(--rv-bad);
   background: var(--rv-bad-bg);
-  border-color: var(--rv-bad-bd);
 }
 
 #review-view .rv-tag.rv-danger {
   color: var(--rv-danger);
   background: var(--rv-danger-bg);
-  border-color: var(--rv-danger-bd);
 }
 
 #review-view .rv-tag.rv-blue {
   color: var(--rv-blue);
   background: var(--rv-blue-weak);
-  border-color: var(--rv-blue-bd);
 }
 
 /* ── Main two-pane desk ───────────────────────────────────────────────── */
@@ -323,9 +328,9 @@
 #review-view .rv-aside {
   display: flex;
   flex-direction: column;
-  background: var(--rv-bg);
-  border-right: 1px solid var(--rv-border);
-  padding: 12px 13px;
+  background: var(--siu-bg-inset, var(--rv-bg));
+  border-right: none;
+  padding: 14px 13px;
   gap: 3px;
   overflow-y: auto;
   min-height: 0;
@@ -337,7 +342,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 4px 6px 10px;
-  border-bottom: 1px solid var(--rv-border);
+  border-bottom: none;
   margin-bottom: 6px;
   font-size: 16px;
   font-weight: 650;
@@ -371,9 +376,9 @@
 }
 
 #review-view .rv-section.rv-inbox {
-  border-top: 1px solid var(--rv-border);
-  padding-top: 14px;
-  margin-top: 10px;
+  border-top: none;
+  padding-top: 12px;
+  margin-top: 14px;
   font-size: 15px;
   font-weight: 620;
   color: var(--rv-ink);
@@ -511,7 +516,7 @@
 #review-view .rv-foot {
   margin-top: auto;
   padding-top: 12px;
-  border-top: 1px solid var(--rv-border);
+  border-top: none;
   font-size: 13px;
   color: var(--rv-muted);
   display: flex;
@@ -567,8 +572,8 @@
 #review-view .rv-toolbar {
   flex: none;
   min-height: 54px;
-  border-bottom: 1px solid var(--rv-border);
-  padding: 6px var(--rv-pad);
+  border-bottom: none;
+  padding: 8px var(--rv-pad) 4px;
   font-size: 14.5px;
   background: var(--rv-panel);
 }
@@ -632,26 +637,23 @@
 }
 
 #review-view .rv-notice {
-  border: 1px solid var(--rv-border-strong);
+  border: none;
   background: var(--rv-bg);
-  padding: 10px 14px;
-  border-radius: 10px;
+  padding: 12px 16px;
+  border-radius: 18px;
   font-size: 14px;
   overflow-wrap: anywhere;
 }
 
 #review-view .rv-notice.rv-notice-warn {
-  border-color: var(--rv-bad-bd);
   background: var(--rv-bad-bg);
 }
 
 #review-view .rv-notice.rv-notice-error {
-  border-color: var(--rv-danger-bd);
   background: var(--rv-danger-bg);
 }
 
 #review-view .rv-notice.rv-notice-good {
-  border-color: var(--rv-good-bd);
   background: var(--rv-good-bg);
 }
 
@@ -860,7 +862,8 @@
   top: 54%;
   transform: translate(-50%, -50%);
   background: var(--rv-card-bg);
-  border: 1px solid var(--rv-border-strong);
+  border: none;
+  box-shadow: var(--rv-shadow-card);
   color: var(--rv-muted);
   width: 30px;
   height: 30px;
@@ -983,7 +986,7 @@
 
 #review-view .rv-panel {
   border: 1px solid var(--rv-border);
-  border-radius: 12px;
+  border-radius: 18px;
   overflow: hidden;
   background: var(--rv-card-bg);
 }
@@ -1255,9 +1258,9 @@
 #review-view .rv-formbox textarea {
   resize: vertical;
   width: 100%;
-  border: 1px solid var(--rv-border-strong);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border: none;
+  border-radius: 16px;
+  padding: 11px 14px;
   margin: 0 0 10px;
   min-height: 76px;
   display: block;
@@ -1268,7 +1271,8 @@
 }
 
 #review-view .rv-formbox textarea:focus {
-  border-color: var(--rv-blue);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--siu-focus-ring);
 }
 
 #review-view .rv-formbox .rv-form-btns {
