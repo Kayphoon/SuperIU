@@ -14,6 +14,20 @@ SuperIU 的重要变更均记录于此。每个版本小节必须同时包含中
 
 - No new changes yet; the rolling `latest` channel currently ships the most recent tagged release.
 
+## v0.2.84 (2026-12-14)
+
+### 中文
+
+- 落地 SuperIU × Duet 界面视觉与双主题体系：采用暖燕麦浅色与暖炭暗色双色阶，并在顶栏新增「浅色 / 暗色」分段切换按钮，实时同步设置面板、本地存储与桌面端窗口外观。
+- 升级全站为浮动圆角岛与无勾线纯色阶过渡布局，去掉生硬描边与直切分隔线，统一主对话、右侧「更多」抽屉、设置弹窗、任务编排、变更审阅、本地预览与桌面首次启动引导的视觉语言。
+- 还原真实 `app-icon.png` 应用图标、精简空态文案并新增中英双语快捷回复（移动端自然换行），补齐主题切换、卡片入场、视图与会话交叉淡入、运行态呼吸光环、审批勾选绘制与轻触回弹等交互动效并兼容 `prefers-reduced-motion`。
+
+### English
+
+- Landed the SuperIU × Duet visual refresh and dual-theme palette with warm oatmeal light and warm charcoal dark tonal tiers, adding a topbar Light / Dark segmented switch synced across settings, local storage, and the desktop shell.
+- Upgraded the Web and Desktop UI to a floating rounded-island layout with borderless tonal transitions, unifying the chat workspace, More drawer, Settings modal, Agents orchestration, Change Review, local preview, and desktop onboarding without harsh strokes or straight divider lines.
+- Restored the authentic `app-icon.png` mark, streamlined empty-state copy with bilingual quick-start chips that wrap naturally on mobile, and added interaction motion choreography (theme fades, spring entry, view/session cross-fades, live status halo rings, approval checkmark draw, and tactile press feedback) honoring `prefers-reduced-motion`.
+
 ## v0.2.83 (2026-12-13)
 
 ### 中文

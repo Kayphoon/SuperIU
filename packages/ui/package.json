@@ -1,6 +1,6 @@
 {
   "name": "@agent/ui",
-  "version": "0.2.83",
+  "version": "0.2.84",
   "license": "MIT",
   "type": "module",
   "main": "./dist/server.js",
