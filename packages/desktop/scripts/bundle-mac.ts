@@ -301,9 +301,9 @@ type Placements = Map<string, PackageRef>;
  * A dependency is hoisted to the bundle root when nothing else occupies the
  * name, and nested under the *requiring* package when a different version is
  * already there. That is the layout Node's resolver expects, so no package is
- * ever handed a version it did not ask for. This closure has exactly one such
- * conflict — `path-key@3` for cross-spawn vs `path-key@4` for npm-run-path —
- * which is precisely what a flat copy would silently break.
+ * ever handed a version it did not ask for. This closure has such
+ * conflicts — `path-key@3` for cross-spawn vs `path-key@4` for npm-run-path is
+ * one — which is precisely what a flat copy would silently break.
  */
 function materialize(
   name: string,
