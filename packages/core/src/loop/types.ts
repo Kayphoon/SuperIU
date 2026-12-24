@@ -1,3 +1,4 @@
+import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { CoreMessage } from 'ai';
 import type { ToolCallItem } from '../context/types.js';
 import type { MessageAttachment } from '../session/types.js';
@@ -5,9 +6,15 @@ import type { PermissionGate } from '../review/types.js';
 import type { ModelRoute } from '../model/router.js';
 import type { BrowserDriver } from '../tools/browser.js';
 
+/**
+ * A message handed to a model step. `providerMessage` on an assistant turn is the
+ * reply as the provider gave it, replayed in place of `content` when present.
+ */
+export type StepMessage = CoreMessage & { providerMessage?: AssistantMessage };
+
 export interface StepCallParams {
   system: string;
-  messages: CoreMessage[];
+  messages: StepMessage[];
   tools?: Record<string, unknown>;
   signal?: AbortSignal;
   onChunk?: (chunk: string) => void;
@@ -34,6 +41,11 @@ export interface StepExecutionResult {
   toolCalls: ToolCallItem[];
   finishReason?: string;
   usage?: StepUsage;
+  /**
+   * The provider's own reply, set when it holds something `text` and `toolCalls`
+   * do not: thinking blocks and the signatures that let the model continue them.
+   */
+  providerMessage?: AssistantMessage;
 }
 
 export interface StepModelCaller {

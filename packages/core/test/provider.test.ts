@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   resolveProviderType,
   supportsReasoningEffort,
@@ -6,7 +6,7 @@ import {
 } from '../src/model/router.js';
 import { AgentRunner } from '../src/runner.js';
 
-describe('Multi-provider routing and AI SDK integration', () => {
+describe('Multi-provider routing and pi-ai integration', () => {
   describe('resolveProviderType', () => {
     it('resolves explicit anthropic provider', () => {
       const route: ModelRoute = { model: 'claude-3-5-sonnet-20241022', provider: 'anthropic' };
@@ -118,41 +118,49 @@ describe('Multi-provider routing and AI SDK integration', () => {
     });
   });
 
-  describe('AgentRunner.createLanguageModel', () => {
-    it('creates Anthropic LanguageModelV1 with anthropic.messages provider', () => {
-      const model = AgentRunner.createLanguageModel(
-        { model: 'claude-3-5-sonnet-20241022', provider: 'anthropic' },
-        { apiKey: 'sk-ant-test' }
-      );
-      expect(model.provider).toBe('anthropic.messages');
-      expect(model.modelId).toBe('claude-3-5-sonnet-20241022');
+  describe('AgentRunner.createModel', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    const create = (route: ModelRoute, baseURL?: string) =>
+      AgentRunner.createModel(route, { apiKey: 'default-key', baseURL });
+
+    it('resolves each provider type to its API and official endpoint', () => {
+      vi.stubEnv('ANTHROPIC_API_KEY', undefined);
+      vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
+      vi.stubEnv('GEMINI_API_KEY', undefined);
+      vi.stubEnv('GOOGLE_GENERATIVE_AI_API_KEY', undefined);
+      vi.stubEnv('GOOGLE_BASE_URL', undefined);
+      const cases = [
+        ['anthropic', 'claude-sonnet-4-5', 'anthropic-messages', 'https://api.anthropic.com'],
+        ['google', 'gemini-2.5-flash', 'google-generative-ai', 'https://generativelanguage.googleapis.com/v1beta'],
+        ['openai', 'gpt-4o', 'openai-completions', 'https://api.openai.com/v1'],
+        ['responses', 'gpt-4o', 'openai-responses', 'https://api.openai.com/v1']
+      ];
+      for (const [provider, id, api, baseUrl] of cases) {
+        const target = create({ provider, model: id });
+        expect(target.model).toMatchObject({ id, api, baseUrl });
+        expect(target.apiKey).toBe('default-key');
+      }
     });
 
-    it('creates Google LanguageModelV1 with google.generative-ai provider', () => {
-      const model = AgentRunner.createLanguageModel(
-        { model: 'gemini-2.5-flash', provider: 'google' },
-        { apiKey: 'test-google-key' }
+    it('prefers the key and endpoint a route names', () => {
+      const target = create(
+        { provider: 'openai', model: 'm', apiKey: 'route-key', baseURL: 'https://relay.example/v1/' },
+        'https://default.example/v1'
       );
-      expect(model.provider).toBe('google.generative-ai');
-      expect(model.modelId).toBe('gemini-2.5-flash');
+      expect(target.apiKey).toBe('route-key');
+      expect(target.model).toMatchObject({
+        baseUrl: 'https://relay.example/v1',
+        provider: 'relay.example'
+      });
     });
 
-    it('creates OpenAI LanguageModelV1 with openai.chat provider', () => {
-      const model = AgentRunner.createLanguageModel(
-        { model: 'gpt-4o', provider: 'openai' },
-        { apiKey: 'sk-openai-test' }
-      );
-      expect(model.provider).toBe('openai.chat');
-      expect(model.modelId).toBe('gpt-4o');
-    });
-
-    it('creates OpenAI LanguageModelV1 with openai.responses provider', () => {
-      const model = AgentRunner.createLanguageModel(
-        { model: 'gpt-4o', provider: 'responses' },
-        { apiKey: 'sk-openai-test' }
-      );
-      expect(model.provider).toBe('openai.responses');
-      expect(model.modelId).toBe('gpt-4o');
+    it('accepts an Anthropic endpoint with or without its /v1', () => {
+      for (const baseURL of ['https://relay.example/v1', 'https://relay.example/v1/', 'https://relay.example']) {
+        expect(create({ provider: 'anthropic', model: 'c', baseURL }).model.baseUrl).toBe(
+          'https://relay.example'
+        );
+      }
     });
   });
 });

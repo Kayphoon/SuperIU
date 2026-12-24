@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AiSdkStepAdapter, FeatureEngine, type StepCallParams } from '@agent/core';
+import { PiStepAdapter, FeatureEngine, type StepCallParams } from '@agent/core';
 import { startServer, type ServerHandle } from '../src/server.js';
 
 let cwd: string;
@@ -58,7 +58,7 @@ it('grow keeps the same Lead history, invalidates old cards and lands one tested
   const parked = new Promise<void>(resolve => { release = resolve; });
   const rounds: number[] = [];
   const steps: string[] = [];
-  vi.spyOn(AiSdkStepAdapter.prototype, 'callStep').mockImplementation(async params => {
+  vi.spyOn(PiStepAdapter.prototype, 'callStep').mockImplementation(async params => {
     const { task, requests } = brief(params);
     if (!task) {
       rounds.push(params.messages.filter(m => m.role === 'assistant').length);
@@ -116,7 +116,7 @@ it('runs independent work together, honours dependency and stage boundaries, and
   const parked = new Promise<void>(resolve => { release = resolve; });
   const steps: string[] = [];
   const feedback: string[] = [];
-  vi.spyOn(AiSdkStepAdapter.prototype, 'callStep').mockImplementation(async params => {
+  vi.spyOn(PiStepAdapter.prototype, 'callStep').mockImplementation(async params => {
     const { task, repair } = brief(params);
     if (repair) {
       feedback.push(repair);
@@ -150,7 +150,7 @@ it('runs independent work together, honours dependency and stage boundaries, and
 });
 
 it('returns read-only findings to the Lead before replacing pending stages and dispatching workers', async () => {
-  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep');
+  const spy = vi.spyOn(PiStepAdapter.prototype, 'callStep');
   spy.mockResolvedValueOnce(reply({ stages: [{ ...stage('inspect'), kind: 'explore' }, stage('obsolete')] }))
     .mockResolvedValueOnce(reply({ read: ['sum.test.js'] }))
     .mockResolvedValueOnce(reply({ findings: 'Only .cjs files are checked', files: [{ path: 'ignored', content: 'ignored' }] }))
@@ -167,7 +167,7 @@ it('returns read-only findings to the Lead before replacing pending stages and d
 });
 
 it('cancels a busy worker without disturbing the conversation or accepting a late result', async () => {
-  vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+  vi.spyOn(PiStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [stage('wait')] }))
     .mockImplementationOnce(({ signal }) => new Promise(resolve => {
       signal!.addEventListener('abort', () => resolve(file('late.cjs')));
@@ -185,7 +185,7 @@ it('cancels a busy worker without disturbing the conversation or accepting a lat
 it('accepts only the first cancellation while a worker is winding down', async () => {
   let stopped!: () => void;
   const abort = new Promise<void>(resolve => { stopped = resolve; });
-  const caller = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+  const caller = vi.spyOn(PiStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [stage('wait')] }))
     .mockImplementationOnce(async ({ signal }) => {
       signal!.addEventListener('abort', stopped);
@@ -205,7 +205,7 @@ it('accepts only the first cancellation while a worker is winding down', async (
 });
 
 it('resumes only the unfinished task before planning queued additions, without waiting for a client', async () => {
-  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+  const spy = vi.spyOn(PiStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [{ name: 'both', todos: [
       { key: 'first', goal: 'first' }, { key: 'later', goal: 'later', dependsOn: ['first'] }
     ] }] }))
@@ -237,7 +237,7 @@ it('resumes only the unfinished task before planning queued additions, without w
 });
 
 it('retains a rejection and the Lead history across an interrupted planning round', async () => {
-  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+  const spy = vi.spyOn(PiStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [stage('first')] }))
     .mockResolvedValueOnce(file('first.cjs'))
     .mockImplementationOnce(() => new Promise(() => {}))
@@ -262,7 +262,7 @@ it('retains a rejection and the Lead history across an interrupted planning roun
 });
 
 it('blocks a second owner and requires a matching checkout, candidate and check command to resume', async () => {
-  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+  const spy = vi.spyOn(PiStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [stage('first'), stage('later')] }))
     .mockResolvedValueOnce(file('src/first.cjs'))
     .mockImplementationOnce(() => new Promise(() => {}))
@@ -317,7 +317,7 @@ it('requires host opt-in, filters the check environment and cancels a running ch
   vi.stubEnv('FEATURE_TEST_SECRET', 'host only');
   vi.stubEnv('SUPERIU_FEATURE_CHECK', 'node check.cjs');
   const marker = join(cwd, 'started');
-  vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+  vi.spyOn(PiStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [stage('check')] }))
     .mockResolvedValueOnce(file('check.cjs', `
       require('node:fs').writeFileSync(${JSON.stringify(marker)}, process.env.FEATURE_TEST_SECRET || 'filtered');
@@ -334,7 +334,7 @@ it('requires host opt-in, filters the check environment and cancels a running ch
 it('limits fan-out to three and refills a slot before the slowest task finishes', async () => {
   const started: string[] = [];
   const finish = new Map<string, () => void>();
-  vi.spyOn(AiSdkStepAdapter.prototype, 'callStep').mockImplementation(async params => {
+  vi.spyOn(PiStepAdapter.prototype, 'callStep').mockImplementation(async params => {
     const { task } = brief(params);
     if (!task) return reply({ stages: [{ name: 'batch', todos: ['a','b','c','d'].map(key => ({ key, goal: key })) }] });
     started.push(task.key);
@@ -355,7 +355,7 @@ it('limits fan-out to three and refills a slot before the slowest task finishes'
 });
 
 it('does not let a restarted parallel worker overwrite a completed sibling', async () => {
-  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep')
+  const spy = vi.spyOn(PiStepAdapter.prototype, 'callStep')
     .mockResolvedValueOnce(reply({ stages: [{ name: 'parallel', todos: [
       { key: 'a', goal: 'a' }, { key: 'b', goal: 'b' }
     ] }] }))
@@ -373,7 +373,7 @@ it('does not let a restarted parallel worker overwrite a completed sibling', asy
 });
 
 it('fails closed for cycles, escaped paths and overlapping workers', async () => {
-  const spy = vi.spyOn(AiSdkStepAdapter.prototype, 'callStep');
+  const spy = vi.spyOn(PiStepAdapter.prototype, 'callStep');
   for (const [path, error] of [['cycle', 'Dependency cycle'], ['../escape', 'Unsafe'], ['same', 'overlapping']]) {
     spy.mockImplementation(async p => brief(p).task ? file(path) : reply({ stages: [{ name: 'bad', todos: [
       { key: 'a', goal: 'first', dependsOn: path === 'cycle' ? ['b'] : [] },

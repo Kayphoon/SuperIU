@@ -1,3 +1,4 @@
+import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { ToolCallItem, ToolResultItem } from '../context/types.js';
 
 /** Current on-disk session protocol version (aligned with omp). */
@@ -49,6 +50,13 @@ export interface PersistedMessage {
   toolCalls?: ToolCallItem[];
   toolResults?: ToolResultItem[];
   attachments?: MessageAttachment[];
+  /**
+   * An assistant reply as pi-ai returned it, kept when it carries thinking or
+   * signatures so the next step can send them back unchanged. Absent on replies
+   * without either and on sessions written before it existed; `content` and
+   * `toolCalls` stay the source for everything that displays or searches a turn.
+   */
+  providerMessage?: AssistantMessage;
   createdAt: number;
 }
 

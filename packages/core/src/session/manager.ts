@@ -32,6 +32,7 @@ export interface SessionAppendMessage {
   toolCalls?: ContextMessage['toolCalls'];
   toolResults?: ContextMessage['toolResults'];
   attachments?: ContextMessage['attachments'];
+  providerMessage?: ContextMessage['providerMessage'];
   id?: string;
   createdAt?: number;
 }
@@ -296,6 +297,7 @@ export class SessionManager {
           toolCalls: message.toolCalls,
           toolResults: message.toolResults,
           attachments: message.attachments,
+          providerMessage: message.providerMessage,
           createdAt: message.createdAt ?? Date.now()
         }
       },
@@ -385,6 +387,7 @@ export class SessionManager {
       toolCalls: entry.message.toolCalls,
       toolResults: entry.message.toolResults,
       attachments: entry.message.attachments,
+      providerMessage: entry.message.providerMessage,
       createdAt: entry.message.createdAt
     };
   }

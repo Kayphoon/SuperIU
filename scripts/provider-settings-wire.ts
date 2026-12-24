@@ -1365,9 +1365,8 @@ async function runWireTests() {
       // never had the parameter to begin with.
       //
       // o-series requests carry their budget as `max_completion_tokens`, not
-      // `max_tokens`: `@ai-sdk/openai` renames the field for reasoning models
-      // (`isReasoningModel` matches `o*`/`gpt-5*`, and its arg builder moves
-      // `max_tokens` onto `max_completion_tokens`), so the scaled number is
+      // `max_tokens`: `createPiModel` picks the field for OpenAI's reasoning
+      // families, which reject `max_tokens`, so the scaled number is
       // observable there and asserting on `max_tokens` would fail on a correct
       // build. The values are the router's own 2048 / 8192 ladder.
       await postJson(`${handle.url}/api/settings`, {

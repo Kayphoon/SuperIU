@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import type { CoreMessage, CoreAssistantMessage, CoreToolMessage, CoreUserMessage, CoreSystemMessage } from 'ai';
 import type { SessionManager } from '../session/manager.js';
+import type { StepMessage } from '../loop/types.js';
 import type { ContextMessage, AssembledContext, ToolCallItem, ToolResultItem } from './types.js';
 import { SystemPromptBuilder } from './builder.js';
 import { ContextCompactor } from './compactor.js';
@@ -46,7 +47,7 @@ export class ContextAssembler {
    */
   public async assemble(
     options: AssembleOptions = {}
-  ): Promise<AssembledContext & { coreMessages: CoreMessage[] }> {
+  ): Promise<AssembledContext & { coreMessages: StepMessage[] }> {
     const workstation = this.promptBuilder.workstationInfo();
     const basePrompt = await this.promptBuilder.build();
     const posture = this.getPostureModifier?.() ?? '';
@@ -69,8 +70,8 @@ export class ContextAssembler {
     };
   }
 
-  public toCoreMessages(messages: ContextMessage[]): CoreMessage[] {
-    const coreMessages: CoreMessage[] = [];
+  public toCoreMessages(messages: ContextMessage[]): StepMessage[] {
+    const coreMessages: StepMessage[] = [];
 
     for (const msg of messages) {
       if (msg.role === 'user') {
@@ -134,6 +135,7 @@ export class ContextAssembler {
           } as CoreUserMessage);
         }
       } else if (msg.role === 'assistant') {
+        const replay = this.replayFields(msg);
         if (msg.toolCalls && msg.toolCalls.length > 0) {
           const parts: Array<
             | { type: 'text'; text: string }
@@ -155,12 +157,14 @@ export class ContextAssembler {
 
           coreMessages.push({
             role: 'assistant',
-            content: parts
+            content: parts,
+            ...replay
           } as CoreAssistantMessage);
         } else {
           coreMessages.push({
             role: 'assistant',
-            content: msg.content ?? ''
+            content: msg.content ?? '',
+            ...replay
           } as CoreAssistantMessage);
         }
       } else if (msg.role === 'tool') {
@@ -185,6 +189,23 @@ export class ContextAssembler {
     }
 
     return coreMessages;
+  }
+
+  /**
+   * The provider's own reply for a turn that has one, without the tool calls the
+   * session dropped because they never got a result.
+   */
+  private replayFields(msg: ContextMessage): Pick<StepMessage, 'providerMessage'> {
+    if (!msg.providerMessage) return {};
+    const settled = new Set(msg.toolCalls?.map((call) => call.id));
+    return {
+      providerMessage: {
+        ...msg.providerMessage,
+        content: msg.providerMessage.content.filter(
+          (block) => block.type !== 'toolCall' || settled.has(block.id)
+        )
+      }
+    };
   }
 
   public fromCoreMessage(msg: CoreMessage): Omit<ContextMessage, 'id' | 'createdAt'> {

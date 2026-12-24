@@ -1,7 +1,3 @@
-import { createOpenAI } from '@ai-sdk/openai';
-import { createAnthropic } from '@ai-sdk/anthropic';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import type { LanguageModelV1 } from 'ai';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -15,7 +11,7 @@ import type { WorkstationInfo } from './context/types.js';
 import { createTools, type BrowserDriver } from './tools/index.js';
 import { ContextAssembler } from './context/index.js';
 import { AgentLoopEngine, type ToolDefinition } from './loop/engine.js';
-import { AiSdkStepAdapter } from './loop/adapter.js';
+import { PiStepAdapter } from './loop/adapter.js';
 import { McpManager, DEFAULT_MCP_CONFIG_PATH, type McpManagerOptions } from './mcp/manager.js';
 import {
   createSubagentTool,
@@ -51,6 +47,7 @@ import {
   type ProviderType,
   type ReasoningEffort
 } from './model/router.js';
+import { createPiModel, type PiTarget } from './model/pi.js';
 import { estimateContextTokens, modelMetadataFor } from './model/metadata.js';
 import {
   createInitialEmotion,
@@ -341,8 +338,7 @@ export class AgentRunner {
     // A route may name its own credentials/endpoint; otherwise it inherits the
     // runner-wide defaults so a role only has to name what differs.
     const callerFor = (route: ModelRoute): StepModelCaller => {
-      const model = AgentRunner.createLanguageModel(route, this.providerDefaults);
-      return new AiSdkStepAdapter(model, {
+      return new PiStepAdapter(AgentRunner.createModel(route, this.providerDefaults), {
         maxTokens: route.maxTokens,
         reasoningEffort: route.reasoningEffort
       });
@@ -662,65 +658,54 @@ export class AgentRunner {
   }
 
   /**
-   * Instantiate an AI SDK LanguageModelV1 from a resolved route and fallback defaults.
+   * Resolve a route and the fallback defaults to a pi-ai model and its key.
    * Supports OpenAI-compatible, Anthropic Claude, and Google Generative AI formats.
    */
-  public static createLanguageModel(
+  public static createModel(
     route: ModelRoute,
     defaults: { apiKey: string; baseURL?: string; provider?: string }
-  ): LanguageModelV1 {
+  ): PiTarget {
     const providerType = resolveProviderType(route, defaults.provider);
+    let apiKey = route.apiKey ?? defaults.apiKey;
+    let baseURL = route.baseURL ?? defaults.baseURL;
+
     if (providerType === 'anthropic') {
-      const apiKey = route.apiKey ?? process.env.ANTHROPIC_API_KEY ?? defaults.apiKey;
-      const rawBaseURL =
+      apiKey = route.apiKey ?? process.env.ANTHROPIC_API_KEY ?? defaults.apiKey;
+      baseURL =
         route.baseURL ??
         process.env.ANTHROPIC_BASE_URL ??
         (defaults.provider === 'anthropic' ? defaults.baseURL : undefined);
-      // Ignore OpenAI default endpoint if leaked into Anthropic route
-      const baseURL =
-        rawBaseURL && !rawBaseURL.includes('api.openai.com') ? rawBaseURL : undefined;
-      const client = createAnthropic({
-        apiKey,
-        ...(baseURL ? { baseURL } : {})
-      });
-      return client(route.model);
-    }
-
-    if (providerType === 'google') {
-      const apiKey =
+    } else if (providerType === 'google') {
+      apiKey =
         route.apiKey ??
         process.env.GEMINI_API_KEY ??
         process.env.GOOGLE_GENERATIVE_AI_API_KEY ??
         defaults.apiKey;
-      const rawBaseURL =
+      baseURL =
         route.baseURL ??
         process.env.GOOGLE_BASE_URL ??
         (defaults.provider === 'google' || defaults.provider === 'gemini'
           ? defaults.baseURL
           : undefined);
-      // Ignore OpenAI default endpoint if leaked into Google route
-      const baseURL =
-        rawBaseURL && !rawBaseURL.includes('api.openai.com') ? rawBaseURL : undefined;
-      const client = createGoogleGenerativeAI({
-        apiKey,
-        ...(baseURL ? { baseURL } : {})
-      });
-      return client(route.model);
     }
 
-    if (providerType === 'responses') {
-      const client = createOpenAI({
-        apiKey: route.apiKey ?? defaults.apiKey,
-        baseURL: route.baseURL ?? defaults.baseURL
-      });
-      return client.responses(route.model as any);
+    // Ignore OpenAI's default endpoint if it leaked into an Anthropic or Google route
+    if (
+      (providerType === 'anthropic' || providerType === 'google') &&
+      baseURL?.includes('api.openai.com')
+    ) {
+      baseURL = undefined;
     }
 
-    const client = createOpenAI({
-      apiKey: route.apiKey ?? defaults.apiKey,
-      baseURL: route.baseURL ?? defaults.baseURL
-    });
-    return client(route.model);
+    return {
+      model: createPiModel({
+        providerType,
+        model: route.model,
+        baseURL,
+        reasoningEffort: route.reasoningEffort
+      }),
+      apiKey
+    };
   }
 
   /**

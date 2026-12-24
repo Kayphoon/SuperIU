@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AiSdkStepAdapter } from '@agent/core';
+import { PiStepAdapter } from '@agent/core';
 import { startServer, type ServerHandle } from '../src/server.js';
 
 // Run with SUPERIU_TEST_PLAYWRIGHT set to the Playwright entry point (e.g. /path/to/playwright/index.mjs).
@@ -83,7 +83,7 @@ describe.skipIf(!playwright)('Session drafts and tool approvals in the browser',
   }
 
   it('restores only the active session’s text and images after switches and a stale send', async () => {
-    vi.spyOn(AiSdkStepAdapter.prototype, 'callStep').mockResolvedValue({ text: 'Acknowledged.', toolCalls: [] });
+    vi.spyOn(PiStepAdapter.prototype, 'callStep').mockResolvedValue({ text: 'Acknowledged.', toolCalls: [] });
     const main = await loadSession('main');
     expect(await (await api('chat', { prompt: 'Main history' })).text()).toContain('"type":"done"');
     const task = (await (await api('sessions/new', {})).json()).status.sessionId as string;
@@ -168,7 +168,7 @@ describe.skipIf(!playwright)('Session drafts and tool approvals in the browser',
     const result = join(workspace, filename);
     const toolCallId = `approval-${action}`;
     const reason = 'Confirm the file write';
-    vi.spyOn(AiSdkStepAdapter.prototype, 'callStep').mockImplementation(async ({ tools, messages }) => {
+    vi.spyOn(PiStepAdapter.prototype, 'callStep').mockImplementation(async ({ tools, messages }) => {
       if (!tools) {
         return { text: JSON.stringify({ decision: 'ask_user', riskLevel: 'medium', reason }), toolCalls: [] };
       }

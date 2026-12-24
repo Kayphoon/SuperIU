@@ -65,7 +65,7 @@ export interface ToolExecutionRecord {
 /**
  * Unbounded autonomous loop.
  *
- * Owns the single tool-execution authority: `AiSdkStepAdapter` only declares tool
+ * Owns the single tool-execution authority: `PiStepAdapter` only declares tool
  * schemas, so every tool call lands here exactly once, is timed, self-heals on
  * error, and is appended to the JSONL session as a `toolResult` message.
  */
@@ -214,7 +214,8 @@ export class AgentLoopEngine {
       this.session.appendMessage({
         role: 'assistant',
         content: stepResult.text || undefined,
-        toolCalls: stepResult.toolCalls.length > 0 ? stepResult.toolCalls : undefined
+        toolCalls: stepResult.toolCalls.length > 0 ? stepResult.toolCalls : undefined,
+        providerMessage: stepResult.providerMessage
       });
 
       // 4. Convergence: no tool calls means the autonomous loop has settled.
@@ -245,7 +246,8 @@ export class AgentLoopEngine {
           continue;
         }
 
-        const review = await this.reviewToolCall(toolCall, signal);
+        // Nothing to review: `executeTool` answers unusable arguments with the error.
+        const review = toolCall.argsError ? null : await this.reviewToolCall(toolCall, signal);
 
         if (review?.decision === 'deny') {
           const deniedMessage =
@@ -395,6 +397,16 @@ export class AgentLoopEngine {
         toolCallId: toolCall.id,
         name: toolCall.name,
         result: `[Tool Error in ${toolCall.name}]: Tool not found. Available: ${available}`,
+        isError: true,
+        durationMs: Date.now() - startedAt
+      };
+    }
+
+    if (toolCall.argsError) {
+      return {
+        toolCallId: toolCall.id,
+        name: toolCall.name,
+        result: `[Tool Error in ${toolCall.name}]: Invalid arguments: ${toolCall.argsError}`,
         isError: true,
         durationMs: Date.now() - startedAt
       };

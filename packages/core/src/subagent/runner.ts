@@ -1,5 +1,4 @@
-import type { CoreMessage } from 'ai';
-import type { StepModelCaller } from '../loop/types.js';
+import type { StepMessage, StepModelCaller } from '../loop/types.js';
 import type { ToolDefinition } from '../loop/engine.js';
 import type { SubagentDefinition, SubagentRunOptions, SubagentRunResult } from './types.js';
 import type { SubagentRegistry } from './registry.js';
@@ -124,7 +123,7 @@ export class SubagentRunner {
     const tools = this.toolsFor(definition);
     const maxSteps = definition.maxSteps ?? this.defaultMaxSteps;
     // Isolated conversation history: local to this run, discarded on return.
-    const messages: CoreMessage[] = [
+    const messages: StepMessage[] = [
       { role: 'user', content: options.prompt }
     ];
 
@@ -179,7 +178,8 @@ export class SubagentRunner {
                 toolCallId: tc.id,
                 toolName: tc.name,
                 args: tc.args
-              }))
+              })),
+          providerMessage: stepResult.providerMessage
         });
 
         const toolResults: Array<{

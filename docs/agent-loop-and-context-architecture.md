@@ -39,7 +39,7 @@
 
 1. **单一事实来源（Single Source of Truth）**：磁盘上的 `.jsonl` 就是会话。内存中的 `Map` 索引只是加速结构，`SessionManager.open()` 随时可以从文件完整重建。
 2. **Append-only**：正常操作下**没有任何删除**。分支、清空、压缩都是"追加一个新条目"，而非改写旧条目。
-3. **执行权独占（Single Execution Authority）**：AI SDK 只负责"向模型声明工具 schema"，**绝不执行工具**。执行权唯一归属 `AgentLoopEngine`。
+3. **执行权独占（Single Execution Authority）**：模型层（pi-ai）只负责"向模型声明工具 schema"，**绝不执行工具**。执行权唯一归属 `AgentLoopEngine`。
 4. **动态装配（Assemble Per Turn）**：系统提示词与消息上下文**每一轮重新组装**，不是启动时算一次。
 
 ---
@@ -259,7 +259,7 @@ flowchart LR
         Loop["while (stepIndex < maxSteps)"]
         Exec["executeTool() 计时 + 自愈"]
     end
-    subgraph Adapter["AiSdkStepAdapter（唯一声明者）"]
+    subgraph Adapter["PiStepAdapter（唯一声明者）"]
         Strip["剥离 execute 属性"]
         Decl["只向模型声明 schema"]
     end
@@ -270,17 +270,9 @@ flowchart LR
     Exec -->|toolResult| Loop
 ```
 
-**声明侧**（`packages/core/src/loop/adapter.ts`）在调用 `streamText` 之前剥离 `execute`：
+**声明侧**（`packages/core/src/loop/adapter.ts`）通过 [pi-ai](https://www.npmjs.com/package/@earendil-works/pi-ai) 调模型，只把 `name`、`description` 和 JSON Schema 形式的 `parameters` 交给它，`execute` 不会离开循环。pi-ai 每次只调一次模型，**只会产出工具调用，永远不会触发执行**。
 
-```ts
-const declarativeTools: Record<string, unknown> = {};
-for (const [name, def] of Object.entries(params.tools)) {
-  const { execute: _omitted, ...declarativeDef } = def as Record<string, unknown>;
-  declarativeTools[name] = declarativeDef;
-}
-```
-
-`streamText` 随后以 `maxSteps: 1` 运行——它**只会产出 `tool-call` 事件，永远不会触发执行**。
+工具参数在这里按 zod schema 校验并补默认值。参数不合法时不审批也不执行，直接以 `[Tool Error in X]: Invalid arguments: ...` 回填，让模型自己改。
 
 **执行侧**（`packages/core/src/loop/engine.ts`）的 `executeTool()` 独占全部执行权：
 
@@ -290,6 +282,15 @@ for (const [name, def] of Object.entries(params.tools)) {
 4. 抛异常 → 捕获并格式化为 `[Tool Error in X]: <message>`，**`isError: true` 回填**。
 
 无论成功失败，都返回 `ToolExecutionRecord`（含 `durationMs`），由循环统一写入会话。**每次工具调用恰好执行一次**。
+
+### 3.2.1 思考内容的保存与回放
+
+模型回复里带思考块或签名时，pi-ai 的原始 `AssistantMessage` 会存进会话条目的 `providerMessage` 字段：
+
+- **回放**：`ContextAssembler` 拼上下文时原样带上它，下一步模型能接着自己的思路想。Claude 的思考签名、OpenAI Responses 的加密 reasoning、Gemini 的 `thoughtSignature` 都走这条路。
+- **旧会话**：没有这个字段的消息照旧由 `content` + `toolCalls` 重建。没有思考和签名的回复也不存，避免同一份内容落盘两次。
+- **换模型**：签名只对产出它的模型有效，pi-ai 会丢掉其他模型的思考，保留正文和工具调用。
+- **界面**：`serializeMessages` 只挑固定字段，`providerMessage` 不会发给前端。
 
 ### 3.3 无界收敛
 
@@ -606,7 +607,7 @@ flowchart TD
     PH["PromptHistoryStorage<br/>storage/history.ts"]
     ASM["ContextAssembler<br/>context/assembler.ts"]
     ENG["AgentLoopEngine<br/>loop/engine.ts"]
-    ADP["AiSdkStepAdapter<br/>loop/adapter.ts"]
+    ADP["PiStepAdapter<br/>loop/adapter.ts"]
     TOOLS["createTools<br/>tools/index.ts"]
 
     Runner --> SM
@@ -632,7 +633,7 @@ sequenceDiagram
     participant E as AgentLoopEngine
     participant A as ContextAssembler
     participant S as SessionManager (.jsonl)
-    participant M as 模型 (AiSdkStepAdapter)
+    participant M as 模型 (PiStepAdapter)
     participant T as 工具
 
     U->>R: run(prompt)
@@ -804,7 +805,8 @@ runner.close();  // 关闭会话与 history 数据库
 | `packages/core/src/context/builder.ts` | 系统提示词合成 |
 | `packages/core/src/context/compactor.ts` | 2000 字符熔断 + 历史窗口裁剪 |
 | `packages/core/src/loop/engine.ts` | 无界循环 + 独占工具执行器 + AutoReview 审批闸门；每步的 `StepUsage` 记入 `engine.latestUsage` 并随 `AgentLoopRunResult.usage` 返回 |
-| `packages/core/src/loop/adapter.ts` | AI SDK 声明侧（剥离 `execute`）+ Mock 替身；usage 里非有限的 `promptTokens` 归为 `undefined`（未请求 `include_usage` 的流回的是 `NaN`） |
+| `packages/core/src/model/pi.ts` | 把路由变成 pi-ai 的模型描述：接口类型、地址、可用的思考档位 |
+| `packages/core/src/loop/adapter.ts` | pi-ai 声明侧（不传 `execute`）+ Mock 替身；供应商没报用量时 `usage` 为 `undefined`，不当成 0 |
 | `packages/core/src/model/metadata.ts` | 模型能力表：`vision` / `tools` / `contextLimit` / `formattedContext`（1M、256K、2M…）。`modelMetadataFor()` 先剥掉路由前缀（`openai/gpt-4o` → `gpt-4o`）再按正则**首个命中**取胜，未命中回落 128K/tools/无视觉；`formatContextLimit()` 负责短形式；`estimateContextTokens` 按字符数（约 3.5 字符/token，工具调用与结果按 JSON 长度计）估算分支，仅在尚无 provider 计数时使用 |
 | `packages/core/src/review/types.ts` | `ReviewDecision` / `RiskLevel` / `IAutoReviewer` 契约 |
 | `packages/core/src/review/rules.ts` | 零延迟规则引擎：安全快车道 + 破坏性黑名单 + 越界路径检测 |

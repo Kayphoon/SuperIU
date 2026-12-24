@@ -45,7 +45,7 @@ describe('Image attachments in core', () => {
     expect(context[0].attachments![0].mimeType).toBe('image/png');
   });
 
-  it('ContextAssembler converts attachments to AI SDK ImageParts', () => {
+  it('ContextAssembler converts attachments to image parts', () => {
     const session = SessionManager.create(tmpDir, 'test-assembler-att');
     const testImgPath = path.join(tmpDir, 'sample.png');
     const sampleBytes = Buffer.from('fake-image-binary-data');
