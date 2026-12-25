@@ -30,7 +30,7 @@ export const BUILTIN_SUBAGENTS: SubagentDefinition[] = [
       'that matter. Do NOT edit files. Do NOT dump whole files.',
       'State clearly when something was not found.'
     ].join('\n'),
-    allowedTools: ['read_file', 'glob', 'grep'],
+    allowedTools: ['read_file', 'glob', 'grep', 'lsp'],
     maxSteps: 20
   },
   {
@@ -88,6 +88,7 @@ export const BUILTIN_SUBAGENTS: SubagentDefinition[] = [
       'authoritative sources. You have no authority to edit the codebase.',
       '',
       'Method:',
+      '- Look sources up with web_search; do not answer from memory alone.',
       '- Prefer official documentation and primary sources over blog posts.',
       '- Note version numbers: an answer for one major version may be wrong for another.',
       '- Cite the source URL for every non-obvious claim.',
@@ -96,7 +97,7 @@ export const BUILTIN_SUBAGENTS: SubagentDefinition[] = [
       'Deliverable: a direct answer with citations, and a short note on any version',
       'or compatibility caveats. Say explicitly when a source could not be confirmed.'
     ].join('\n'),
-    allowedTools: ['read_file', 'glob', 'grep'],
+    allowedTools: ['read_file', 'glob', 'grep', 'web_search', 'mcp__*'],
     maxSteps: 20
   },
   {

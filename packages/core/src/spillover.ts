@@ -17,6 +17,14 @@ export async function ensureSpilloverDir(spilloverDir?: string): Promise<string>
   }
 }
 
+/** Set how many characters of a tool's result reach the model before the rest spills to disk. */
+export function withResultLimit<T extends object>(
+  tool: T,
+  maxResultChars: number
+): T & { maxResultChars: number } {
+  return Object.assign(tool, { maxResultChars });
+}
+
 export async function handleSpillover(
   output: string,
   spilloverDir?: string,
@@ -35,7 +43,7 @@ export async function handleSpillover(
 
   await fs.writeFile(filePath, output, 'utf-8');
 
-  const previewSlice = Math.min(800, Math.floor(maxChars * 0.4));
+  const previewSlice = Math.floor(maxChars * 0.4);
   const head = output.slice(0, previewSlice);
   const tail = output.slice(-previewSlice);
 
@@ -45,7 +53,7 @@ export async function handleSpillover(
     head,
     `--- Tail Preview (last ${previewSlice} chars) ---`,
     tail,
-    `[Tip: Use read_file tool with line/offset params to inspect specific sections]`
+    `[Tip: Use read_file with offset/limit, or grep, on the saved log to inspect specific sections]`
   ].join('\n');
 
   return {

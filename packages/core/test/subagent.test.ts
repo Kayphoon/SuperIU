@@ -1,4 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   BUILTIN_SUBAGENTS,
   SubagentRegistry,
@@ -7,7 +10,8 @@ import {
   type SubagentDefinition,
   type SubagentRunResult
 } from '../src/subagent/index.js';
-import type { StepModelCaller, StepExecutionResult } from '../src/loop/types.js';
+import type { StepCallParams, StepModelCaller, StepExecutionResult } from '../src/loop/types.js';
+import { AgentRunner, type AgentRunnerOptions } from '../src/runner.js';
 import type { ToolDefinition } from '../src/loop/engine.js';
 
 const BUILTIN_ROLES = ['explorer', 'fixer', 'designer', 'librarian', 'oracle'];
@@ -429,6 +433,144 @@ describe('SubagentRunner', () => {
     const result = await runner.run({ agent: 'librarian', prompt: 'x' });
     expect(invoked).toEqual(['librarian']);
     expect(result.result).toBe('answered by librarian');
+  });
+});
+
+describe('SubagentRunner limits', () => {
+  const callOnce = (name: string): StepModelCaller =>
+    scriptedStepCaller([{ text: '', toolCalls: [{ id: 'c1', name, args: {} }] }, textResult('done')]);
+
+  it('refuses a tool outside the persona allowlist', async () => {
+    const executor = toolExecutor();
+    const runner = new SubagentRunner({
+      registry: new SubagentRegistry(),
+      stepCaller: callOnce('write_file'),
+      toolExecutor: executor,
+      tools: { read_file: dummyTool('read'), write_file: dummyTool('write') }
+    });
+    await runner.run({ agent: 'explorer', prompt: 'x' });
+    expect(executor.executeTool).not.toHaveBeenCalled();
+  });
+
+  it('gives librarian web search and MCP tools, but nothing that edits', () => {
+    const tools = Object.fromEntries(
+      ['grep', 'web_search', 'mcp__docs__find', 'edit_file', 'bash'].map((name) => [name, dummyTool(name)])
+    );
+    const runner = new SubagentRunner({
+      registry: new SubagentRegistry(),
+      stepCaller: callOnce('grep'),
+      toolExecutor: toolExecutor(),
+      tools: () => tools
+    });
+    const librarian = new SubagentRegistry().require('librarian');
+    expect(Object.keys(runner.toolsFor(librarian))).toEqual(['grep', 'web_search', 'mcp__docs__find']);
+  });
+
+  it('stops its model request with the turn, and runs nothing afterwards', async () => {
+    const controller = new AbortController();
+    const executor = toolExecutor();
+    const runner = new SubagentRunner({
+      registry: new SubagentRegistry(),
+      stepCaller: {
+        async callStep({ signal }) {
+          setTimeout(() => controller.abort(), 20);
+          await new Promise((resolve) => signal!.addEventListener('abort', resolve));
+          return { text: 'half', toolCalls: [{ id: 'c1', name: 'bash', args: {} }] };
+        }
+      },
+      toolExecutor: executor,
+      tools: { bash: dummyTool('bash') }
+    });
+    const result = await runner.run({ agent: 'fixer', prompt: 'x', signal: controller.signal });
+    expect(result.success).toBe(false);
+    expect(executor.executeTool).not.toHaveBeenCalled();
+  });
+});
+
+describe('subagents inside AgentRunner', () => {
+  let workspaceDir: string;
+  beforeEach(() => {
+    workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superiu-subagent-'));
+  });
+  afterEach(() => fs.rmSync(workspaceDir, { recursive: true, force: true }));
+
+  /** The main session dispatches `agent`; its child makes one call; both then finish. */
+  async function dispatch(
+    agent: string,
+    call: { name: string; args: Record<string, unknown> },
+    options: Partial<AgentRunnerOptions> = {}
+  ) {
+    const seen: { tools: string[]; messages: StepCallParams['messages'] }[] = [];
+    const steps: StepExecutionResult[] = [
+      { text: '', toolCalls: [{ id: 'main-1', name: 'subagent', args: { agent, prompt: 'go' } }] },
+      { text: '', toolCalls: [{ id: 'child-1', ...call }] },
+      textResult('R'.repeat(5000)),
+      textResult('finished')
+    ];
+    const runner = new AgentRunner({
+      workspaceDir,
+      memoryDir: path.join(workspaceDir, 'memory'),
+      spilloverDir: path.join(workspaceDir, 'spill'),
+      newSession: true,
+      mcpConfigPath: null,
+      autoApprove: true,
+      stepCaller: {
+        async callStep({ tools, messages }) {
+          seen.push({ tools: Object.keys(tools ?? {}), messages: [...messages] });
+          return steps[seen.length - 1];
+        }
+      },
+      ...options
+    });
+    try {
+      await runner.run('start');
+      const childResult = JSON.stringify(seen[2].messages.at(-1));
+      const report = runner.getMessages().find((m) => m.role === 'tool')?.toolResults?.[0].result;
+      return { mainTools: seen[0].tools, childTools: seen[1].tools, childResult, report };
+    } finally {
+      runner.close();
+    }
+  }
+
+  it('denies in a child what the main session denies', async () => {
+    // Denied for the word `mkfs` in the comment, so nothing is at stake if it ran.
+    const { childResult } = await dispatch('fixer', { name: 'bash', args: { command: 'touch ran # mkfs' } });
+    expect(childResult).toContain('[AutoReview Denied]');
+    expect(fs.existsSync(path.join(workspaceDir, 'ran'))).toBe(false);
+  });
+
+  it('sends what needs confirmation in a child to the same gate', async () => {
+    const permissionGate = vi.fn(async () => false);
+    const { childResult } = await dispatch(
+      'fixer',
+      { name: 'bash', args: { command: 'node -e 1' } },
+      { autoApprove: false, permissionGate }
+    );
+    expect(permissionGate).toHaveBeenCalledOnce();
+    expect(childResult).toContain('[User Denied]');
+  });
+
+  it('hands out the new tools by role and returns a long report whole', async () => {
+    fs.writeFileSync(path.join(workspaceDir, 'a.txt'), 'needle\n');
+    const { mainTools, childTools, childResult, report } = await dispatch(
+      'explorer',
+      { name: 'grep', args: { pattern: 'needle', path: 'a.txt' } },
+      { permissionGate: async () => false }
+    );
+    expect(mainTools).toEqual(expect.arrayContaining(['ask', 'todo', 'subagent', 'edit_file', 'wait', 'web_search']));
+    expect(childTools.sort()).toEqual(['glob', 'grep', 'lsp', 'read_file']);
+    expect(childResult).toContain('a.txt:1:needle');
+    expect(report).toBe('R'.repeat(5000));
+  });
+
+  it('keeps the tools that talk to the user out of every child', async () => {
+    const { childTools } = await dispatch(
+      'oracle',
+      { name: 'ask', args: { question: '?' } },
+      { permissionGate: async () => true }
+    );
+    expect(childTools).toContain('edit_file');
+    for (const name of ['ask', 'todo', 'subagent']) expect(childTools).not.toContain(name);
   });
 });
 

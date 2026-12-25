@@ -2727,6 +2727,40 @@
         color: var(--siu-danger-fg);
         font-weight: 550;
       }
+      .siu-question-text {
+        margin-top: 12px;
+        font-size: 15px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .siu-question-fields {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: none;
+      }
+      .siu-question-input {
+        flex: 1 1 200px;
+        min-width: 0;
+        min-height: 40px;
+        padding: 0 16px;
+        border: 1px solid var(--siu-border);
+        border-radius: var(--siu-radius-full);
+        background: var(--siu-bg-surface);
+        color: var(--siu-text-primary);
+        font-size: 14.5px;
+      }
+      .siu-btn-reject.siu-question-option {
+        height: auto;
+        padding: 9px 18px;
+        text-align: left;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .siu-question-status {
+        margin: 12px 0 0;
+      }
       .siu-btn-approve,
       .siu-btn-approve-session,
       .siu-btn-reject {
@@ -8179,6 +8213,12 @@
         skill: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
         thinking: '<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M12 5v13"/>',
         web_search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+        grep: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M8 11h6"/>',
+        glob: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>',
+        lsp: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+        wait: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+        todo: '<path d="m3 6 2 2 3-4M3 15l2 2 3-4M12 6h9M12 15h9"/>',
+        ask: '<circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 1 1 4 3c-.7.4-1 1-1 2M12 17h.01"/>',
         web_fetch: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/>',
         default:
           '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>'
@@ -8388,11 +8428,19 @@
         if (name === SSE_FRAME_BROWSER) return tr('preview.title');
         if (name === 'bash') return tr('transcript.action.exec');
         if (name === 'read_file') return tr('transcript.action.read');
-        if (name === 'write_file' || name === 'edit_file') return tr('transcript.action.write');
+        if (name === 'write_file') return tr('transcript.action.write');
+        if (name === 'edit_file') return tr('transcript.action.edit');
+        if (name === 'grep') return tr('transcript.action.grep');
+        if (name === 'glob') return tr('transcript.action.glob');
+        if (name === 'lsp') return tr('transcript.action.lsp');
+        if (name === 'web_search') return tr('transcript.action.webSearch');
+        if (name === 'wait') return tr('transcript.action.wait');
+        if (name === 'todo') return tr('transcript.action.todo');
+        if (name === 'ask') return tr('transcript.action.ask');
         if (name === 'skill' || name === 'load_skill') return tr('transcript.action.skill');
         if (name === 'thinking') return tr('transcript.action.thinking');
-        // Tool names are code identifiers, so they read as English proper nouns
-        // rather than localized verbs: `web_search` folds to `web search`.
+        // Any other tool name is a code identifier, so it reads as an English
+        // proper noun rather than a localized verb: `web_fetch` folds to `web fetch`.
         if (typeof name === 'string' && name) return name.replace(/[_-]+/g, ' ');
         return tr('transcript.action.call');
       }
@@ -8403,8 +8451,20 @@
           return args.description.trim();
         }
         if (args && typeof args === 'object') {
+          if (name === 'todo' && Array.isArray(args.todos)) {
+            const done = args.todos.filter((item) => item?.status === 'completed').length;
+            const active = args.todos.find((item) => item?.status === 'in_progress');
+            return done + '/' + args.todos.length + (active ? ' · ' + active.content : '');
+          }
+          if (typeof args.question === 'string' && args.question.trim()) {
+            return args.question.trim();
+          }
           if (typeof args.command === 'string' && args.command.trim()) {
             return args.command.trim();
+          }
+          // Ahead of the path: what a search looks for says more than where.
+          if (typeof args.pattern === 'string' && args.pattern.trim()) {
+            return name === 'glob' ? args.pattern.trim() : '/' + args.pattern.trim() + '/';
           }
           if (typeof args.path === 'string' && args.path.trim()) {
             return shortenPath(args.path.trim());
@@ -8423,9 +8483,6 @@
           }
           if (typeof args.query === 'string' && args.query.trim()) {
             return args.query.trim();
-          }
-          if (typeof args.pattern === 'string' && args.pattern.trim()) {
-            return '/' + args.pattern.trim() + '/';
           }
           if (typeof args.url === 'string' && args.url.trim()) {
             return args.url.trim();
@@ -8459,7 +8516,7 @@
         intentEl.title = intentText;
         summary.appendChild(intentEl);
 
-        // write_file with then_run fuses write + verification into one step.
+        // write_file or edit_file with then_run fuses write + verification into one step.
         if (args && typeof args.then_run === 'string' && args.then_run.trim()) {
           const command = args.then_run.trim();
           const chained = el('span', 'siu-tool-chain');
@@ -8773,6 +8830,86 @@
         return tr(keys[risk] ?? 'approval.risk.unknown');
       }
 
+      /**
+       * A question from the `ask` tool. It waits on the approval channel, so it
+       * has the shape of an approval card and is settled and retired like one.
+       */
+      function questionCard(event) {
+        const card = el('div', 'siu-approval ' + enterClass());
+        card.dataset.state = 'pending';
+
+        const head = el('div', 'siu-approval-head');
+        const icon = el('span', 'siu-approval-icon');
+        icon.innerHTML = iconSvg('ask', 14);
+        head.appendChild(icon);
+        head.appendChild(el('span', 'siu-approval-title', tr('question.title')));
+        card.appendChild(head);
+        card.appendChild(el('p', 'siu-question-text', event.args?.question ?? event.reason));
+
+        const fields = el('fieldset', 'siu-question-fields');
+        const options = Array.isArray(event.args?.options) ? event.args.options : [];
+        if (options.length) {
+          const choices = el('div', 'siu-approval-actions');
+          for (const option of options) {
+            const choice = el('button', 'siu-btn-reject siu-question-option', option);
+            choice.type = 'button';
+            choice.addEventListener('click', () => void settle(true, option));
+            choices.appendChild(choice);
+          }
+          fields.appendChild(choices);
+        }
+
+        const actions = el('div', 'siu-approval-actions');
+        const input = el('input', 'siu-question-input');
+        input.type = 'text';
+        input.placeholder = tr('question.placeholder');
+        input.setAttribute('aria-label', event.args?.question ?? '');
+        const approve = el('button', 'siu-btn-approve', tr('question.send'));
+        approve.type = 'button';
+        approve.disabled = true;
+        const reject = el('button', 'siu-btn-reject', tr('question.skip'));
+        reject.type = 'button';
+        actions.append(input, approve, reject);
+        fields.appendChild(actions);
+        card.appendChild(fields);
+
+        const status = el('p', 'siu-approval-status siu-question-status', tr('approval.waiting'));
+        card.appendChild(status);
+        const setNote = (text, tone) => {
+          status.textContent = text;
+          if (tone) status.dataset.tone = tone;
+          else delete status.dataset.tone;
+        };
+
+        const settle = async (approved, answer) => {
+          if (fields.disabled) return;
+          fields.disabled = true;
+          card.dataset.state = approved ? 'approved' : 'rejected';
+          if (approved) setNote(tr('question.answered', { answer }), 'ok');
+          else setNote(tr('question.skipped'));
+          try {
+            await postJson('/api/approve', { toolCallId: event.toolCallId, approved, answer });
+          } catch (err) {
+            setNote('✕ ' + err.message, 'error');
+          }
+        };
+
+        const submit = () => {
+          if (input.value.trim()) void settle(true, input.value.trim());
+        };
+        input.addEventListener('input', () => {
+          approve.disabled = !input.value.trim();
+        });
+        input.addEventListener('keydown', (press) => {
+          // Enter also confirms a word in an input method; that one is not the answer.
+          if (press.key === 'Enter' && !press.isComposing) submit();
+        });
+        approve.addEventListener('click', submit);
+        reject.addEventListener('click', () => void settle(false));
+
+        return { card, approve, approveSession: null, reject, fields, settle, setNote };
+      }
+
       function approvalCard(event) {
         const card = el('div', 'siu-approval ' + enterClass());
         card.dataset.state = 'pending';
@@ -8858,6 +8995,7 @@
         approval.approve.disabled = true;
         if (approval.approveSession) approval.approveSession.disabled = true;
         approval.reject.disabled = true;
+        if (approval.fields) approval.fields.disabled = true;
         approval.approve.replaceWith(el('span', 'siu-chip', tr('approval.retired')));
         if (approval.approveSession) approval.approveSession.remove();
         approval.reject.remove();
@@ -9685,14 +9823,15 @@
               if (!group) openStep(1, phase);
               closeThinking();
               closeBubble();
-              const approval = approvalCard(event);
+              const asking = event.name === 'ask';
+              const approval = asking ? questionCard(event) : approvalCard(event);
               group.body.appendChild(approval.card);
-              workspace.addApproval(approval.card, event);
+              if (!asking) workspace.addApproval(approval.card, event);
               openApprovals.push(approval);
               if (Notifications) {
                 Notifications.notifyApprovalRequired(
-                  tr('notify.approvalRequired'),
-                  event.name + ' — ' + (event.reason || tr('notify.approvalFallback')),
+                  tr(asking ? 'notify.question' : 'notify.approvalRequired'),
+                  asking ? event.reason : event.name + ' — ' + (event.reason || tr('notify.approvalFallback')),
                   { tag: 'superiu-approval-' + event.toolCallId }
                 );
               }

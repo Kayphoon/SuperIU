@@ -28,7 +28,8 @@ export interface IAutoReviewer {
 }
 
 export type PermissionVerdict =
-  | { approved: boolean; remember?: 'session' }
+  /** `answer` is what the user replied to the `ask` tool, which shares this channel. */
+  | { approved: boolean; remember?: 'session'; answer?: string }
   | boolean;
 
 /**

@@ -8,7 +8,13 @@ import type {
 } from './types.js';
 import type { ContextMessage } from './context/types.js';
 import type { WorkstationInfo } from './context/types.js';
-import { createTools, type BrowserDriver } from './tools/index.js';
+import {
+  BackgroundJobs,
+  createTools,
+  LanguageServers,
+  MAIN_SESSION_TOOLS,
+  type BrowserDriver
+} from './tools/index.js';
 import { ContextAssembler } from './context/index.js';
 import { AgentLoopEngine, type ToolDefinition } from './loop/engine.js';
 import { PiStepAdapter } from './loop/adapter.js';
@@ -191,6 +197,9 @@ export class AgentRunner {
   public mcpManager: McpManager;
   /** Registry backing the `subagent` tool. Present even when the tool is disabled. */
   public subagentRegistry: SubagentRegistry;
+  /** Commands started in the background. They outlive a turn and end with the runner. */
+  private readonly jobs: BackgroundJobs;
+  private readonly languageServers = new LanguageServers();
   /** Child-turn executor for the `subagent` tool; `undefined` when disabled. */
   public subagentRunner?: SubagentRunner;
   private currentAbortController: AbortController | null = null;
@@ -357,12 +366,17 @@ export class AgentRunner {
     this.stepCaller = options.stepCaller ?? this.buildCaller(this.models.resolve('main'));
 
     // 5. Tools carry a dynamic abort signal so Ctrl+C tears down the process tree.
+    const getSignal = () => this.currentAbortController?.signal;
+    this.jobs = new BackgroundJobs({ workspaceDir, spilloverDir: this.config.spilloverDir });
     const baseTools =
       options.tools ||
       createTools({
         workspaceDir,
         spilloverDir: this.config.spilloverDir,
-        getSignal: () => this.currentAbortController?.signal
+        getSignal,
+        jobs: this.jobs,
+        languageServers: this.languageServers,
+        getPermissionGate: options.permissionGate ? () => this.permissionGate : undefined
       });
 
     // 5a. MCP: one manager owns every server connection. It starts disconnected
@@ -396,7 +410,11 @@ export class AgentRunner {
 
     if (enableSubagents) {
       const toolExecutor: SubagentToolExecutor = {
-        executeTool: async (toolCall) => {
+        executeTool: async (toolCall, _messages, signal) => {
+          const refusal = await this.engine.authorize(toolCall, { signal });
+          if (refusal) {
+            return { toolCallId: toolCall.id, name: toolCall.name, result: refusal, isError: true };
+          }
           const record = await this.engine.executeTool(toolCall);
           return {
             toolCallId: record.toolCallId,
@@ -414,7 +432,11 @@ export class AgentRunner {
         // observed rather than captured at construction.
         stepCaller: () => this.buildCaller(this.models.resolve('main')),
         toolExecutor,
-        tools: { ...baseTools },
+        // Read per run from the engine, so MCP tools that connected later are included.
+        tools: () =>
+          Object.fromEntries(
+            Object.entries(this.engine.tools).filter(([name]) => !MAIN_SESSION_TOOLS.includes(name))
+          ),
         workspaceDir
       });
     }
@@ -425,7 +447,8 @@ export class AgentRunner {
     if (this.subagentRunner) {
       tools.subagent = createSubagentTool({
         runner: this.subagentRunner,
-        registry: this.subagentRegistry
+        registry: this.subagentRegistry,
+        getSignal
       }) as unknown as ToolDefinition;
     }
 
@@ -1076,6 +1099,8 @@ export class AgentRunner {
 
   public close(): void {
     this.abort();
+    this.jobs.close();
+    this.languageServers.close();
     this.session.close();
     this.history.close();
   }

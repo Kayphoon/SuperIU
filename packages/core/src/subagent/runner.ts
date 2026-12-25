@@ -13,7 +13,8 @@ import type { SubagentRegistry } from './registry.js';
 export interface SubagentToolExecutor {
   executeTool(
     toolCall: { id: string; name: string; args: Record<string, unknown> },
-    messages?: unknown[]
+    messages?: unknown[],
+    signal?: AbortSignal
   ): Promise<{ toolCallId: string; name: string; result: string; isError: boolean }>;
 }
 
@@ -27,8 +28,11 @@ export interface SubagentRunnerOptions {
   stepCaller: StepModelCaller | ((definition: SubagentDefinition) => StepModelCaller);
   /** Executes the child's tool calls. */
   toolExecutor: SubagentToolExecutor;
-  /** Every tool the parent can offer; filtered per persona via `allowedTools`. */
-  tools?: Record<string, ToolDefinition>;
+  /**
+   * Every tool the parent can offer; filtered per persona via `allowedTools`.
+   * A function is read on each run, so tools that arrive later are seen.
+   */
+  tools?: Record<string, ToolDefinition> | (() => Record<string, ToolDefinition>);
   /** Fallback step budget when a persona does not set `maxSteps`. */
   defaultMaxSteps?: number;
   /** Appended to every persona's system prompt (e.g. shared engineering directives). */
@@ -51,7 +55,7 @@ export class SubagentRunner {
   private readonly registry: SubagentRegistry;
   private readonly stepCaller: SubagentRunnerOptions['stepCaller'];
   private readonly toolExecutor: SubagentToolExecutor;
-  private readonly tools: Record<string, ToolDefinition>;
+  private readonly tools: () => Record<string, ToolDefinition>;
   private readonly defaultMaxSteps: number;
   private readonly baseSystemPrompt: string;
   private readonly workspaceDir?: string;
@@ -60,7 +64,8 @@ export class SubagentRunner {
     this.registry = options.registry;
     this.stepCaller = options.stepCaller;
     this.toolExecutor = options.toolExecutor;
-    this.tools = options.tools ?? {};
+    const { tools = {} } = options;
+    this.tools = typeof tools === 'function' ? tools : () => tools;
     this.defaultMaxSteps = options.defaultMaxSteps ?? DEFAULT_MAX_STEPS;
     this.baseSystemPrompt = options.baseSystemPrompt ?? '';
     this.workspaceDir = options.workspaceDir;
@@ -72,15 +77,18 @@ export class SubagentRunner {
 
   /** Tools visible to a persona, filtered by its allowlist when it declares one. */
   public toolsFor(definition: SubagentDefinition): Record<string, ToolDefinition> {
-    if (!definition.allowedTools || definition.allowedTools.length === 0) {
-      return this.tools;
+    const tools = this.tools();
+    const { allowedTools } = definition;
+    if (!allowedTools || allowedTools.length === 0) {
+      return tools;
     }
-    const allow = new Set(definition.allowedTools);
-    const filtered: Record<string, ToolDefinition> = {};
-    for (const [name, tool] of Object.entries(this.tools)) {
-      if (allow.has(name)) filtered[name] = tool;
-    }
-    return filtered;
+    return Object.fromEntries(
+      Object.entries(tools).filter(([name]) =>
+        allowedTools.some((allowed) =>
+          allowed.endsWith('*') ? name.startsWith(allowed.slice(0, -1)) : name === allowed
+        )
+      )
+    );
   }
 
   private buildSystemPrompt(definition: SubagentDefinition, options: SubagentRunOptions): string {
@@ -140,13 +148,17 @@ export class SubagentRunner {
 
     try {
       while (stepsCount < maxSteps) {
+        options.signal?.throwIfAborted();
         stepsCount++;
 
         const stepResult = await stepCaller.callStep({
           system,
           messages,
-          tools: tools as unknown as Record<string, unknown>
+          tools: tools as unknown as Record<string, unknown>,
+          signal: options.signal
         });
+        // A stopped request returns what had streamed so far, which is no answer.
+        options.signal?.throwIfAborted();
 
         lastText = stepResult.text;
 
@@ -191,8 +203,17 @@ export class SubagentRunner {
         }> = [];
 
         for (const toolCall of stepResult.toolCalls) {
+          options.signal?.throwIfAborted();
           toolCallsCount++;
-          const record = await this.toolExecutor.executeTool(toolCall, messages);
+          // The executor knows every tool, so the persona's own limits are held here.
+          const record = Object.hasOwn(tools, toolCall.name)
+            ? await this.toolExecutor.executeTool(toolCall, messages, options.signal)
+            : {
+                toolCallId: toolCall.id,
+                name: toolCall.name,
+                result: `[Tool Error in ${toolCall.name}]: Not available to this subagent. Available: ${Object.keys(tools).join(', ') || 'none'}`,
+                isError: true
+              };
           toolResults.push({
             type: 'tool-result',
             toolCallId: record.toolCallId,

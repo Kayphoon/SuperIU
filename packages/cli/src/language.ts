@@ -106,6 +106,9 @@ const DICTS: Record<UiLanguage, Record<string, string>> = {
     'cli.approval.question': '是否允许执行该命令？[y=允许一次 / a=本会话始终允许 / N=拒绝] ',
     'cli.approval.suggestedPattern': '本会话规则建议：',
 
+    'cli.ask.title': '? [需要你回答]',
+    'cli.ask.prompt': '输入编号或直接回答，留空跳过：',
+
     // Status labels carry their own padding: the values must line up as a column
     // in both languages, and fullwidth labels are double-width in a terminal.
     'cli.status.header': '智能体状态：',
@@ -210,6 +213,9 @@ const DICTS: Record<UiLanguage, Record<string, string>> = {
     'cli.approval.reviewerUnknown': 'unknown source',
     'cli.approval.question': 'Approve this command? [y=once / a=always in session / N=reject] ',
     'cli.approval.suggestedPattern': 'Suggested session rule: ',
+
+    'cli.ask.title': '? [Question for you]',
+    'cli.ask.prompt': 'Number or your own answer, empty to skip: ',
 
     'cli.status.header': 'Agent Status:',
     'cli.status.state': 'State:    ',

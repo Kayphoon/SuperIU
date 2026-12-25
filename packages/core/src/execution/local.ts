@@ -8,6 +8,27 @@ export interface LocalExecutionContextOptions {
   spilloverDir?: string;
 }
 
+/** Signal a detached child's whole process group, or the child alone where there is none. */
+export function killProcessTree(
+  child: { pid?: number; kill(signal: NodeJS.Signals): boolean },
+  signal: NodeJS.Signals
+): void {
+  const { pid } = child;
+  if (pid && process.platform !== 'win32') {
+    try {
+      process.kill(-pid, signal);
+      return;
+    } catch {
+      // Fall through if ESRCH (already terminated) or permission error
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Ignore
+  }
+}
+
 /**
  * Executes filesystem and command operations directly on the local machine
  * (the server process), using `node:fs/promises` and `execa`.
@@ -67,29 +88,7 @@ export class LocalExecutionContext implements ExecutionContext {
       reject: false
     });
 
-    const killTree = (sig: NodeJS.Signals = 'SIGKILL') => {
-      const pid = subprocess.pid;
-      if (typeof pid === 'number' && pid > 0) {
-        if (process.platform !== 'win32') {
-          try {
-            process.kill(-pid, sig);
-            return;
-          } catch {
-            // Fall through if ESRCH (already terminated) or permission error
-          }
-        }
-        try {
-          process.kill(pid, sig);
-        } catch {
-          // Fall through
-        }
-      }
-      try {
-        subprocess.kill(sig);
-      } catch {
-        // Ignore
-      }
-    };
+    const killTree = (sig: NodeJS.Signals = 'SIGKILL') => killProcessTree(subprocess, sig);
 
     if (params.onSpawn && subprocess.pid) {
       try {

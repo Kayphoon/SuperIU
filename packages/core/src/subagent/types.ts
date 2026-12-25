@@ -29,8 +29,8 @@ export interface SubagentDefinition {
   /** The child agent's system prompt. */
   systemPrompt: string;
   /**
-   * Optional allowlist of tool names the child may use. `undefined` means the
-   * child inherits every tool the parent exposes.
+   * Optional allowlist of tool names the child may use; a trailing `*` matches
+   * any ending. `undefined` means the child inherits every tool the parent exposes.
    */
   allowedTools?: string[];
   /** Step budget for the child loop. Defaults to a bounded, small value. */
@@ -45,6 +45,8 @@ export interface SubagentRunOptions {
   prompt: string;
   /** Optional structured context handed to the child alongside the prompt. */
   context?: Record<string, unknown>;
+  /** Stops the child: its model request, its running tool and its loop. */
+  signal?: AbortSignal;
 }
 
 /** Outcome of one subagent turn. */

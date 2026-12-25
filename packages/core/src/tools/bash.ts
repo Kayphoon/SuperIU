@@ -1,36 +1,32 @@
 import { tool } from 'ai';
 import { z } from 'zod';
-import { handleSpillover } from '../spillover.js';
-import { LocalExecutionContext } from '../execution/local.js';
-import type { ExecutionContext } from '../execution/types.js';
+import { handleSpillover, withResultLimit } from '../spillover.js';
+import { BackgroundJobs, describeJob } from './jobs.js';
+import { intent, requireLocal, resolveContext, type FsToolOptions } from './shared.js';
 
-export interface BashToolOptions {
-  workspaceDir?: string;
-  spilloverDir?: string;
-  getSignal?: () => AbortSignal | undefined;
-  /** Optional execution context. Falls back to a local context when omitted. */
-  context?: ExecutionContext;
+export interface BashToolOptions extends FsToolOptions {
+  /** Owner of commands started with `background`. Share it with the `wait` tool. */
+  jobs?: BackgroundJobs;
 }
 
-function resolveContext(options: BashToolOptions): ExecutionContext {
-  if (options.context) {
-    return options.context;
-  }
-  return new LocalExecutionContext({
-    workspaceDir: options.workspaceDir,
-    spilloverDir: options.spilloverDir
-  });
-}
+const DEFAULT_TIMEOUT_SECONDS = 300;
+export const MAX_TIMEOUT_SECONDS = 3600;
+const MAX_OUTPUT_CHARS = 30_000;
 
 export async function executeBashCommand(
   command: string,
-  options: BashToolOptions = {}
+  options: BashToolOptions = {},
+  timeoutSeconds = DEFAULT_TIMEOUT_SECONDS
 ): Promise<string> {
   const context = resolveContext(options);
   const signal = options.getSignal?.();
   const spilloverDir = options.spilloverDir ?? context.spilloverDir;
 
-  const result = await context.executeCommand({ command, signal });
+  const result = await context.executeCommand({
+    command,
+    signal,
+    timeoutMs: timeoutSeconds * 1000
+  });
 
   const stdout = result.stdout ? result.stdout.trim() : '';
   const stderr = result.stderr ? result.stderr.trim() : '';
@@ -42,14 +38,17 @@ export async function executeBashCommand(
     combined = stdout || stderr || '(no output)';
   }
 
-  const spillResult = await handleSpillover(combined, spilloverDir);
+  const spillResult = await handleSpillover(combined, spilloverDir, MAX_OUTPUT_CHARS);
 
   if (result.isCanceled || (signal && signal.aborted)) {
     return `[Process aborted by user/signal]\n${spillResult.content}`;
   }
 
   if (result.timedOut) {
-    return `[Process timed out after 30 seconds]\n${spillResult.content}`;
+    return (
+      `[Process timed out after ${timeoutSeconds} seconds and was stopped. ` +
+      `Set a longer timeout, or run it in the background.]\n${spillResult.content}`
+    );
   }
 
   if (result.exitCode !== 0 && result.exitCode !== undefined) {
@@ -60,15 +59,36 @@ export async function executeBashCommand(
 }
 
 export function createBashTool(options: BashToolOptions = {}) {
-  return tool({
-    description: 'Execute a bash command in the workspace directory with process tree protection and timeout safeguards.',
-    parameters: z.object({
-      description: z
-        .string()
-        .optional()
-        .describe('Extremely brief 3-6 word / under 12 character intent (e.g. "Parse otty docs", "检查 Git 提交", "搜索 xkf 关键词"). Never write long sentences.'),
-      command: z.string().describe('The bash command to execute')
+  return withResultLimit(
+    tool({
+      description:
+        'Execute a shell command in the workspace directory. Prefer grep, glob, read_file and edit_file for searching, reading and changing files. ' +
+        'Set background for dev servers and long builds, then use wait to read their output or stop them.',
+      parameters: z.object({
+        description: intent,
+        command: z.string().describe('The shell command to execute'),
+        timeout: z
+          .number()
+          .min(1)
+          .max(MAX_TIMEOUT_SECONDS)
+          .optional()
+          .describe(
+            `Seconds before the command is stopped (default ${DEFAULT_TIMEOUT_SECONDS}, max ${MAX_TIMEOUT_SECONDS}). Ignored in the background.`
+          ),
+        background: z
+          .boolean()
+          .optional()
+          .describe('Return at once and keep the command running. Do not add & to the command.')
+      }),
+      execute: async ({ command, timeout, background }) => {
+        if (!background) return executeBashCommand(command, options, timeout);
+        requireLocal(options, 'A background command');
+        if (!options.jobs) throw new Error('Background commands are not available here.');
+        const job = await options.jobs.start(command);
+        return `${describeJob(job)}\nCall wait with job_id "${job.id}" for its output.`;
+      }
     }),
-    execute: async ({ command }) => executeBashCommand(command, options)
-  });
+    // Leaves room for the status line above output already trimmed to its own limit.
+    MAX_OUTPUT_CHARS + 1000
+  );
 }

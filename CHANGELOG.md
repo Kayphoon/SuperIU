@@ -8,11 +8,17 @@ SuperIU 的重要变更均记录于此。每个版本小节必须同时包含中
 
 ### 中文
 
-- 暂无新变更；滚动 `latest` 渠道当前分发最近一个标签版本的内容。
+- 新增 `edit_file`（局部改文件）、`grep`、`glob`、`wait`（等待或停止后台任务）、`todo`、`ask`（向你提问）、`web_search` 和 `lsp`（定义、引用、报错等）。
+- `bash` 可设超时，默认由 30 秒提高到 300 秒，也可放到后台运行；`read_file` 默认读 300 行，并注明从哪里接着读；工具输出上限改为按工具设定，历史中的工具输出另有总量限制。
+- 子代理的工具调用现在与主会话走同一道审批，硬拒绝同样生效；停止时子代理一起停；报告不再截断到 2000 字符；探索与资料角色用上了真正的搜索工具。
+- 网页与终端新增提问卡片。iOS 端暂时只能同意或跳过，不能填写答案。
 
 ### English
 
-- No new changes yet; the rolling `latest` channel currently ships the most recent tagged release.
+- Added `edit_file` (partial edits), `grep`, `glob`, `wait` (wait for or stop background jobs), `todo`, `ask` (asks you a question), `web_search`, and `lsp` (definitions, references, diagnostics and more).
+- `bash` takes a timeout, 300 seconds by default instead of 30, and can run in the background. `read_file` reads 300 lines by default and says where to continue. Output limits are now set per tool, with an overall budget for tool output in the history.
+- Subagent tool calls now go through the same approval as the main session, hard denials included. Stopping a turn stops its subagents, their reports are no longer cut at 2,000 characters, and the explorer and librarian have working search tools.
+- The web console and the terminal show a question card. On iOS you can only approve or skip a question for now, not type an answer.
 
 ## v0.2.84 (2026-12-14)
 

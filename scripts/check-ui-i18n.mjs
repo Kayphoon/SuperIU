@@ -407,7 +407,7 @@ const ARIA_ROLE_NAMES = new Set([
  * and they are the single largest class of bare lowercase literal in the file.
  */
 const ENUM_TOKENS = new Set([
-  'aborted', 'about', 'approval_request', 'approved', 'assistant', 'auto', 'badge', 'baseline', 'chunk',
+  'aborted', 'about', 'approval_request', 'approved', 'ask', 'assistant', 'auto', 'badge', 'baseline', 'chunk',
   'clear', 'complete', 'completed', 'content', 'critical', 'custom', 'danger', 'dark', 'degraded', 'denied', 'details',
   'done', 'en', 'error', 'focus', 'general', 'granted', 'high', 'idle', 'image', 'info', 'light', 'low', 'main',
   'medium', 'message', 'more', 'new', 'notify', 'off', 'offline', 'ok', 'on', 'online', 'pairing', 'palette', 'pending', 'prompt',

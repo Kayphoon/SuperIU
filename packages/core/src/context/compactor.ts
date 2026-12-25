@@ -1,6 +1,13 @@
 import { handleSpillover } from '../spillover.js';
 import type { ContextMessage, ToolResultItem } from './types.js';
 
+/**
+ * Tool output kept in full across the conversation, in UTF-8 bytes (about 3.5 per
+ * token). Tools may return tens of KB each, so a message count alone no longer
+ * bounds the context.
+ */
+const TOOL_OUTPUT_BUDGET_BYTES = 240_000;
+
 export interface CompactorOptions {
   maxCharsPerToolResult?: number;
   spilloverDir?: string;
@@ -23,7 +30,8 @@ export class ContextCompactor {
 
   public async compactToolResult(
     rawResult: unknown,
-    overrideSpillDir?: string
+    overrideSpillDir?: string,
+    maxChars = this.maxCharsPerToolResult
   ): Promise<{ text: string; spilled: boolean; filePath?: string }> {
     let strValue: string;
     if (typeof rawResult === 'string') {
@@ -39,7 +47,7 @@ export class ContextCompactor {
     }
 
     const spillDir = overrideSpillDir || this.spilloverDir;
-    const spillResult = await handleSpillover(strValue, spillDir, this.maxCharsPerToolResult);
+    const spillResult = await handleSpillover(strValue, spillDir, maxChars);
 
     return {
       text: spillResult.content,
@@ -48,13 +56,42 @@ export class ContextCompactor {
     };
   }
 
+  /**
+   * First message whose tool results stay whole under {@link TOOL_OUTPUT_BUDGET_BYTES}.
+   *
+   * Going over drops the oldest down to half the budget, not just below it, so the
+   * boundary moves rarely and the provider's prompt cache survives in between.
+   */
+  private budgetWindowStart(messages: ContextMessage[]): number {
+    const sizes = messages.map((msg) =>
+      (msg.toolResults ?? []).reduce(
+        (total, { result }) =>
+          total + Buffer.byteLength(typeof result === 'string' ? result : JSON.stringify(result) ?? ''),
+        0
+      )
+    );
+    let start = 0;
+    let total = 0;
+    sizes.forEach((size, idx) => {
+      total += size;
+      if (total <= TOOL_OUTPUT_BUDGET_BYTES) return;
+      // The newest result always stays, whatever its size.
+      while (start < idx && total > TOOL_OUTPUT_BUDGET_BYTES / 2) total -= sizes[start++];
+    });
+    return start;
+  }
+
   public pruneHistory(messages: ContextMessage[]): ContextMessage[] {
-    if (messages.length <= this.compactOldToolResultsThreshold) {
+    // Retain initial 2 messages (e.g. system/initial task prompt) and last N messages
+    const recentWindowStart = Math.max(
+      messages.length > this.compactOldToolResultsThreshold
+        ? Math.max(2, messages.length - this.maxRetainedMessages)
+        : 0,
+      this.budgetWindowStart(messages)
+    );
+    if (recentWindowStart === 0) {
       return messages;
     }
-
-    // Retain initial 2 messages (e.g. system/initial task prompt) and last N messages
-    const recentWindowStart = Math.max(2, messages.length - this.maxRetainedMessages);
 
     return messages.map((msg, idx) => {
       // Don't compact messages in the recent window or the very first messages

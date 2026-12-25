@@ -126,6 +126,8 @@ Only an answer matching `y` or `yes` (case-insensitive) approves the command. **
 
 Denial is not fatal. The loop receives `[User Denied]: Execution rejected by user.` as an errored tool result and continues, letting the model adjust course rather than killing the turn.
 
+When the agent uses `ask`, the same place shows its question instead. Type an option's number or any text; pressing Enter on an empty line skips the question.
+
 Ordinary development commands (`read_file`, `ls`, `git status`, `git diff`, …) never reach this card. AutoReview only escalates mutating or sensitive operations, and hard-denies irrecoverable ones outright.
 
 ---
@@ -296,6 +298,8 @@ data: {"type":"status","status":"completed"}
 data: {"type":"status","status":"idle"}
 data: {"type":"done","finalText":"All steps finished.","sessionId":"...","leafId":"...","messageCount":4,"contextTokens":500000,"contextLimit":1000000,"contextPercent":50,"emotion":{...},"posture":{...}}
 ```
+
+Answer with `POST /api/approve` and `{"toolCallId", "approved"}`. A question from the `ask` tool arrives as the same event with `"name":"ask"`; add the reply as `"answer"`. A client that sends no `answer` can still approve or dismiss, and the model is told that no answer was given.
 
 If the browser disconnects mid-turn, the server tears the turn down: pending approvals resolve as denied, the abort signal kills the tool process tree, and the turn cannot hang.
 

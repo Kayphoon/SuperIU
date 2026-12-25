@@ -56,6 +56,10 @@ export async function startCli() {
       return false;
     }
 
+    if (toolCall.name === 'ask') {
+      return askUser(iface, toolCall.args);
+    }
+
     const risk = tr(riskWordKeys[review.riskLevel] ?? 'cli.approval.riskUnknown');
     const reviewer = tr(reviewerWordKeys[review.reviewedBy] ?? 'cli.approval.reviewerUnknown');
     output.write(
@@ -68,7 +72,19 @@ export async function startCli() {
       output.write(`  ${pc.dim(tr('cli.approval.suggestedPattern'))} ${pc.cyan(review.suggestedPattern)}\n`);
     }
 
-    return new Promise<PermissionVerdict>((resolve) => {
+    return prompt(iface, pc.bold(tr('cli.approval.question')), (answer) => {
+      if (/^a(lways)?$/i.test(answer)) return { approved: true, remember: 'session' };
+      return /^y(es)?$/i.test(answer) ? { approved: true } : false;
+    });
+  };
+
+  /** Ask one question on the terminal. Anything but an answer counts as a refusal. */
+  const prompt = (
+    iface: readline.Interface,
+    question: string,
+    read: (answer: string) => PermissionVerdict
+  ): Promise<PermissionVerdict> =>
+    new Promise((resolve) => {
       let settled = false;
 
       const finish = (verdict: PermissionVerdict): void => {
@@ -85,20 +101,20 @@ export async function startCli() {
       // (Ctrl+D, disconnect, aborted turn), so the rejection handler is the one
       // and only fail-closed path. A separate 'close' listener would race the
       // answer on piped stdin and could reject an approval the user just gave.
-      iface.question(pc.bold(tr('cli.approval.question'))).then(
-        (answer) => {
-          const trimmed = answer.trim();
-          if (/^a(lways)?$/i.test(trimmed)) {
-            finish({ approved: true, remember: 'session' });
-          } else if (/^y(es)?$/i.test(trimmed)) {
-            finish({ approved: true });
-          } else {
-            finish(false);
-          }
-        },
+      iface.question(question).then(
+        (answer) => finish(read(answer.trim())),
         () => finish(false)
       );
     });
+
+  /** The `ask` tool's question: a number picks an option, other text is the answer. */
+  const askUser = (iface: readline.Interface, args: Record<string, unknown>) => {
+    const options = Array.isArray(args.options) ? args.options.map(String) : [];
+    output.write(`\n${pc.cyan(tr('cli.ask.title'))} ${String(args.question)}\n`);
+    options.forEach((option, index) => output.write(`  ${index + 1}. ${option}\n`));
+    return prompt(iface, pc.bold(tr('cli.ask.prompt')), (answer) =>
+      answer ? { approved: true, answer: options[Number(answer) - 1] ?? answer } : false
+    );
   };
 
   const runner = new AgentRunner({ permissionGate });
@@ -339,6 +355,7 @@ export async function startCli() {
             output.write(`\n${pc.yellow(`${tr('cli.toolBlocked')} ${name}: ${detail}`)}\n`);
           } else {
             output.write(pc.green(`${tr('cli.toolDone')} ${name} (${duration}ms)\n`));
+            if (name === 'todo') output.write(`${String(result)}\n`);
           }
         },
         onError: (err) => {

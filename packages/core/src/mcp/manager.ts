@@ -7,6 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { ToolDefinition } from '../loop/engine.js';
+import { withResultLimit } from '../spillover.js';
 import {
   isSseServerConfig,
   type McpConfigFile,
@@ -22,6 +23,9 @@ export const MCP_TOOL_PREFIX = 'mcp';
 
 /** Default ceiling for connect/list/call round-trips, so a hung server cannot wedge a turn. */
 export const DEFAULT_MCP_TIMEOUT_MS = 30_000;
+
+/** Characters of a result the model sees before the rest spills to disk. */
+const MAX_RESULT_CHARS = 30_000;
 
 /** Resolve the default config path under an explicit home directory (test seam). */
 export function resolveDefaultMcpConfigPath(homeDir = os.homedir()): string {
@@ -488,7 +492,7 @@ export class McpManager {
           ? jsonSchema(info.inputSchema as Parameters<typeof jsonSchema>[0])
           : jsonSchema({ type: 'object', properties: {} } as Parameters<typeof jsonSchema>[0]);
 
-      result[qualified] = tool({
+      const definition = tool({
         description:
           info.description ??
           `MCP tool '${info.name}' provided by server '${info.serverName}'.`,
@@ -501,7 +505,8 @@ export class McpManager {
           );
           return content;
         }
-      }) as unknown as ToolDefinition;
+      });
+      result[qualified] = withResultLimit(definition, MAX_RESULT_CHARS) as unknown as ToolDefinition;
     }
 
     return result;

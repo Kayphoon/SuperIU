@@ -162,7 +162,7 @@ graph TD
     CONTEXT["ContextAssembler<br/>+ SystemPromptBuilder"]
     LOOP["AgentLoopEngine<br/>sole tool executor"]
     REVIEW["AutoReviewer<br/>allow / ask_user / deny"]
-    TOOLS["Tools<br/>bash · read_file · write_file"]
+    TOOLS["Tools<br/>bash · wait · read_file · write_file · edit_file<br/>grep · glob · lsp · web_search · todo · ask"]
     MEM["Layered memory<br/>SOUL · USER · MEMORY"]
   end
 
@@ -206,21 +206,41 @@ Sessions are append-only JSONL trees at `<workspace>/.superiu/sessions/<encoded-
 
 Prompt history lives in a separate `node:sqlite` database (`.superiu/history.db`) decoupled from the session tree, written *before* the loop runs so an interrupted prompt is still remembered.
 
+### Built-in tools
+
+| Tool | What it does |
+| --- | --- |
+| `bash` | Runs a command, with a settable `timeout` (300 s by default) or in the `background`. |
+| `wait` | Waits for a background job, shows its latest output, or stops it. |
+| `read_file` | Reads a file by lines and says where to continue. |
+| `edit_file` | Replaces exact, unique passages; several per call. |
+| `write_file` | Creates or overwrites a whole file. |
+| `grep`, `glob` | Search contents and paths. `rg` is used when installed. |
+| `lsp` | Definitions, references, hover, symbols and diagnostics, from a language server you already have installed. |
+| `web_search` | Searches the web through Exa, then Tavily. No key needed; the query is sent to them. |
+| `todo` | Keeps a visible task list for the turn. |
+| `ask` | Asks you a question and waits for the answer. Automatic approval never answers for you. |
+| `subagent` | Hands a task to a specialist with its own context and a narrower set of tools. |
+
+Background jobs end when the app exits, or when a settings change rebuilds the runner.
+
 ### Three-tier AutoReview with an interactive approval gate
 
 Every tool call is classified before execution:
 
-- **`allow`** — zero-latency, never shown. Read-only work: `read_file`, `ls`, `pwd`, `git status|diff|log`, `cat`, `head`, `tail`, `echo`.
-- **`ask_user`** — escalated to the approval card. Sensitive or mutating work: `rm -rf dist|build|node_modules`, `git clean -fd`, `git reset --hard`, package installs, `curl`, `sudo`, writes outside the workspace.
+- **`allow`** — zero-latency, never shown. Read-only work and session bookkeeping: `read_file`, `grep`, `glob`, `wait`, `todo`, `ask`, `ls`, `pwd`, `git status|diff|log`, `cat`, `head`, `tail`, `echo`.
+- **`ask_user`** — escalated to the approval card. Sensitive or mutating work: `rm -rf dist|build|node_modules`, `git clean -fd`, `git reset --hard`, package installs, `curl`, `sudo`, `web_search`, `lsp`, writes outside the workspace.
 - **`deny`** — irreversible or malicious, never offered: `rm -rf /`, `mkfs`, `dd if=/of=`, fork bombs, credential exfiltration.
 
 The deliberate boundary: ordinary development commands are never hard-blocked, at most escalated to `ask_user` for a human to release. When the rule engine returns no verdict the `reviewModelName` model arbitrates. If that review model errors, times out, or returns unparseable output, the call is **escalated to `ask_user`** — fail-to-human, never fail-open.
+
+Subagents pass through the same review and the same gate as the main session.
 
 The host supplies a `permissionGate` to render the card. Returning `false` yields `[User Denied]: Execution rejected by user.`; a missing gate yields `[AutoReview Pending Approval]`; a throwing gate yields `Approval channel failed`. All three feed back as `isError: true` and the loop continues rather than terminating. Hosts must resolve pending approvals when a turn is interrupted, or the loop waits forever.
 
 ### `then_run`: fuse a write with its verification
 
-`write_file` accepts an optional `then_run` command, collapsing a write and its verification into a single tool call instead of burning an extra loop iteration:
+`write_file` and `edit_file` accept an optional `then_run` command, collapsing a write and its verification into a single tool call instead of burning an extra loop iteration:
 
 ```
 Successfully wrote 1234 bytes to src/foo.ts
@@ -241,7 +261,7 @@ In this repository `.agents/skills` is a symlink to `.wiki/skills`, so project k
 
 ### Spillover circuit breaker
 
-A single tool output exceeding 2000 characters is written to disk (`<memoryDir>/spillover/spillover-<timestamp>-<id>.log`, falling back to the workspace when the memory directory is not writable). The model receives only an 800-character head and 800-character tail preview plus a pointer to read the file directly, so one verbose log cannot blow out the context window.
+A single tool output over its tool's limit (30,000 characters for `bash`, 50,000 for `read_file`, 2,000 for a tool that sets none) is written to disk (`<memoryDir>/spillover/spillover-<timestamp>-<id>.log`, falling back to the workspace when the memory directory is not writable). The model receives only a preview of the head and the tail plus a pointer to read the file directly, so one verbose log cannot blow out the context window. Across the whole history, tool output is held to about 240 KB; the oldest results are shortened first.
 
 ### Prompt-cache prefix contract
 

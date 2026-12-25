@@ -213,6 +213,12 @@ const GIT_DESTRUCTIVE =
 /** Privilege escalation and process termination. */
 const PRIVILEGE_OR_KILL = /\b(?:sudo|doas|su)\b|\b(?:pkill|killall)\b|\bkill\s+-9\b/;
 
+/** Tools that only look at the workspace, or change nothing outside the agent's own state. */
+const HARMLESS_TOOLS = new Set(['read_file', 'grep', 'glob', 'wait', 'todo', 'ask']);
+
+/** Tools that change a file named by `path`. */
+const FILE_WRITE_TOOLS = new Set(['write_file', 'edit_file']);
+
 function allow(reason: string, riskLevel: RiskLevel = 'safe'): ReviewResult {
   return { decision: 'allow', riskLevel, reason, reviewedBy: 'rule' };
 }
@@ -444,11 +450,7 @@ export function checkRules(ctx: ToolReviewContext): ReviewResult | null {
     return null;
   }
 
-  if (typeof args.path !== 'string') {
-    return null;
-  }
-
-  // `write_file` may carry an inline `then_run` command: it executes with the
+  // `write_file` and `edit_file` may carry an inline `then_run` command: it executes with the
   // same authority as `bash`, so it clears the same rule layers.
   if (typeof args.then_run === 'string' && args.then_run.trim()) {
     const hostile = matchHostileCommand(args.then_run);
@@ -461,20 +463,27 @@ export function checkRules(ctx: ToolReviewContext): ReviewResult | null {
     }
   }
 
-  if (referencesSensitivePath(args.path)) {
+  if (typeof args.path === 'string' && referencesSensitivePath(args.path)) {
     return escalate('Touches credential or system-secret material', 'high');
   }
 
-  if (toolCall.name === 'write_file') {
+  if (HARMLESS_TOOLS.has(toolCall.name)) {
+    return allow(toolCall.name === 'read_file' ? 'Reading a workspace file' : 'Changes nothing');
+  }
+
+  if (toolCall.name === 'web_search') {
+    return escalate('Sends the query to an outside search service', 'medium');
+  }
+
+  if (toolCall.name === 'lsp') {
+    return escalate('Starts a language server, which can run code from the project', 'medium');
+  }
+
+  if (FILE_WRITE_TOOLS.has(toolCall.name) && typeof args.path === 'string') {
     const outside = matchUnsafeWriteTarget(args.path, workspaceDir);
     if (outside) {
       return escalate(`Write target is outside the ordinary workspace: ${outside}`, 'high');
     }
-    return null;
-  }
-
-  if (toolCall.name === 'read_file') {
-    return allow('Reading a workspace file');
   }
 
   return null;
@@ -562,7 +571,7 @@ export function deriveSuggestedPattern(toolCall: ToolCallItem): string | undefin
     return `${baseFirst} *`;
   }
 
-  if (toolCall.name === 'write_file') {
+  if (FILE_WRITE_TOOLS.has(toolCall.name)) {
     const rawPath = typeof toolCall.args?.path === 'string' ? toolCall.args.path.replace(/\\/g, '/') : '';
     if (!rawPath) return undefined;
     const parts = rawPath.split('/').filter(Boolean);
@@ -597,7 +606,7 @@ export function matchesPattern(pattern: string, tool: string, toolCall: ToolCall
     return command === pattern;
   }
 
-  if (tool === 'write_file') {
+  if (FILE_WRITE_TOOLS.has(tool)) {
     const rawPath = typeof toolCall.args?.path === 'string' ? toolCall.args.path.replace(/\\/g, '/') : '';
     if (!rawPath) return false;
 

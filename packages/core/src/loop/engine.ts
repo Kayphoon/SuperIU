@@ -20,6 +20,8 @@ export interface ToolDefinition {
   description?: string;
   parameters?: unknown;
   execute?: unknown;
+  /** Characters of the result the model sees before the rest spills to disk (default 2000). */
+  maxResultChars?: number;
 }
 
 export interface AgentLoopEngineOptions {
@@ -246,84 +248,19 @@ export class AgentLoopEngine {
           continue;
         }
 
-        // Nothing to review: `executeTool` answers unusable arguments with the error.
-        const review = toolCall.argsError ? null : await this.reviewToolCall(toolCall, signal);
-
-        if (review?.decision === 'deny') {
-          const deniedMessage =
-            `[AutoReview Denied] ${review.reason} ` +
-            `(Risk: ${review.riskLevel}, Reviewed by: ${review.reviewedBy})`;
+        const refusal = await this.authorize(toolCall, {
+          signal,
+          gate: options.permissionGate
+        });
+        if (refusal) {
           toolResults.push({
             toolCallId: toolCall.id,
             name: toolCall.name,
-            result: deniedMessage,
+            result: refusal,
             isError: true
           });
-          callbacks.onToolResult?.(toolCall.name, deniedMessage, true);
+          callbacks.onToolResult?.(toolCall.name, refusal, true);
           continue;
-        }
-
-        // `ask_user` means "a human should decide": hand the call to the
-        // interactive gate when one is wired, otherwise surface it as pending.
-        if (review?.decision === 'ask_user') {
-          const gate = options.permissionGate ?? this.permissionGate;
-
-          if (!gate) {
-            const pendingMessage =
-              '[AutoReview Pending Approval]: Tool requires user confirmation. ' +
-              `(Risk: ${review.riskLevel}, Reason: ${review.reason})`;
-            toolResults.push({
-              toolCallId: toolCall.id,
-              name: toolCall.name,
-              result: pendingMessage,
-              isError: true
-            });
-            callbacks.onToolResult?.(toolCall.name, pendingMessage, true);
-            continue;
-          }
-
-          let approved = false;
-          try {
-            const verdict = await gate(toolCall, review);
-            if (typeof verdict === 'boolean') {
-              approved = verdict;
-            } else if (verdict && typeof verdict === 'object') {
-              approved = verdict.approved === true;
-              if (approved && verdict.remember === 'session') {
-                const pattern = review.suggestedPattern;
-                const activeReviewer = this.reviewer;
-                if (pattern && typeof activeReviewer?.rememberSessionRule === 'function') {
-                  activeReviewer.rememberSessionRule(toolCall.name, pattern);
-                }
-              }
-            }
-          } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err);
-            const gateError =
-              `[AutoReview Pending Approval]: Approval channel failed: ${message}. ` +
-              'Tool not executed.';
-            toolResults.push({
-              toolCallId: toolCall.id,
-              name: toolCall.name,
-              result: gateError,
-              isError: true
-            });
-            callbacks.onToolResult?.(toolCall.name, gateError, true);
-            continue;
-          }
-
-          if (!approved) {
-            const userDenied = '[User Denied]: Execution rejected by user.';
-            toolResults.push({
-              toolCallId: toolCall.id,
-              name: toolCall.name,
-              result: userDenied,
-              isError: true
-            });
-            callbacks.onToolResult?.(toolCall.name, userDenied, true);
-            continue;
-          }
-          // Approved: fall through and execute the tool as requested.
         }
 
         const record = await this.executeTool(toolCall, assembled.coreMessages, tools);
@@ -382,6 +319,70 @@ export class AgentLoopEngine {
     }
   }
 
+  /**
+   * Whether a call may run: `null`, or the refusal to give the model instead.
+   *
+   * The one approval path for the main loop and for subagents, so a command the
+   * main session refuses cannot be run by delegating it.
+   */
+  public async authorize(
+    toolCall: ToolCallItem,
+    options: { signal?: AbortSignal; gate?: PermissionGate } = {}
+  ): Promise<string | null> {
+    // Nothing to review: `executeTool` answers unusable arguments with the error.
+    const review = toolCall.argsError ? null : await this.reviewToolCall(toolCall, options.signal);
+
+    if (review?.decision === 'deny') {
+      return (
+        `[AutoReview Denied] ${review.reason} ` +
+        `(Risk: ${review.riskLevel}, Reviewed by: ${review.reviewedBy})`
+      );
+    }
+
+    // `ask_user` means "a human should decide": hand the call to the
+    // interactive gate when one is wired, otherwise surface it as pending.
+    if (review?.decision === 'ask_user') {
+      const gate = options.gate ?? this.permissionGate;
+
+      if (!gate) {
+        return (
+          '[AutoReview Pending Approval]: Tool requires user confirmation. ' +
+          `(Risk: ${review.riskLevel}, Reason: ${review.reason})`
+        );
+      }
+
+      let approved = false;
+      try {
+        const verdict = await gate(toolCall, review);
+        if (typeof verdict === 'boolean') {
+          approved = verdict;
+        } else if (verdict && typeof verdict === 'object') {
+          approved = verdict.approved === true;
+          if (approved && verdict.remember === 'session') {
+            const pattern = review.suggestedPattern;
+            const activeReviewer = this.reviewer;
+            if (pattern && typeof activeReviewer?.rememberSessionRule === 'function') {
+              activeReviewer.rememberSessionRule(toolCall.name, pattern);
+            }
+          }
+        }
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return (
+          `[AutoReview Pending Approval]: Approval channel failed: ${message}. ` +
+          'Tool not executed.'
+        );
+      }
+
+      if (!approved) {
+        return '[User Denied]: Execution rejected by user.';
+      }
+    }
+
+    // The turn can be stopped while the review was waiting.
+    return options.signal?.aborted ? 'Tool execution cancelled: Aborted by user' : null;
+  }
+
   /** Execute exactly one tool call, timing it and converting failures into feedback. */
   public async executeTool(
     toolCall: ToolCallItem,
@@ -428,8 +429,8 @@ export class AgentLoopEngine {
         { toolCallId: toolCall.id, messages }
       );
 
-      // 2000-char spillover circuit breaker; oversized output goes to disk.
-      const compacted = await this.compactor.compactToolResult(rawResult);
+      // Spillover circuit breaker; oversized output goes to disk.
+      const compacted = await this.compactor.compactToolResult(rawResult, undefined, tool.maxResultChars);
 
       return {
         toolCallId: toolCall.id,

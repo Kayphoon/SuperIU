@@ -85,7 +85,7 @@ export async function startRemote() {
             if (!row.startsWith('data:')) continue;
             const frame = JSON.parse(row.slice(5));
             if (frame.type === 'chunk') stdout.write(stripVTControlCharacters(frame.text));
-            if (frame.type === 'approval_request') console.log('\nApproval pending on phone or desktop.');
+            if (frame.type === 'approval_request') console.log(`\n${frame.name === 'ask' ? 'Question' : 'Approval'} pending on phone or desktop.`);
             if (frame.type === 'error') throw new Error(stripVTControlCharacters(frame.message));
             if (frame.type === 'done') done = true;
           }

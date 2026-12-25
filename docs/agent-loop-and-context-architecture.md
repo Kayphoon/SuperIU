@@ -278,7 +278,7 @@ flowchart LR
 
 1. 找不到工具 → 返回 `[Tool Error in X]: Tool not found. Available: ...`（附可用清单）；
 2. 工具无 `execute` → 返回结构化错误；
-3. 正常执行 → 结果经 `ContextCompactor.compactToolResult()` 做 **2000 字符 Spillover 熔断**；
+3. 正常执行 → 结果经 `ContextCompactor.compactToolResult()` 做 **Spillover 熔断**（上限按工具各定，见 4.5）；
 4. 抛异常 → 捕获并格式化为 `[Tool Error in X]: <message>`，**`isError: true` 回填**。
 
 无论成功失败，都返回 `ToolExecutionRecord`（含 `durationMs`），由循环统一写入会话。**每次工具调用恰好执行一次**。
@@ -307,9 +307,30 @@ while (stepIndex < maxSteps) {   // maxSteps 默认 Infinity
 
 收敛条件是**语义的**：模型不再请求工具 → 循环结束。没有硬编码的步数上限（除非调用方显式传 `maxSteps`），循环把"是否继续"的决策完全交还给模型。
 
+### 3.3.0 内置工具一览
+
+| 工具 | 作用 | 要点 |
+|---|---|---|
+| `bash` | 跑命令 | `timeout` 以秒计，默认 300，最多 3600；`background: true` 转后台，返回任务编号 |
+| `wait` | 等后台任务，或看它的最新输出 | 可设等待时长，也可 `stop` 停掉整棵进程树；用户按停止只结束等待，不结束任务 |
+| `read_file` | 按行读文件 | 默认 300 行、最多 5 万字符，没读完时注明从哪一行接着读；单行超过 2000 字符会截断 |
+| `edit_file` | 局部改文件 | 一次可改多处；`old_text` 必须原样出现且只出现一次；保留 CRLF 与 BOM，拒绝改非 UTF-8 文件；支持 `then_run` |
+| `write_file` | 新建或整篇覆盖 | 支持 `then_run` |
+| `grep` | 搜内容 | 装了 `rg` 就用它，否则用自带的 JavaScript 搜索；默认 100 条；跳过 git 忽略的文件，除非点名搜那个目录；从不返回凭据文件的内容 |
+| `glob` | 按路径找文件 | 最近改过的在前，默认 200 个 |
+| `lsp` | 问语言服务器 | 定义、引用、悬停说明、符号、报错；用工作区或 PATH 里已装的服务器，不会自动安装 |
+| `web_search` | 搜网页 | 依次试 Exa 和 Tavily，都不需要密钥；设了 `EXA_API_KEY` 或 `TAVILY_API_KEY` 的先用。**查询词会发给这两家** |
+| `todo` | 待办清单 | 每次整张替换 |
+| `ask` | 向用户提问 | 走审批卡片的通道，自动批准不会替用户作答；没有接通道的宿主不提供这个工具 |
+| `subagent` | 派子代理 | 见下 |
+
+**子代理与主会话走同一道审批**（`engine.authorize()`）：规则、审查模型、审批卡片都一样，硬拒绝同样生效。各角色只能用自己名单里的工具，名单外的调用会被拒绝；`ask`、`todo`、`subagent` 只留给主会话。用户按停止时，子代理的模型请求和命令一起停。
+
+后台任务属于当前 runner：退出程序，或改设置导致 runner 重建时，任务会被结束。
+
 ### 3.3.1 `then_run`：写后即验，省掉一整轮
 
-`write_file` 的 `then_run` 参数把"写文件"与"验证"合并为一次工具调用，模型无需再花一整轮去发起 `bash`：
+`write_file` 与 `edit_file` 的 `then_run` 参数把"写文件"与"验证"合并为一次工具调用，模型无需再花一整轮去发起 `bash`：
 
 ```jsonc
 // 模型发出的单个 tool_call
@@ -329,7 +350,7 @@ Successfully wrote 1234 bytes to src/a.ts
 
 **写入失败即短路**：`mkdir` / `writeFile` 抛错时直接返回 `[Error writing file ...]`，`then_run` **绝不执行**——避免"文件没写成功却跑起了构建"的假阳性验证。
 
-执行内核由 `executeBashCommand(command, options)` 提供（`tools/bash.ts` 导出），`createBashTool` 与 `write_file.then_run` 共用同一份实现，因此 `detached` 进程组、负 PID 强杀、30s 超时、Spillover、abort 传播等防护**对两者完全一致**。
+执行内核由 `executeBashCommand(command, options)` 提供（`tools/bash.ts` 导出），`createBashTool` 与 `then_run` 共用同一份实现，因此 `detached` 进程组、负 PID 强杀、超时（默认 300s）、Spillover、abort 传播等防护**对两者完全一致**。
 
 ### 3.3.2 AutoReview：主模型 / 工具模型分离与自动审批
 
@@ -357,8 +378,8 @@ flowchart TD
 
 | 层 | 判定 | 内容 |
 |---|---|---|
-| **allow**（零延迟，不进卡片） | 只读 | `read_file`（非敏感）；`ls`、`pwd`、`git status/diff/log`、`cat`/`head`/`tail`、`echo`、`node -v` |
-| **ask_user**（**进入审批卡片**） | 敏感·可变 | `rm -rf dist\|build\|node_modules`、`git clean -fd`、`git reset --hard`、`pnpm/npm install`、`node <script>.js`、`./build.sh`、`curl …`、`sudo …`、越界写入、`.git` 写入、敏感路径，以及 `write_file.then_run` 命中上述任一项 |
+| **allow**（零延迟，不进卡片） | 只读，或只在会话内 | `read_file`、`grep`、`glob`（非敏感路径）；`wait`、`todo`、`ask`；`ls`、`pwd`、`git status/diff/log`、`cat`/`head`/`tail`、`echo`、`node -v` |
+| **ask_user**（**进入审批卡片**） | 敏感·可变 | `rm -rf dist\|build\|node_modules`、`git clean -fd`、`git reset --hard`、`pnpm/npm install`、`node <script>.js`、`./build.sh`、`curl …`、`sudo …`、`web_search`、`lsp`、越界写入、`.git` 写入、敏感路径，以及 `then_run` 命中上述任一项。`edit_file` 与 `write_file` 同规则 |
 | **deny**（不进卡片，不可覆盖） | 不可恢复·恶意 | `rm -rf /`、`rm -rf /*`、`rm -rf ~`、`rm -rf /etc\|/usr\|…`、`mkfs`、`dd if=/of=`、fork bomb、`chmod -R 777 /`、凭据外传 |
 
 **设计意图**：日常开发命令（清 `dist`、`git clean`、跑测试）**一律不硬禁**——它们最多升级为 `ask_user`，由人在卡片上放行。只有"删了就无法恢复"或"恶意"的动作才硬拒。这条边界是本系统与"一刀切 denylist"的核心区别。
@@ -448,7 +469,7 @@ sequenceDiagram
 |---|---|---|
 | 进程组独立 | `detached: process.platform !== 'win32'` | 子进程脱离父进程组，可整组广播信号 |
 | 强杀 | `process.kill(-pid, 'SIGKILL')` | 只杀 shell 会让 `sleep`/编译任务变成孤儿并持有 stdout，管道挂起 → 伪卡死 |
-| 超时升级 | 30s → `SIGTERM`，2s 后 → `SIGKILL` | 优雅退出优先，超时兜底 |
+| 超时升级 | `timeout`（默认 300s）→ `SIGTERM`，2s 后 → `SIGKILL` | 优雅退出优先，超时兜底 |
 | 清理 | `finally` 中 `clearTimeout` + 移除监听 | 防止计时器泄漏与重复触发 |
 
 **验证**：冒烟测试同时覆盖直接子进程（`sleep 5`）与嵌套进程组（`sleep 15 & sleep 15 & wait`），断言中断耗时分别 < 2500ms / < 2000ms。
@@ -536,10 +557,14 @@ Valence-Arousal-Fatigue 三维状态（`packages/core/src/emotion/engine.ts`）�
 
 ### 4.5 Spillover 熔断
 
-单次工具输出 > 2000 字符时（`packages/core/src/spillover.ts`）：
+单次工具输出超过上限时（`packages/core/src/spillover.ts`）：
 
 1. 完整输出落盘至 `<memoryDir>/spillover/spillover-<timestamp>-<id>.log`；
-2. 注入模型的文本替换为「头 800 字符 + 尾 800 字符预览 + 文件路径 + `read_file` 指引」。
+2. 注入模型的文本替换为「开头 40% + 结尾 40% 的预览 + 文件路径 + `read_file` 指引」。
+
+上限写在工具定义的 `maxResultChars` 上：`bash`、`edit_file`、`write_file`、`lsp`、MCP 工具等约 3 万字符，`read_file` 与子代理报告约 5 万，浏览器工具 1 万，没写的用默认值 2000。
+
+单条放宽之后，历史另有一道总量限制：全部工具输出合计超过 240,000 字节时，从最旧的开始压成短摘要，一直压到一半以下，这样之后若干轮不必再动前文，前缀缓存得以保留。
 
 模型因此始终能拿到输出的**开头与结尾**（通常包含关键错误信息），并在需要细节时用 `read_file` 按行精确读取，而不是被几十 KB 日志挤爆上下文。
 
@@ -658,7 +683,7 @@ sequenceDiagram
             loop 每个 tool call
                 E->>T: executeTool(args)
                 T-->>E: 结果 / 异常
-                Note over E: 2000 字符 Spillover 熔断<br/>异常 → isError:true 自愈回填
+                Note over E: 按工具上限做 Spillover 熔断<br/>异常 → isError:true 自愈回填
             end
             E->>S: appendMessage({ role: 'tool', toolResults })
         end
@@ -803,7 +828,7 @@ runner.close();  // 关闭会话与 history 数据库
 | `packages/core/src/storage/history.ts` | `node:sqlite` Prompt 检索库 |
 | `packages/core/src/context/assembler.ts` | 每轮动态装配：workstation + 记忆 + 分支消息 |
 | `packages/core/src/context/builder.ts` | 系统提示词合成 |
-| `packages/core/src/context/compactor.ts` | 2000 字符熔断 + 历史窗口裁剪 |
+| `packages/core/src/context/compactor.ts` | 按工具上限熔断 + 历史窗口与工具输出总量裁剪 |
 | `packages/core/src/loop/engine.ts` | 无界循环 + 独占工具执行器 + AutoReview 审批闸门；每步的 `StepUsage` 记入 `engine.latestUsage` 并随 `AgentLoopRunResult.usage` 返回 |
 | `packages/core/src/model/pi.ts` | 把路由变成 pi-ai 的模型描述：接口类型、地址、可用的思考档位 |
 | `packages/core/src/loop/adapter.ts` | pi-ai 声明侧（不传 `execute`）+ Mock 替身；供应商没报用量时 `usage` 为 `undefined`，不当成 0 |
@@ -814,6 +839,11 @@ runner.close();  // 关闭会话与 history 数据库
 | `packages/core/src/skills/types.ts` | `AgentSkill` 契约 |
 | `packages/core/src/skills/loader.ts` | `.agents/skills` 发现/合并、frontmatter 解析、`<skills>` 渲染、`readSkill` |
 | `packages/core/src/tools/bash.ts` | `executeBashCommand` 执行内核 + `createBashTool` 声明 |
-| `packages/core/src/tools/fs.ts` | `read_file` / `write_file`（支持 `then_run` 写后即执行） |
+| `packages/core/src/tools/fs.ts` | `read_file` / `write_file` / `edit_file`（后两者支持 `then_run` 写后即执行） |
+| `packages/core/src/tools/jobs.ts` | 后台任务与 `wait` |
+| `packages/core/src/tools/search.ts` | `grep` / `glob` |
+| `packages/core/src/tools/lsp.ts` | 语言服务器进程与 `lsp` |
+| `packages/core/src/tools/web-search.ts` | `web_search`：Exa、Tavily |
+| `packages/core/src/tools/todo.ts` · `ask.ts` | 待办清单；向用户提问 |
 | `packages/core/src/runner.ts` | 顶层外观：会话生命周期、Prompt 历史、情绪、状态机、主/审查双模型装配；`getContextUsage()` 返回 `{ tokens, limit, percent }` —— 分子优先取 `engine.latestUsage.promptTokens`（provider 自报，已含系统提示词与工具 schema），仅在该引擎尚未跑过任何 step 时回落到 `estimateContextTokens(分支)`；`bindSession()` 重绑 `this.session`/`assembler.session`/`engine.session` 并清空 `engine.latestUsage`（`loadSession()`/`createSession()`/`reset()` 均经此），故切换会话或 `/clear` 后回落到当前分支估算；分母取 `modelMetadataFor(resolveBase('main').model).contextLimit`（用 base 而非 finalize，窗口与推理强度无关）；`percent` 为 0-100 整数并钳位 |
 | `packages/cli/src/index.ts` | 终端 REPL、斜杠命令、流式输出 |

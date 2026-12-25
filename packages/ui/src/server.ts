@@ -850,10 +850,12 @@ function maskApiKey(key: string): string {
 type ApprovalResolver = (verdict: PermissionVerdict) => void;
 const pendingApprovals = new Map<string, ApprovalResolver>();
 
-/** Wall-clock time each approval spent waiting on a human, queued per tool name. */
-const approvalWaits = new Map<string, number[]>();
+/**
+ * Time spent waiting on a human since the last tool result. Tools run one at a
+ * time, so it all belongs to the next result, including what a subagent asked for.
+ */
+let approvalWaitMs = 0;
 const approvalStartedAt = new Map<string, number>();
-const approvalToolNames = new Map<string, string>();
 
 function resolvePendingApprovals(approved: boolean): void {
   for (const [id, resolve] of pendingApprovals) {
@@ -865,13 +867,9 @@ function resolvePendingApprovals(approved: boolean): void {
 
 function recordApprovalWait(toolCallId: string): void {
   const startedAt = approvalStartedAt.get(toolCallId);
-  const name = approvalToolNames.get(toolCallId);
-  if (startedAt === undefined || name === undefined) return;
-  const stack = approvalWaits.get(name) ?? [];
-  stack.push(Math.max(0, Date.now() - startedAt));
-  approvalWaits.set(name, stack);
+  if (startedAt === undefined) return;
+  approvalWaitMs += Math.max(0, Date.now() - startedAt);
   approvalStartedAt.delete(toolCallId);
-  approvalToolNames.delete(toolCallId);
 }
 
 /**
@@ -1065,7 +1063,6 @@ function runnerOptions(sessionReference?: string, historyDbPath?: string, newSes
       new Promise<PermissionVerdict>((resolve) => {
         pendingApprovals.set(toolCall.id, resolve);
         approvalStartedAt.set(toolCall.id, Date.now());
-        approvalToolNames.set(toolCall.id, toolCall.name);
         approvalSink?.({
           type: 'approval_request',
           toolCallId: toolCall.id,
@@ -2560,8 +2557,10 @@ async function handleApi(
     pendingApprovals.delete(toolCallId);
     const approved = body.approved === true;
     const remember = body.remember === 'session' ? 'session' : undefined;
+    // What the user replied to the `ask` tool, which waits on this same channel.
+    const answer = typeof body.answer === 'string' ? body.answer.slice(0, 10_000) : undefined;
     recordApprovalWait(toolCallId);
-    resolve({ approved, remember });
+    resolve({ approved, remember, answer });
     sendJson(res, 200, { ok: true, toolCallId, approved, remember });
     return true;
   }
@@ -3149,9 +3148,8 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
    * at the start of each turn.
    */
   const toolStarts = new Map<string, number[]>();
-  approvalWaits.clear();
+  approvalWaitMs = 0;
   approvalStartedAt.clear();
-  approvalToolNames.clear();
 
   // Send once to the originating POST only. Replaying a click to a reattached
   // stream or another device would repeat a side effect in the wrong window.
@@ -3198,7 +3196,8 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
       },
       onToolResult: (name, result, isError) => {
         const startedAt = toolStarts.get(name)?.shift();
-        const waited = approvalWaits.get(name)?.shift() ?? 0;
+        const waited = approvalWaitMs;
+        approvalWaitMs = 0;
         const elapsed = startedAt ? Math.max(0, Date.now() - startedAt - waited) : 0;
         write({
           type: 'tool_result',

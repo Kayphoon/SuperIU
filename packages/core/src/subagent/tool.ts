@@ -1,5 +1,6 @@
 import { tool } from 'ai';
 import { z } from 'zod';
+import { withResultLimit } from '../spillover.js';
 import type { SubagentRegistry } from './registry.js';
 import type { SubagentRunner } from './runner.js';
 import type { SubagentRole } from './types.js';
@@ -14,7 +15,12 @@ export interface SubagentToolOptions {
   registry?: SubagentRegistry;
   /** Optional override for the tool description body. */
   description?: string;
+  /** Signal of the turn that dispatches the subagent. */
+  getSignal?: () => AbortSignal | undefined;
 }
+
+/** A report is already a summary; cutting it would throw away the point of the dispatch. */
+const MAX_REPORT_CHARS = 50_000;
 
 const ROLE_HINT = "'explorer', 'fixer', 'designer', 'librarian', 'oracle'";
 
@@ -53,7 +59,7 @@ function baseDescription(options: SubagentToolOptions): string {
  * loop semantics live in {@link SubagentRunner}.
  */
 export function createSubagentTool(options: SubagentToolOptions) {
-  return tool({
+  const definition = tool({
     description: options.description ?? baseDescription(options),
     parameters: z.object({
       agent: z
@@ -66,7 +72,8 @@ export function createSubagentTool(options: SubagentToolOptions) {
     execute: async ({ agent, prompt }) => {
       const result = await options.runner.run({
         agent: agent as SubagentRole,
-        prompt
+        prompt,
+        signal: options.getSignal?.()
       });
 
       if (!result.success) {
@@ -76,4 +83,5 @@ export function createSubagentTool(options: SubagentToolOptions) {
       return result.result;
     }
   });
+  return withResultLimit(definition, MAX_REPORT_CHARS);
 }
