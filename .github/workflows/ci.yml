@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    # Work in progress is checked here, never on a developer's own machine.
+    branches: [master, 'claude/**']
   pull_request:
     branches: [master]
 
@@ -21,7 +22,33 @@ jobs:
       - run: go mod verify
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/superiud" ./cmd/superiud
+      - name: Build Linux servers
+        run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOARCH="$arch" go build -trimpath -ldflags='-s -w' -o "dist/superiud-linux-$arch" ./cmd/superiud
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: superiud-linux
+          path: dist/
+          if-no-files-found: error
+
+  hc:
+    name: Real hc with simulated CLIs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install Herdr Core
+        env:
+          HC_VERSION: 0.1.23
+        run: |
+          curl -fsSL https://releases.herdr.dev/core/install.sh | sh
+          "$HOME/.local/bin/hc" --version
+      - run: SUPERIU_HC_INTEGRATION=1 go test -race -count=1 -v -run '^TestHC' ./internal/...
 
   desktop-bundle-check:
     name: Mac client bundle
@@ -38,3 +65,8 @@ jobs:
           app="$RUNNER_TEMP/SuperIU Projects.app"
           test -x "$app/Contents/MacOS/superiu-projects"
           codesign --verify --strict "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SuperIU-Projects-mac-arm64
+          path: dist/SuperIU-Projects-mac-arm64.tar.gz
+          if-no-files-found: error

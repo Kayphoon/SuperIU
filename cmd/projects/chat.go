@@ -67,7 +67,8 @@ func (w *workspace) chat(p projects.Project, f *projects.Feature, t projects.Thr
 		})
 	}
 	ui.Row().Style(s.Gap(8)).Children(func() {
-		ui.Text(fmt.Sprintf("%s  ·  %.6s", agentNames[t.Agent], t.ID)).Style(label, flex)
+		ui.Text(fmt.Sprintf("%s  ·  %.6s", agentNames[t.Agent], t.ID)).Style(label)
+		ui.Text(func() string { return stateText(w.status(t.ID)) }).Style(muted, flex, s.NoWrap(true))
 		ui.Button("对话").Disabled(func() bool { return !ch.terminal.Get() }).OnClick(func() { ch.terminal.Set(false) })
 		ui.Button("终端").Disabled(ch.terminal).OnClick(func() { ch.terminal.Set(true) })
 		ui.Button("刷新").OnClick(ch.reload)

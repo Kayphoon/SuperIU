@@ -72,6 +72,9 @@ type workspace struct {
 	problem           *ui.Signal[string]
 	sessions          map[target]*session
 	api               client
+	live              *ui.Signal[map[string]rpc.Live]
+	outdated          *ui.Signal[bool]
+	watching, closed  bool
 }
 
 func view() { render(rpc.NewClient()) }
@@ -94,7 +97,9 @@ func render(api client) {
 	w := &workspace{
 		api: api, ctx: c, connection: ui.NewSignal("dev · 连接中"), refreshing: ui.NewSignal(false),
 		busy: ui.NewSignal(""), problem: ui.NewSignal(""), generation: ui.NewSignal(0), sessions: make(map[target]*session),
+		live: newLiveSignal(), outdated: ui.NewSignal(false),
 	}
+	ui.OnCleanup(func() { w.closed = true })
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 		ui.Show(func() bool { return w.problem.Get() != "" }, func() {
 			ui.Row().Style(s.Padding(10, 18), s.Gap(12)).Children(func() {
@@ -104,6 +109,7 @@ func render(api client) {
 				ui.Button("关闭提示").OnClick(func() { w.problem.Set("") })
 			})
 		})
+		ui.Show(w.outdated, func() { ui.Text(outdated).Style(muted, s.Padding(8, 18)) })
 		ui.Show(w.locked, func() { ui.Text(w.busy).Style(muted, s.Padding(8, 18)) })
 		type layoutKey struct {
 			version int
@@ -226,6 +232,11 @@ func (w *workspace) install(res rpc.Response) bool {
 		return false
 	}
 	w.state, w.version, w.ready, w.stale = *res.State, res.Revision, true, false
+	if res.Protocol != 0 {
+		w.live.Set(res.Live)
+		w.watch(res.Cursor)
+	}
+	w.outdated.Set(res.Protocol == 0)
 	return true
 }
 
@@ -332,6 +343,10 @@ func explain(err error) string {
 		return "当前项目中已有同名需求，请修改标题。"
 	case "Herdr agent identity or foreground process changed, refusing access":
 		return "执行器身份已变化或线程已结束，已停止访问。请检查 Herdr 或新建线程。"
+	case "thread waits for a choice":
+		return "线程正在等你选择，这时发文字会被当成答案。请先在终端里回答。"
+	case "message not sent":
+		return "终端没有接收，消息未发出，可以重试。"
 	case "invalid prompt":
 		return "消息含有不支持的控制字符。"
 	}

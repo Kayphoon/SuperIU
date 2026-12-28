@@ -39,8 +39,15 @@ func localHC() (hcClient, error) {
 	return hcClient{filepath.Join(home, ".local/bin/hc"), s}, nil
 }
 
+// ErrNotSent means that hc refused before typing anything, so a retry is safe.
+var ErrNotSent = errors.New("nothing was typed")
+
 func (c hcClient) call(dst any, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	return c.callFor(15*time.Second, dst, args...)
+}
+
+func (c hcClient) callFor(limit time.Duration, dst any, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.binary, append([]string{"--json"}, args...)...)
 	cmd.WaitDelay = time.Second
@@ -54,6 +61,12 @@ func (c hcClient) call(dst any, args ...string) error {
 	if err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
+		}
+		// hc's documented exit codes for a refusal: usage, not found, machine,
+		// unavailable, parameters, target, config, blocked, status, finished.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() >= 2 && exit.ExitCode() <= 11 {
+			return fmt.Errorf("hc %s: %w: exit %d", args[0], ErrNotSent, exit.ExitCode())
 		}
 		return fmt.Errorf("hc %s: %w", args[0], err)
 	}
@@ -88,6 +101,10 @@ type hcTerminal struct {
 		Name string
 		Argv []string
 	}
+	Status *struct{ State, Kind, Msg string }
+	// Records can hold a startup dialog before the main status is reported.
+	Records  map[string]struct{ State, Kind string }
+	StatusMS int64 `json:"status_ms"`
 }
 
 // Linux /proc/<pid>/stat fields after comm (which can itself contain ')').
@@ -161,6 +178,10 @@ func (c hcClient) inspect(h *hcHandle, starting bool) error {
 	if err := c.call(&t, "get", h.Address); err != nil {
 		return err
 	}
+	return h.verify(t, starting)
+}
+
+func (h *hcHandle) verify(t hcTerminal, starting bool) error {
 	if t.Address != h.Address || t.Name != h.Name || t.Cwd != h.Root || !slices.Equal(t.Argv, h.Argv) || t.State != "live" || t.Keep == nil || *t.Keep || t.PID <= 0 || t.CreatedMS <= 0 {
 		return errHC
 	}
@@ -180,8 +201,19 @@ func (c hcClient) inspect(h *hcHandle, starting bool) error {
 	return nil
 }
 
+// Spec describes one session to start.
+type Spec struct {
+	Root, Agent string
+}
+
+var hookCommand string
+
+// SetHookCommand sets the shell command that Claude's session hooks run.
+func SetHookCommand(command string) { hookCommand = command }
+
 // HCStart launches a local program directly, without a parent shell or keep recovery.
-func HCStart(root, agent string) (string, error) {
+func HCStart(spec Spec) (string, error) {
+	root, agent := spec.Root, spec.Agent
 	if !supported(agent) || !filepath.IsAbs(root) {
 		return "", errors.New("invalid agent or project path")
 	}
@@ -210,6 +242,9 @@ func HCStart(root, agent string) (string, error) {
 		id[6], id[8] = id[6]&15|64, id[8]&63|128
 		h.Record = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 		h.Argv = append(h.Argv, "--session-id", h.Record)
+		if hookCommand != "" {
+			h.Argv = append(h.Argv, "--settings", HookSettings(hookCommand))
+		}
 	}
 	var run struct{ Address, Name, Cwd, State string }
 	args := []string{"run", "--bg", "--no-parent", "--no-notify", "--name", h.Name, "--cwd", root, "--"}
@@ -238,12 +273,23 @@ func HCStart(root, agent string) (string, error) {
 	return "", errHC
 }
 
-func hcCheck(token string) (hcClient, hcHandle, error) {
+func hcDecode(c hcClient, token string) (hcHandle, error) {
 	var h hcHandle
+	b, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	if err != nil || len(b) <= sha256.Size || !hmac.Equal(b[:sha256.Size], hcMAC(b[sha256.Size:])) || json.Unmarshal(b[sha256.Size:], &h) != nil || h.Session != c.session {
+		return h, errHC
+	}
+	return h, nil
+}
+
+func hcCheck(token string) (hcClient, hcHandle, error) {
 	c, err := localHC()
-	b, decodeErr := base64.RawURLEncoding.Strict().DecodeString(token)
-	if err != nil || decodeErr != nil || len(b) <= sha256.Size || !hmac.Equal(b[:sha256.Size], hcMAC(b[sha256.Size:])) || json.Unmarshal(b[sha256.Size:], &h) != nil || h.Session != c.session {
-		return c, h, errHC
+	if err != nil {
+		return c, hcHandle{}, errHC
+	}
+	h, err := hcDecode(c, token)
+	if err != nil {
+		return c, h, err
 	}
 	core, err := c.generation()
 	if err != nil || core != h.Core {
@@ -252,14 +298,14 @@ func hcCheck(token string) (hcClient, hcHandle, error) {
 	return c, h, c.inspect(&h, false)
 }
 
-func hcInput(token, action, value string) error {
+func hcInput(token, action string, limit time.Duration, values ...string) error {
 	c, h, err := hcCheck(token)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	var result struct{ Turn *uint64 }
 	// hc addresses are permanent on this core. Live names can be reused.
-	if err := c.call(&result, action, "--", h.Address, value); err != nil {
+	if err := c.callFor(limit, &result, append([]string{action, "--", h.Address}, values...)...); err != nil {
 		return err
 	}
 	if result.Turn == nil {
@@ -268,11 +314,13 @@ func hcInput(token, action, value string) error {
 	return nil
 }
 
+// HCSend submits text once. hc holds it for up to 60 s while the terminal has
+// an unfinished draft, so the limit is longer than that.
 func HCSend(handle, text string) error {
 	if strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\x1b") {
-		return errors.New("invalid prompt")
+		return fmt.Errorf("%w: invalid prompt", ErrNotSent)
 	}
-	return hcInput(handle, "send", text)
+	return hcInput(handle, "send", 75*time.Second, text)
 }
 
 func HCKey(handle, key string) error {
@@ -283,7 +331,97 @@ func HCKey(handle, key string) error {
 	default:
 		return errors.New("unsupported key")
 	}
-	return hcInput(handle, "keys", key)
+	return hcInput(handle, "keys", 15*time.Second, key)
+}
+
+// Observation is what can be seen of one thread without changing it.
+type Observation struct {
+	// Ended: hc no longer has this terminal, or it belongs to another Core.
+	Ended bool
+	// Unclear: the terminal lives but its foreground program is not the agent.
+	Unclear bool
+	// Program is the agent's own report through hc, with its time in ms.
+	Program, ProgramKind string
+	ProgramAt            int64
+	// Session is the provider's session ID when it is known for certain.
+	Session string
+	// Turn comes from the session record. Size is the record's length.
+	Turn Turn
+	Size int64
+}
+
+// HCObserve looks at every handle with two hc calls in total. An error means
+// that hc itself could not be asked, so nothing new is known about any of them.
+func HCObserve(handles []string) ([]Observation, error) {
+	c, err := localHC()
+	if err != nil {
+		return nil, err
+	}
+	core, err := c.generation()
+	if err != nil {
+		return nil, err
+	}
+	var list struct{ Terminals []hcTerminal }
+	if err := c.call(&list, "ls"); err != nil {
+		return nil, err
+	}
+	live := make(map[string]hcTerminal, len(list.Terminals))
+	for _, t := range list.Terminals {
+		live[t.Address] = t
+	}
+	out := make([]Observation, len(handles))
+	for i, token := range handles {
+		h, err := hcDecode(c, token)
+		if err != nil {
+			out[i].Ended = true
+			continue
+		}
+		t, ok := live[h.Address]
+		if !ok || h.Core != core || t.CreatedMS != h.CreatedMS || t.State != "live" {
+			out[i].Ended = true
+		} else {
+			if h.verify(t, false) != nil {
+				out[i].Unclear = true
+			}
+			if t.Status != nil {
+				out[i].Program, out[i].ProgramKind, out[i].ProgramAt = t.Status.State, t.Status.Kind, t.StatusMS
+			} else {
+				for _, r := range t.Records {
+					if r.State == "blocked" {
+						out[i].Program, out[i].ProgramKind, out[i].ProgramAt = r.State, r.Kind, t.StatusMS
+					}
+				}
+			}
+		}
+		out[i].Session = h.Record
+		if file, _, err := h.recordFile(); err == nil {
+			if turn, size, err := fileTurn(h.Agent, file); err == nil {
+				out[i].Turn, out[i].Size = turn, size
+			}
+		}
+	}
+	return out, nil
+}
+
+// HCSession is the provider session that a handle was started with, if known.
+func HCSession(handle string) string {
+	c, err := localHC()
+	if err != nil {
+		return ""
+	}
+	h, err := hcDecode(c, handle)
+	if err != nil {
+		return ""
+	}
+	return h.Record
+}
+
+func (h hcHandle) recordFile() (string, string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || h.Record == "" {
+		return "", "", errRecord
+	}
+	return locate(home, handle{Root: h.Root, Agent: h.Agent}, reference{Kind: "id", Value: h.Record})
 }
 
 func HCScreen(handle string) (string, error) {

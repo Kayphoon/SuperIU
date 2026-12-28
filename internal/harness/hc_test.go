@@ -66,10 +66,25 @@ func TestHCIntegration(t *testing.T) {
 			t.Errorf("stop test core: %v %+v", err, result)
 		}
 	}()
+	hooked := filepath.Join(dir, "hooked")
+	SetHookCommand("/bin/cat >> '" + hooked + "'")
+	defer SetHookCommand("")
+	// The simulated CLIs report through OSC 7501 and run session hooks the way
+	// the real ones are documented to.
 	const fake = `#!/usr/bin/python3
-import os, sys
-print('SIMULATED', os.path.basename(sys.argv[0]), *sys.argv[1:], flush=True)
+import json, os, subprocess, sys
+print('SIMULATED', os.path.basename(sys.argv[0]), *[a for a in sys.argv[1:] if a[0] != '{'], flush=True)
 for line in sys.stdin:
+    word = line.split()
+    if word[:1] == ['state']:
+        print('\033]7501;state=' + word[1] + '\033\\', end='', flush=True)
+    if word[:1] == ['hook']:
+        settings = json.loads(sys.argv[sys.argv.index('--settings') + 1])
+        for group in settings['hooks'][word[1]]:
+            for h in group['hooks']:
+                subprocess.run(['/bin/sh', '-c', h['command']], input=json.dumps({'hook_event_name': word[1], 'terminal': os.environ.get('HC_TERMINAL_ID')}).encode())
+    if line.strip() == 'exit':
+        sys.exit(0)
     if line.strip() == 'switch':
         os.execl('/bin/sh', 'sh', '-s')
     print('RECEIVED[' + line.rstrip() + ']', flush=True)
@@ -80,7 +95,7 @@ for line in sys.stdin:
 		if err := os.WriteFile(path, []byte(fake), 0700); err != nil {
 			t.Fatal(err)
 		}
-		token, err := HCStart(dir, agent)
+		token, err := HCStart(Spec{Root: dir, Agent: agent})
 		if err != nil {
 			t.Fatal(agent, err)
 		}
@@ -100,6 +115,25 @@ for line in sys.stdin:
 			time.Sleep(100 * time.Millisecond)
 		}
 		t.Fatalf("missing %q in %q", want, text)
+	}
+	observe := func(token string, ok func(Observation) bool) Observation {
+		t.Helper()
+		var seen []Observation
+		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+			seen, err = HCObserve([]string{token, "invalid"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !seen[1].Ended {
+				t.Fatal("observed an invalid handle")
+			}
+			if ok(seen[0]) {
+				return seen[0]
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("last observation %+v", seen)
+		return Observation{}
 	}
 	reject := func(token string) {
 		t.Helper()
@@ -124,6 +158,25 @@ for line in sys.stdin:
 			t.Fatal(err)
 		}
 		waitScreen(token, "RECEIVED[]")
+		if o := observe(token, func(o Observation) bool { return true }); o.Program != "" || o.Ended || o.Unclear {
+			t.Fatalf("no report must read as no evidence: %+v", o)
+		}
+		for _, state := range []string{"working", "blocked", "done"} {
+			if state == "done" {
+				// hc refuses text while the program is blocked, before typing it.
+				if err := HCSend(token, "state done"); !errors.Is(err, ErrNotSent) {
+					t.Fatal("typed into a dialog", err)
+				}
+				if err := c.call(new(any), "send", "--force", token2address(t, token), "state done"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := HCSend(token, "state "+state); err != nil {
+				t.Fatal(err)
+			}
+			if o := observe(token, func(o Observation) bool { return o.Program == state }); o.ProgramAt == 0 {
+				t.Fatalf("%+v", o)
+			}
+		}
 		if _, err := HCMessages(dir, agent, token); !errors.Is(err, errRecord) {
 			t.Fatal(err)
 		}
@@ -151,6 +204,19 @@ for line in sys.stdin:
 		if agent == "claude" {
 			file := filepath.Join(dir, ".claude/projects", claudeEscape.ReplaceAllString(dir, "-"), h.Record+".jsonl")
 			fixture(t, file, fmt.Sprintf(`{"type":"user","sessionId":%q,"cwd":%q,"message":{"role":"user","content":"hello"}}`, h.Record, dir))
+			if o := observe(token, func(o Observation) bool { return o.Size > 0 }); o.Turn.State != "working" || o.Session != h.Record || HCSession(token) != h.Record {
+				t.Fatalf("%+v", o)
+			}
+			if err := HCSend(token, "hook Stop"); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				if b, _ := os.ReadFile(hooked); strings.Contains(string(b), `"Stop"`) && strings.Contains(string(b), `"`+h.Address+`"`) {
+					break
+				} else if time.Now().After(deadline) {
+					t.Fatalf("hook did not run with HC_TERMINAL_ID: %s", b)
+				}
+			}
 			if m, err := HCMessages(dir, agent, token); err != nil || len(m) != 1 || m[0].Text != "hello" {
 				t.Fatal(m, err)
 			}
@@ -174,6 +240,11 @@ for line in sys.stdin:
 			}
 		}
 	}
+	if err := HCSend(live, "exit"); err != nil {
+		t.Fatal(err)
+	}
+	observe(live, func(o Observation) bool { return o.Ended })
+	live = start("codex")
 	reject("!" + live)
 	t.Setenv("SUPERIU_HC_SESSION", session+"-other")
 	reject(live)
@@ -186,4 +257,13 @@ for line in sys.stdin:
 		t.Fatal("restarted core unavailable", err)
 	}
 	reject(live)
+}
+
+func token2address(t *testing.T, token string) string {
+	t.Helper()
+	_, h, err := hcCheck(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h.Address
 }

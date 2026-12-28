@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func (state *State) project(id string) (*Project, error) {
@@ -242,7 +243,7 @@ func (s *Store) addThread(projectID, featureID, agent, pane string) (string, err
 		if err != nil {
 			return err
 		}
-		t := Thread{ID: id, Agent: agent, Pane: pane}
+		t := Thread{ID: id, Agent: agent, Pane: pane, CreatedAt: time.Now().UnixMilli()}
 		if featureID == "" {
 			if p.Archived {
 				return errors.New("cannot start thread in archived project")
@@ -262,4 +263,34 @@ func (s *Store) addThread(projectID, featureID, agent, pane string) (string, err
 		return "", err
 	}
 	return id, nil
+}
+
+// EachThread visits every thread of a project in place.
+func (p *Project) EachThread(visit func(*Thread)) {
+	for i := range p.ProjectThreads {
+		visit(&p.ProjectThreads[i])
+	}
+	for i := range p.Features {
+		for j := range p.Features[i].Threads {
+			visit(&p.Features[i].Threads[j])
+		}
+	}
+}
+
+// ChangeThread edits one thread in place.
+func (s *Store) ChangeThread(id string, change func(*Thread) error) error {
+	return s.transaction(func(state *State) error {
+		var found *Thread
+		for i := range state.Projects {
+			state.Projects[i].EachThread(func(t *Thread) {
+				if t.ID == id && id != "" {
+					found = t
+				}
+			})
+		}
+		if found == nil {
+			return errors.New("unknown thread")
+		}
+		return change(found)
+	})
 }

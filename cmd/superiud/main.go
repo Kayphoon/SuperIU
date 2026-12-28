@@ -30,11 +30,17 @@ func run() error {
 				return err
 			}
 		}
+		command, err := hookCommand(dir)
+		if err != nil {
+			return err
+		}
+		harness.SetHookCommand(command)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return serve(ctx, dir, server.Runner{
 			Start: harness.HCStart, Send: harness.HCSend, Key: harness.HCKey,
 			Screen: harness.HCScreen, Messages: harness.HCMessages,
+			Observe: harness.HCObserve, Session: harness.HCSession,
 		})
 	}
 	if len(os.Args) == 2 {
@@ -43,7 +49,10 @@ func run() error {
 			return bridge(dir, os.Stdin, os.Stdout)
 		case "rpc":
 			return request(dir, os.Stdin, os.Stdout)
+		case "hook":
+			hook(dir, os.Stdin)
+			return nil
 		}
 	}
-	return errors.New("usage: superiud [bridge|rpc]")
+	return errors.New("usage: superiud [bridge|rpc|hook]")
 }

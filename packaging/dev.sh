@@ -1,7 +1,10 @@
 #!/bin/sh
 # Run on dev as the user who owns the project directories and the installed hc.
+# Pass the path of a superiud downloaded from GitHub Actions to skip the build.
 set -eu
 umask 077
+prebuilt=${1:-}
+[ -z "$prebuilt" ] || prebuilt=$(realpath -- "$prebuilt")
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Linux ]
 [ -x "$HOME/.local/bin/hc" ]
@@ -16,7 +19,11 @@ for path in "$service" "$bin" "$state/hc.key"; do
 done
 stage=$(mktemp -d "$state/.install.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$stage/superiud" ./cmd/superiud
+if [ -n "$prebuilt" ]; then
+    install -m 700 "$prebuilt" "$stage/superiud"
+else
+    CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$stage/superiud" ./cmd/superiud
+fi
 if [ ! -e "$state/hc.key" ]; then
     if [ -e "$state/projects.json" ]; then printf 'Restore the original hc.key before updating.\n' >&2; exit 1; fi
     head -c 32 /dev/urandom > "$stage/hc.key"

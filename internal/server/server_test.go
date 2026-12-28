@@ -29,12 +29,12 @@ func TestOperations(t *testing.T) {
 	root := t.TempDir()
 	var calls []string
 	s := setup(t, Runner{
-		Start: func(r, agent string) (string, error) {
-			if r != root {
-				t.Fatal(r)
+		Start: func(spec harness.Spec) (string, error) {
+			if spec.Root != root {
+				t.Fatal(spec)
 			}
-			calls = append(calls, agent)
-			return "secret-" + agent, nil
+			calls = append(calls, spec.Agent)
+			return "secret-" + spec.Agent, nil
 		},
 		Send: func(h, text string) error {
 			calls = append(calls, h+":"+text)
@@ -84,12 +84,18 @@ func TestOperations(t *testing.T) {
 	call(rpc.Request{Op: "start", Project: other, Feature: f, Agent: "pi"}, true)
 	call(rpc.Request{Op: "start", Project: p, Agent: "sh"}, true)
 	primary := call(rpc.Request{Op: "start", Project: p, Agent: "codex"}, false).ID
-	out := call(rpc.Request{Op: "start", Project: p, Feature: f, Agent: "pi", Text: "first"}, true)
+	out := call(rpc.Request{Op: "start", Project: p, Feature: f, Agent: "pi", Text: "first"}, false)
 	thread := out.ID
 	proj := out.State.Projects[0]
 	if primary == "" || thread == "" || proj.ProjectThreads[0].Pane != primary || proj.Features[0].Threads[0].Pane != thread || proj.PrimaryID != primary || proj.Memory != "m" || proj.Features[0].Status != "doing" {
 		t.Fatal(proj)
 	}
+	queue := out.Live[thread].Queue
+	if len(queue) != 1 || queue[0].Text != "first" || queue[0].State != "queued" {
+		t.Fatal("first message not waiting for the input box", out.Live)
+	}
+	call(rpc.Request{Op: "discard", Project: p, Thread: thread, Item: "other"}, true)
+	call(rpc.Request{Op: "discard", Project: p, Thread: thread, Item: queue[0].ID}, false)
 	call(rpc.Request{Op: "setPrimary", Project: p, Thread: thread}, false)
 	call(rpc.Request{Op: "send", Project: p, Thread: thread, Text: "next"}, false)
 	call(rpc.Request{Op: "key", Project: p, Thread: primary, Key: "enter"}, false)
@@ -110,7 +116,7 @@ func TestOperations(t *testing.T) {
 	}
 	call(rpc.Request{Op: "screen", Project: p, Thread: primary}, false)
 	call(rpc.Request{Op: "archive", Project: p}, false)
-	if strings.Join(calls, ",") != "codex,pi,secret-pi:first,secret-pi:next,secret-codex:enter,secret-pi,secret-pi,secret-codex" {
+	if strings.Join(calls, ",") != "codex,pi,secret-pi:next,secret-codex:enter,secret-pi,secret-pi,secret-codex" {
 		t.Fatal(calls)
 	}
 }
@@ -120,7 +126,7 @@ func TestConcurrentStart(t *testing.T) {
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	s := setup(t, Runner{
-		Start: func(_, _ string) (string, error) {
+		Start: func(harness.Spec) (string, error) {
 			starts.Add(1)
 			entered <- struct{}{}
 			<-release
@@ -162,7 +168,7 @@ func TestConcurrentStart(t *testing.T) {
 	if a.Error != "" {
 		a, b = b, a
 	}
-	if a.ID == "" || a.Error != "" || b.Error == "" || b.Revision != a.Revision || b.Revision == q.Revision || b.State.Projects[0].ProjectThreads[0].Pane != a.ID || starts.Load() != 1 || sends.Load() != 1 {
+	if a.ID == "" || a.Error != "" || b.Error == "" || b.Revision != a.Revision || b.Revision == q.Revision || b.State.Projects[0].ProjectThreads[0].Pane != a.ID || starts.Load() != 1 || sends.Load() != 0 || len(a.Live[a.ID].Queue) != 1 {
 		t.Fatal(a, b)
 	}
 }
@@ -214,54 +220,5 @@ func TestDirs(t *testing.T) {
 		if out.Root != root || len(out.Dirs) != 1 || out.Dirs[0] != filepath.Join(root, "visible") {
 			t.Fatal(out)
 		}
-	}
-}
-
-func TestFirstMessagePrecedesConcurrentInput(t *testing.T) {
-	first := make(chan struct{})
-	release := make(chan struct{})
-	s := setup(t, Runner{
-		Start: func(string, string) (string, error) { return "private", nil },
-		Send: func(_, text string) error {
-			if text == "first" {
-				close(first)
-				<-release
-			}
-			return nil
-		},
-	})
-	p, err := s.store.Create("p", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	rev := s.call(rpc.Request{Op: "snapshot"}).Revision
-	started := make(chan rpc.Response, 1)
-	go func() {
-		started <- s.call(rpc.Request{Op: "start", Project: p, Revision: rev, Agent: "pi", Text: "first"})
-	}()
-	select {
-	case <-first:
-	case <-time.After(2 * time.Second):
-		t.Fatal("first send stalled")
-	}
-	snap := s.call(rpc.Request{Op: "snapshot"})
-	id := snap.State.Projects[0].PrimaryID
-	if id == "" {
-		close(release)
-		t.Fatal("thread not saved before delivery")
-	}
-	next := make(chan rpc.Response, 1)
-	go func() {
-		next <- s.call(rpc.Request{Op: "send", Project: p, Thread: id, Text: "next"})
-	}()
-	select {
-	case <-next:
-		close(release)
-		t.Fatal("second input overtook first delivery")
-	case <-time.After(30 * time.Millisecond):
-	}
-	close(release)
-	if a, b := <-started, <-next; a.ID != id || a.Error != "" || b.Error != "" {
-		t.Fatal(a, b)
 	}
 }

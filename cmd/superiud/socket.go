@@ -72,8 +72,14 @@ func serve(ctx context.Context, dir string, runner server.Runner) error {
 		return err
 	}
 	defer ln.Close()
+	app := server.New(store, runner)
+	// The sweep ends before Shutdown, which would wait for open watches.
+	sweep, stop := context.WithCancel(ctx)
+	swept := make(chan struct{})
+	go func() { app.Run(sweep); close(swept) }()
+	defer func() { stop(); <-swept; app.Wait() }()
 	srv := &http.Server{
-		Handler:           server.New(store, runner),
+		Handler:           app,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       time.Minute,
 		IdleTimeout:       2 * time.Minute,
@@ -84,6 +90,7 @@ func serve(ctx context.Context, dir string, runner server.Runner) error {
 	case <-ctx.Done():
 		return srv.Shutdown(context.Background())
 	case err := <-done:
+		stop()
 		srv.Shutdown(context.Background())
 		return err
 	}
@@ -159,6 +166,13 @@ func request(dir string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	defer conn.Close()
+	return exchange(conn, body, func(r *http.Response) error {
+		_, err := io.Copy(out, r.Body)
+		return err
+	})
+}
+
+func exchange(conn io.ReadWriter, body []byte, read func(*http.Response) error) error {
 	req, err := http.NewRequest(http.MethodPost, "http://localhost"+rpc.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -176,6 +190,5 @@ func request(dir string, in io.Reader, out io.Writer) error {
 	if resp.StatusCode != http.StatusOK {
 		return errors.New(resp.Status)
 	}
-	_, err = io.Copy(out, resp.Body)
-	return err
+	return read(resp)
 }

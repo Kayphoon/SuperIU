@@ -15,7 +15,12 @@ import (
 type State struct {
 	Active   string
 	Projects []Project
+	// Version guards one backup before the first write in a newer format. An
+	// older superiud drops fields that it does not know.
+	Version int `json:",omitempty"`
 }
+
+const stateVersion = 2
 
 type Project struct {
 	ID, Name, Root, Instructions, Memory string
@@ -32,6 +37,18 @@ type Feature struct {
 
 type Thread struct {
 	ID, Agent, Pane string
+	CreatedAt       int64 `json:",omitempty"` // ms
+	// Seen is when the user last looked at this thread's result. Queue holds
+	// messages that wait for the CLI. Both travel in the live view only.
+	Seen  int64      `json:",omitempty"`
+	Queue []Outgoing `json:",omitempty"`
+}
+
+// Outgoing is a message on its way into a thread's terminal. Its state is on
+// disk before the text is typed, so a crash never types it twice.
+type Outgoing struct {
+	ID, Text string
+	State    string // queued, sending, uncertain
 }
 
 type Store struct {
@@ -63,14 +80,22 @@ func (s *Store) Snapshot() State {
 	out.Projects = slices.Clone(out.Projects)
 	for i := range out.Projects {
 		p := &out.Projects[i]
-		p.ProjectThreads = slices.Clone(p.ProjectThreads)
+		p.ProjectThreads = cloneThreads(p.ProjectThreads)
 		p.Features = slices.Clone(p.Features)
 		for j := range p.Features {
 			f := &p.Features[j]
-			f.Threads = slices.Clone(f.Threads)
+			f.Threads = cloneThreads(f.Threads)
 		}
 	}
 	return out
+}
+
+func cloneThreads(threads []Thread) []Thread {
+	threads = slices.Clone(threads)
+	for i := range threads {
+		threads[i].Queue = slices.Clone(threads[i].Queue)
+	}
+	return threads
 }
 
 // Lock a stable sibling inode because rename replaces the state file itself.
@@ -112,6 +137,12 @@ func (s *Store) transaction(change func(*State) error) error {
 		}
 	}
 	if change != nil {
+		if info != nil && state.Version < stateVersion {
+			if err := backup(s.path, state.Version); err != nil {
+				return err
+			}
+		}
+		state.Version = stateVersion
 		if err := change(&state); err != nil {
 			return err
 		}
@@ -123,6 +154,24 @@ func (s *Store) transaction(change func(*State) error) error {
 	}
 	s.state = state
 	return nil
+}
+
+func backup(path string, version int) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(fmt.Sprintf("%s.v%d.bak", path, max(version, 1)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
 }
 
 func save(path string, state State) error {

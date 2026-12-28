@@ -173,6 +173,9 @@ func (w *workspace) board(p projects.Project, current projects.Feature, narrow b
 						if line, _, _ := strings.Cut(f.Notes, "\n"); line != "" {
 							ui.Text(line).Style(muted, s.NoWrap(true))
 						}
+						ui.Show(func() bool { return w.featureText(f) != "" }, func() {
+							ui.Text(func() string { return w.featureText(f) }).Style(muted, s.TextColor(s.Palette.Accent), s.NoWrap(true))
+						})
 					})
 					ui.Text(fmt.Sprintf("%d 个线程", len(f.Threads))).Style(muted)
 				})
@@ -221,5 +224,6 @@ func (w *workspace) detail(p projects.Project, f projects.Feature) {
 		nav(fmt.Sprintf("%02d   %s  ·  %.6s", i+1, agentNames[t.Agent], t.ID), w.route.thread == t.ID, func() {
 			w.show(route{page: conversation, feature: f.ID, thread: t.ID})
 		})
+		ui.Text(func() string { return stateText(w.status(t.ID)) }).Style(muted, s.Padding(0, 12))
 	}
 }

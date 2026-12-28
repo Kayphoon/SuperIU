@@ -45,6 +45,7 @@ func (w *workspace) primaryView(p projects.Project) {
 				ui.Text(name).Style(label)
 				for _, t := range threads {
 					nav(fmt.Sprintf("%s  ·  %.6s", agentNames[t.Agent], t.ID), t.ID == p.PrimaryID, func() { w.selectPrimary(p, t) })
+					ui.Text(func() string { return stateText(w.status(t.ID)) }).Style(muted, s.Padding(0, 12))
 				}
 			}
 			group("项目会话", p.ProjectThreads)

@@ -88,10 +88,16 @@ func connect(cmd *exec.Cmd) (net.Conn, error) {
 }
 
 func (c *Client) Call(q Request) (Response, error) {
-	read := q.Op == "snapshot" || q.Op == "dirs" || q.Op == "screen" || q.Op == "messages"
+	read := q.Op == "snapshot" || q.Op == "dirs" || q.Op == "screen" || q.Op == "messages" || q.Op == "watch"
 	timeout := 20 * time.Second
-	if q.Op == "start" {
+	switch q.Op {
+	case "start":
 		timeout = 75 * time.Second
+	case "send":
+		// hc waits up to 60 s for an unfinished draft in the terminal.
+		timeout = 80 * time.Second
+	case "watch":
+		timeout = 40 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

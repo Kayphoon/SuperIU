@@ -8,7 +8,7 @@
 
 1. 确保系统 SSH 的 `dev` 别名能免交互登录，且已确认主机公钥。打开 `SuperIU Projects.app`，侧栏显示「dev · 已连接」。断线恢复后点「刷新项目」。连接失败时不会切换到 Mac 本地项目。
 2. 点「新增项目」，浏览 dev 上的文件夹或粘贴 Linux 绝对路径。目录和项目名不可重复。Mac 旧版 `~/Library/Application Support/SuperIU Projects/projects.json` 不再被读取。两台机器的工作目录各自独立，切换服务端不会同步未提交的改动。
-3. 进入项目默认打开主对话。可先点「仅启动」，在「终端」检查登录和信任提示。直接点「发送」会创建会话并发送一次。若结果不确定，先刷新并检查原线程，避免重复提交。指令和记忆只在手动插入后发送。未发送的草稿和当前浏览位置只在本次客户端进程保留。
+3. 进入项目默认打开主对话。可先点「仅启动」，在「终端」检查登录和信任提示。直接点「发送」会创建会话，第一条消息先存在 dev，等 CLI 的输入框出现才输入一次，不会被当成登录或信任提示的答案。若结果不确定，先检查原线程，不会自动重发。指令和记忆只在手动插入后发送。未发送的草稿和当前浏览位置只在本次客户端进程保留。
 4. 需求看板支持手动调整阶段、为一条需求启动多条线程、将现有线程设为项目主对话。切换主对话不会复制会话。归档保留目录、线程和记录，不会停止正在执行的任务。各线程共用项目根目录，并行修改前请自行准备独立目录。
 5. Claude Code 启动时绑定显式会话 ID。无法确认结构化记录时，界面显示同一 dev 终端最近 200 行。点「终端」使用常用按键。当前 hc 版本下 Codex、agy、Pi 使用终端输出。已退出的 CLI 不会自动恢复。自研 Agent Loop、自动派工和手机界面尚未实现。
 
@@ -31,15 +31,18 @@ systemctl --user status superiu-next.service
 printf '%s\n' '{"Op":"snapshot"}' | ssh -T dev '~/.local/bin/superiud rpc'
 ```
 
-`snapshot` 返回项目和 `Revision`。提交项目变更或 `start` 需附此前版本，冲突时先刷新。`screen`、`messages`、`send`、`key` 只接受已登记的 `Project` 和 `Thread` ID。执行端句柄不下发。读请求可以重试，消息和写操作不会自动重放。接口依赖 SSH 身份和私有 socket 权限，不应直接转发到公网。将来手机接入时可用独立的受限 SSH 身份，只允许运行桥接命令，或增加支持设备授权的网关。
+`snapshot` 返回项目、`Revision`、协议版本 `Protocol` 和每条线程的实时状态 `Live`。`watch` 带上次的 `Cursor` 等最多 25 秒，有变化立刻返回同样的内容。提交项目变更或 `start` 需附此前版本，冲突时先刷新。`screen`、`messages`、`send`、`key` 只接受已登记的 `Project` 和 `Thread` ID。执行端句柄不下发。读请求可以重试，消息和写操作不会自动重放。接口依赖 SSH 身份和私有 socket 权限，不应直接转发到公网。将来手机接入时可用独立的受限 SSH 身份，只允许运行桥接命令，或增加支持设备授权的网关。
 
 ## 验证和打包
 
-```sh
-go test ./...
-go vet ./...
-SUPERIU_HC_INTEGRATION=1 go test -count=1 -run '^TestHCIntegration$' ./internal/harness
-sh packaging/macos.sh
-```
+不在自己的 Mac 上编译或跑测试。推送分支后由 GitHub Actions 检查，包括：
 
-集成测试使用隔离的真实 hc 和模拟的四种 CLI，不调用模型。在 Mac 上可指定 `SUPERIU_TEST_DEV_DIR` 为已有 dev 项目目录，运行 `go test -count=1 -run TestDevConnection ./internal/rpc` 实测只读重连。Linux 交叉编译产物为 `dist/SuperIU-Projects-mac-arm64.tar.gz`，在 Mac 解压后用 `codesign --force --sign - 'SuperIU Projects.app'` 签名并用 `codesign --verify --strict 'SuperIU Projects.app'` 验证。此构建未做 Apple 公证。
+- `go vet`、带竞态检测的 `go test` 和 Linux 服务端构建。
+- 安装 hc 0.1.23，用模拟的四种 CLI 跑真实终端测试，不调用模型。
+- 在 macOS 上打包和验签。
+
+每次检查都会上传 `superiud-linux`（amd64 和 arm64）与 `SuperIU-Projects-mac-arm64`。Mac 客户端下载解压后即可打开，未做 Apple 公证。在 dev 上安装下载好的服务端时，把文件路径传给安装脚本：
+
+```sh
+sh packaging/dev.sh ./superiud-linux-amd64
+```

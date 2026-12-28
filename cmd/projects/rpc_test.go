@@ -20,6 +20,8 @@ type fakeRPC struct {
 	calls   []rpc.Request
 	after   func(rpc.Request, *rpc.Response)
 	before  func(rpc.Request) (rpc.Response, error, bool)
+	live    map[string]rpc.Live
+	push    chan struct{} // nil: a watch never returns
 }
 
 func (f *fakeRPC) open() *ui.Tester { return ui.NewTester(func() { render(f) }, 1280, 820) }
@@ -39,9 +41,23 @@ func (f *fakeRPC) snapshot() rpc.Response {
 			p.Features[j].Threads = slices.Clone(p.Features[j].Threads)
 		}
 	}
-	return rpc.Response{State: &s, Revision: fmt.Sprintf("v%d", f.version)}
+	return rpc.Response{State: &s, Revision: fmt.Sprintf("v%d", f.version), Protocol: rpc.Protocol, Cursor: "c", Live: f.live}
+}
+
+// show publishes a live view the way superiud answers an open watch.
+func (f *fakeRPC) show(live map[string]rpc.Live) {
+	f.mu.Lock()
+	f.live = live
+	f.mu.Unlock()
+	f.push <- struct{}{}
 }
 func (f *fakeRPC) Call(q rpc.Request) (rpc.Response, error) {
+	if q.Op == "watch" {
+		<-f.push
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.snapshot(), nil
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, q)

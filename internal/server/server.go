@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Kayphoon/SuperIU/internal/harness"
 	"github.com/Kayphoon/SuperIU/internal/projects"
@@ -20,22 +21,30 @@ import (
 )
 
 type Runner struct {
-	Start    func(root, agent string) (string, error)
+	Start    func(harness.Spec) (string, error)
 	Send     func(handle, text string) error
 	Key      func(handle, key string) error
 	Screen   func(handle string) (string, error)
 	Messages func(root, agent, handle string) ([]harness.Message, error)
+	// Observe looks at many threads at once. Session is the provider's ID.
+	Observe func(handles []string) ([]harness.Observation, error)
+	Session func(handle string) string
 }
 
 type Server struct {
-	mu    sync.Mutex
-	store *projects.Store
-	run   Runner
+	mu         sync.Mutex
+	store      *projects.Store
+	run        Runner
+	live       liveState
+	background sync.WaitGroup
 }
 
 func New(store *projects.Store, run Runner) *Server {
-	return &Server{store: store, run: run}
+	return &Server{store: store, run: run, live: newLive()}
 }
+
+// Wait returns once every message being delivered has ended.
+func (s *Server) Wait() { s.background.Wait() }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != rpc.Endpoint {
@@ -71,21 +80,38 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Only edit detached snapshots. Execution always uses the private store values.
-func snapshot(state projects.State) rpc.Response {
-	mask := func(threads []projects.Thread) {
-		for i := range threads {
-			threads[i].Pane = threads[i].ID
+func (s *Server) snapshot() rpc.Response {
+	// Take the cursor first. A change in between then shows up at the next watch.
+	s.live.mu.Lock()
+	cursor := s.live.cursor()
+	view := make(map[string]rpc.Live, len(s.live.records))
+	for id, r := range s.live.records {
+		if r.view.Thread != "" {
+			view[id] = r.view
 		}
 	}
-	for _, p := range state.Projects {
-		mask(p.ProjectThreads)
-		for _, f := range p.Features {
-			mask(f.Threads)
-		}
+	s.live.mu.Unlock()
+	state := s.store.Snapshot()
+	for i := range state.Projects {
+		state.Projects[i].EachThread(func(t *projects.Thread) {
+			if len(t.Queue) > 0 {
+				// The queue on disk is newer than the last look.
+				v := view[t.ID]
+				if v.Thread == "" {
+					v.Thread, v.State = t.ID, "starting"
+				}
+				v.Queue = t.Queue
+				view[t.ID] = v
+			} else if v, ok := view[t.ID]; ok {
+				v.Queue = nil
+				view[t.ID] = v
+			}
+			t.Pane, t.Queue, t.Seen = t.ID, nil, 0
+		})
 	}
 	data, _ := json.Marshal(state)
 	sum := sha256.Sum256(data)
-	return rpc.Response{State: &state, Revision: hex.EncodeToString(sum[:])}
+	return rpc.Response{State: &state, Revision: hex.EncodeToString(sum[:]), Protocol: rpc.Protocol, Cursor: cursor, Live: view}
 }
 
 func (s *Server) call(q rpc.Request) rpc.Response {
@@ -93,17 +119,19 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 	case "dirs":
 		return directories(q.Root)
 	case "snapshot":
-		return snapshot(s.store.Snapshot())
-	case "select", "screen", "messages":
-		// Read the last committed state even while an agent is starting.
-	case "send", "key":
-		s.mu.Lock()
-		defer s.mu.Unlock()
+		return s.snapshot()
+	case "watch":
+		return s.watch(q)
+	case "hook":
+		return s.hook(q)
+	case "select", "screen", "messages", "seen", "send", "key", "resend", "discard":
+		// Read the last committed state even while an agent is starting. Input
+		// takes its own thread's lock only.
 	case "create", "archive", "update", "addFeature", "updateFeature", "setPrimary", "start":
 		// Serialize revision check through persistence and optional first send.
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		current := snapshot(s.store.Snapshot())
+		current := s.snapshot()
 		if q.Revision != current.Revision {
 			current.Error = "revision conflict"
 			return current
@@ -150,7 +178,8 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 			return s.execute(p, t, q)
 		}
 	}
-	out := snapshot(s.store.Snapshot())
+	s.live.bump()
+	out := s.snapshot()
 	out.ID = id
 	if err != nil {
 		out.Error = err.Error()
@@ -183,7 +212,7 @@ func (s *Server) start(p projects.Project, q rpc.Request) (string, error) {
 	default:
 		return "", errors.New("invalid agent")
 	}
-	handle, err := s.run.Start(p.Root, q.Agent)
+	handle, err := s.run.Start(harness.Spec{Root: p.Root, Agent: q.Agent})
 	if err != nil || strings.TrimSpace(handle) == "" {
 		return "", errors.New("thread start failed")
 	}
@@ -196,9 +225,14 @@ func (s *Server) start(p projects.Project, q rpc.Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if q.Text != "" && s.run.Send(handle, q.Text) != nil {
-		return id, errors.New("thread saved, first message delivery uncertain")
+	// The CLI may still ask about signing in or trusting the folder, and would
+	// take this text as the answer. It is typed once the input box is there.
+	if q.Text != "" {
+		if err := s.enqueue(id, q.Text); err != nil {
+			return id, errors.New("thread saved, first message delivery uncertain")
+		}
 	}
+	s.live.poke()
 	return id, nil
 }
 
@@ -207,9 +241,19 @@ func (s *Server) execute(p projects.Project, t projects.Thread, q rpc.Request) r
 	var err error
 	switch q.Op {
 	case "send":
-		err = s.run.Send(t.Pane, q.Text)
+		return s.send(t, q.Text)
+	case "seen":
+		now := time.Now().UnixMilli()
+		err = s.store.ChangeThread(t.ID, func(t *projects.Thread) error { t.Seen = now; return nil })
+		s.live.poke()
+	case "resend", "discard":
+		err = s.queued(t, q)
 	case "key":
+		lock := s.live.thread(t.ID)
+		lock.Lock()
 		err = s.run.Key(t.Pane, q.Key)
+		lock.Unlock()
+		s.live.poke()
 	case "screen":
 		out.Text, err = s.run.Screen(t.Pane)
 	case "messages":

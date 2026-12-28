@@ -3,6 +3,7 @@ package projects
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -47,7 +48,7 @@ func TestPrimaryHistory(t *testing.T) {
 	if state.Active != "old" || p.PrimaryID != task || len(p.ProjectThreads) != 2 || len(p.Features[0].Threads) != 1 || state.Projects[1].PrimaryID != "" {
 		t.Fatal(state)
 	}
-	if got, ok := p.Thread(task); !ok || got != p.Features[0].Threads[0] {
+	if got, ok := p.Thread(task); !ok || !reflect.DeepEqual(got, p.Features[0].Threads[0]) {
 		t.Fatal(got)
 	}
 	check(t, s.SetPrimary("old", first))

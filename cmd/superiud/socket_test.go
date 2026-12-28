@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kayphoon/SuperIU/internal/harness"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
 	"github.com/Kayphoon/SuperIU/internal/server"
 )
@@ -166,16 +167,8 @@ func TestStaleSocket(t *testing.T) {
 func TestDisconnect(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "dev")
 	started, release := make(chan struct{}), make(chan struct{})
-	var count atomic.Int32
 	stop := launch(t, dir, server.Runner{
-		Start: func(root, agent string) (string, error) { close(started); <-release; return "private", nil },
-		Send: func(h, text string) error {
-			if h != "private" || text != "once" {
-				t.Error("wrong first message")
-			}
-			count.Add(1)
-			return nil
-		},
+		Start: func(harness.Spec) (string, error) { close(started); <-release; return "private", nil },
 	})
 	snap := local(t, dir, rpc.Request{Op: "snapshot"})
 	p := local(t, dir, rpc.Request{Op: "create", Name: "p", Root: t.TempDir(), Revision: snap.Revision})
@@ -205,7 +198,45 @@ func TestDisconnect(t *testing.T) {
 	launch(t, dir, server.Runner{})
 	out := local(t, dir, rpc.Request{Op: "snapshot"})
 	proj := out.State.Projects[0]
-	if count.Load() != 1 || len(proj.ProjectThreads) != 1 || proj.PrimaryID == "" || proj.ProjectThreads[0].Pane != proj.PrimaryID {
-		t.Fatal(count.Load(), proj)
+	queue := out.Live[proj.PrimaryID].Queue
+	if len(queue) != 1 || queue[0].Text != "once" || queue[0].State != "queued" || len(proj.ProjectThreads) != 1 || proj.PrimaryID == "" || proj.ProjectThreads[0].Pane != proj.PrimaryID {
+		t.Fatal(queue, proj)
+	}
+}
+
+func TestHookReport(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dev")
+	var last atomic.Value
+	launch(t, dir, server.Runner{
+		Start:   func(harness.Spec) (string, error) { return "private", nil },
+		Session: func(string) string { return "session-1" },
+		Screen:  func(string) (string, error) { return "Do it?\n\n❯ 1. Yes\n  2. No", nil },
+		Observe: func(h []string) ([]harness.Observation, error) { return make([]harness.Observation, len(h)), nil },
+	})
+	snap := local(t, dir, rpc.Request{Op: "snapshot"})
+	p := local(t, dir, rpc.Request{Op: "create", Name: "p", Root: t.TempDir(), Revision: snap.Revision})
+	id := local(t, dir, rpc.Request{Op: "start", Project: p.ID, Agent: "claude", Revision: p.Revision}).ID
+	state := func(want string) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			got := local(t, dir, rpc.Request{Op: "snapshot"}).Live[id].State
+			if last.Store(got); got == want {
+				return
+			}
+		}
+		t.Fatalf("want %s, last %v", want, last.Load())
+	}
+	hook(dir, strings.NewReader(`{"session_id":"session-1","hook_event_name":"UserPromptSubmit"}`))
+	state("working")
+	hook(dir, strings.NewReader(`{"session_id":"session-1","hook_event_name":"Notification","notification_type":"idle_prompt"}`))
+	hook(dir, strings.NewReader(`not json`))
+	state("working")
+	hook(dir, strings.NewReader(`{"session_id":"session-1","hook_event_name":"Notification","notification_type":"permission_prompt"}`))
+	state("needs_you")
+	// The hook must stay silent and harmless without a server.
+	hook(filepath.Join(t.TempDir(), "gone"), strings.NewReader(`{"session_id":"x","hook_event_name":"Stop"}`))
+	command, err := hookCommand("/a b/c'd")
+	if err != nil || !strings.HasPrefix(command, `SUPERIU_HOME='/a b/c'\''d' '`) || !strings.HasSuffix(command, "' hook") {
+		t.Fatal(command, err)
 	}
 }
