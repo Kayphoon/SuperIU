@@ -52,7 +52,7 @@ jobs:
 
   desktop-bundle-check:
     name: Mac client bundle
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
