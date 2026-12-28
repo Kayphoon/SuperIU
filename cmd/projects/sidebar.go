@@ -324,8 +324,8 @@ func (w *window) groupHead(project string, i item) {
 }
 
 func (w *window) taskRow(project string, i item, wide bool) {
-	press(i.title, func() { w.openTask(i.id) },
-		picked(func() bool { return w.kind == winMain && w.page.Get() == mainChat && w.pane.Get().task == i.id }),
+	open := func() bool { return w.kind == winMain && w.page.Get() == mainChat && w.pane.Get().task == i.id }
+	press(i.title, func() { w.openTask(i.id) }, picked(open),
 		s.Width(s.Fill), s.Padding(sp6+1, sp10), s.Gap(sp10), s.Align(s.Start),
 	).ContextMenu(func(m *ui.Menu) { w.taskMenu(m, project, i.id) }).Children(func() {
 		hbox(s.Height(sp20)).Children(func() { mark(i.mark, markSize, i.part) })
@@ -336,7 +336,12 @@ func (w *window) taskRow(project string, i item, wide bool) {
 					st = s.Of(typeUI, s.TextColor(colorSoft))
 				}
 				ui.Text(i.title).Style(st, flex, oneLine).TooltipTruncated()
-				ui.Text(i.time).Style(typeMicro, tabular, s.NoShrink(true), s.NoWrap(true))
+				ui.Text(i.time).Style(typeMicro, tabular, s.NoShrink(true), s.NoWrap(true), s.TextColor(func() s.Color {
+					if open() {
+						return colorSoft // Faint is too weak on what is picked.
+					}
+					return colorFaint
+				}))
 			})
 			if i.group != "needs" && i.mark != "stopped" && !wide {
 				return
