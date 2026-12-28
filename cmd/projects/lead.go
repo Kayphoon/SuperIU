@@ -117,23 +117,15 @@ func (w *window) mainView(project string) {
 				}
 				return false
 			}
-			b := ui.Button("").Label("任务").Tooltip("打开任务栏").KeepFocus().OnClick(func() {
+			iconBtnBody("任务", "打开任务栏", func() {
 				w.sidebarOpen.Set(false)
 				w.tasksOpen.Set(!w.tasksOpen.Peek())
-			}).Style(
-				quiet, motion(hoverTransition),
-				s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
-				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-				s.TextColor(colorMuted),
-				s.Hover(s.Background(colorHoverOverlay), s.TextColor(colorText)),
-				s.Pressed(s.Background(colorPressOverlay), s.TextColor(colorText)),
-			).Children(func() {
+			}, func() {
 				glyph(icoPanelRight)
 				ui.Show(hasUrgent, func() {
 					urgentDot().Style(s.Position(s.Absolute), s.Top(sp4), s.Right(sp4))
 				})
-			})
-			_ = b
+			}).KeepFocus()
 		})
 	})
 
@@ -158,7 +150,7 @@ func (w *window) holdButton(project string) {
 		return any && p.Held == ""
 	}
 	ui.Show(busy, func() {
-		iconBtn(icoSquare, "全部停止", "全部停止", func() {
+		iconBtn(icoCircleStop, "全部停止", "全部停止", func() {
 			w.write("全部停止", rpc.Request{Op: "hold", Project: project}, nil)
 		}).Disabled(a.locked)
 	})

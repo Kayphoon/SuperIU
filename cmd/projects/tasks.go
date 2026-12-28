@@ -29,6 +29,7 @@ type item struct {
 	state, line, time string
 	head              bool
 	firstHead         bool
+	lastInGroup       bool
 	collapsed         bool
 	count             int
 	thread            string
@@ -127,6 +128,7 @@ func listItems(p projects.Project, live map[string]rpc.Live, query, filter strin
 			continue
 		}
 		slices.Reverse(list) // Newest first.
+		list[len(list)-1].lastInGroup = true
 		isCollapsed := !expandAll && collapsed != nil && collapsed(g.key)
 		out = append(out, item{
 			id: "group:" + g.key, group: g.key, title: g.title,
@@ -273,7 +275,7 @@ func (w *window) taskList(project string) {
 			return "添加任务，由主对话来派"
 		})
 		field.Label("添加任务").Style(
-			flex, s.Height(composerMinH), s.Background(colorRaised), s.Radius(radFull),
+			flex, typeUI, s.Height(composerMinH), s.Background(colorRaised), s.Radius(radFull),
 			s.Padding(0, sp16), s.BorderWidth(1), s.BorderColor(colorBorder),
 		)
 	})
@@ -296,16 +298,23 @@ func (w *window) taskList(project string) {
 	})
 	ui.List(items, func(i item) string { return i.id }, func(i item, _ ui.ListRow) {
 		if i.head {
-			top := sp8
+			top := sp4
 			if !i.firstHead {
-				top = sp32
+				// Last task button pad (8) + outer top (16) + header text inset ((28-16)/2=6) = 30px text-to-text (~32px visual).
+				top = sp16
 			}
-			ui.Row().Style(s.Width(s.Fill), s.Padding(top, sp16, sp4, sp16)).Children(func() {
+			// Outer pad 8 + button inner pad 8 puts group text on the 16px pane grid while hover extends 8px outward.
+			ui.Row().Style(s.Width(s.Fill), s.Padding(top, sp8, 0, sp8)).Children(func() {
 				w.groupHeader(project, i)
 			})
 			return
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Padding(0, sp8, sp24, sp8)).Children(func() {
+		// Between tasks in a group: button pad bottom (8) + outer bottom (8) + next button pad top (8) = 24px text-to-text.
+		bottom := sp8
+		if i.lastInGroup {
+			bottom = 0
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, sp8, bottom, sp8)).Children(func() {
 			w.taskRow(project, i, func() { w.openTask(i.id) })
 		})
 	}).EstimatedRowHeight(estTaskRowH).TrackScroll(w.scrollState("tasks:" + project)).Style(flex)

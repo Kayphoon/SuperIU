@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -381,5 +382,210 @@ func TestTaskListWindowScreenshots(t *testing.T) {
 			saveShot(t, listWin.tt, fmt.Sprintf("460-%s-list-window", mode))
 			_ = strings.TrimSpace(listWin.title)
 		})
+	}
+}
+
+func TestTaskPaneSpacingAndAlignment(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	s := newFakeServer(t, projects.State{Active: "p", Projects: []projects.Project{{
+		ID: "p", Name: "商店", Root: "/work", PrimaryID: "lead",
+		ProjectThreads: []projects.Thread{{ID: "lead", Agent: "claude"}},
+		Leads:          []projects.Lead{{Thread: "lead"}},
+		Features: []projects.Feature{
+			{ID: "f1", Title: "任务甲", Status: "doing", UpdatedAt: now.Add(-10 * time.Minute).UnixMilli(), Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex"}}},
+			{ID: "f2", Title: "任务乙", Status: "doing", UpdatedAt: now.Add(-5 * time.Minute).UnixMilli(), Threads: []projects.Thread{{ID: "t2", N: 2, Agent: "codex"}}},
+			{ID: "f3", Title: "任务丙", Status: "review", UpdatedAt: now.Add(-3 * time.Minute).UnixMilli(), Threads: []projects.Thread{{ID: "t3", N: 3, Agent: "agy"}}},
+		},
+	}}}, map[string]rpc.Live{
+		"lead": {Thread: "lead", State: "idle", Size: 1},
+		"t1":   {Thread: "t1", State: "working", Step: "步骤甲"},
+		"t2":   {Thread: "t2", State: "working", Step: "步骤乙"},
+		"t3":   {Thread: "t3", State: "done", Reply: "已完成丙"},
+	})
+	s.messages["lead"] = []harness.Message{{ID: "1", Role: "assistant", Text: "好", At: now.UnixMilli()}}
+
+	tt := openTestUI(t, s, 1360, 860, ui.TesterOptions{Now: now})
+	waitText(t, tt, "进行中  2")
+	waitText(t, tt, "待验收  1")
+	waitText(t, tt, "步骤甲")
+	waitText(t, tt, "步骤乙")
+
+	hdrTitle, ok1 := tt.Find("任务")
+	tabAll, ok2 := tt.Find("全部")
+	addInput, ok3 := tt.Find("添加任务")
+	grpDoingBtn, ok4 := tt.Find("进行中")
+	grpDoingText, ok5 := tt.Find("进行中  2")
+	grpReviewText, ok6 := tt.Find("待验收  1")
+	btnTop, ok7 := tt.Find("任务乙")
+	btnBot, ok8 := tt.Find("任务甲")
+	lineTop, ok9 := tt.Find("正在做 · 步骤乙")
+	lineBot, ok10 := tt.Find("正在做 · 步骤甲")
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || !ok9 || !ok10 {
+		t.Fatalf("missing boxes: ok=%v %v %v %v %v %v %v %v %v %v", ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10)
+	}
+
+	// Alignment: header title, first tab, add input, group header text, and status shape all share X = paneX + 16.
+	paneLeft := hdrTitle.X - sp16
+	statusShapeX := lineTop.X - iconSize - sp12
+	for name, got := range map[string]float32{
+		"全部标签页": tabAll.X,
+		"添加任务":  addInput.X,
+		"进行中标题": grpDoingText.X,
+		"待验收标题": grpReviewText.X,
+		"状态图形":  statusShapeX,
+	} {
+		if math.Abs(float64(got-hdrTitle.X)) > 0.5 {
+			t.Errorf("%s left X=%v, want %v (paneLeft+16, paneLeft=%v)", name, got, hdrTitle.X, paneLeft)
+		}
+	}
+	// Hover backgrounds of both group header and task row extend 8px outward to paneX + 8.
+	wantHoverX := hdrTitle.X - sp8
+	if math.Abs(float64(grpDoingBtn.X-wantHoverX)) > 0.5 {
+		t.Errorf("group header hover X=%v, want %v", grpDoingBtn.X, wantHoverX)
+	}
+	if math.Abs(float64(btnTop.X-wantHoverX)) > 0.5 {
+		t.Errorf("task row hover X=%v, want %v", btnTop.X, wantHoverX)
+	}
+
+	// Vertical spacing: task-to-task text gap = 24px (8 button bottom + 8 outer bottom + 8 next button top).
+	taskGap := (btnBot.Y + sp8) - (lineTop.Y + lineTop.H)
+	if math.Abs(float64(taskGap-24)) > 1.5 {
+		t.Errorf("task-to-task text gap = %v, want 24 (lineTop=%+v btnBot=%+v)", taskGap, lineTop, btnBot)
+	}
+
+	// Vertical spacing: last task text bottom to next group header text top ~32px (8 + 16 + 6 = 30px using 4px tokens).
+	groupGap := grpReviewText.Y - (lineBot.Y + lineBot.H)
+	if groupGap < 28 || groupGap > 34 {
+		t.Errorf("inter-group text gap = %v, want ~32 (28..34) (lineBot=%+v grpReviewText=%+v)", groupGap, lineBot, grpReviewText)
+	}
+}
+
+func TestSingleLineInputHeightsAndCentering(t *testing.T) {
+	s := multiWindowFixture(t)
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "主对话已就绪")
+	waitText(t, tt, "登录限流")
+
+	checkComposer := func(name string) {
+		t.Helper()
+		pill, okP := tt.Find("消息输入区")
+		area, okA := tt.Find("消息草稿")
+		if !okP || !okA {
+			t.Fatalf("%s: missing pill=%v area=%v", name, okP, okA)
+		}
+		if math.Abs(float64(pill.H-composerMinH)) > 0.5 {
+			t.Errorf("%s: single-line pill height = %v, want %v", name, pill.H, composerMinH)
+		}
+		pillMid := pill.Y + pill.H/2
+		areaMid := area.Y + area.H/2
+		if math.Abs(float64(areaMid-pillMid)) > 1.0 {
+			t.Errorf("%s: text area not vertically centered: areaMid=%v pillMid=%v (area=%+v pill=%+v)", name, areaMid, pillMid, area, pill)
+		}
+		for _, label := range []string{"发送", "停止"} {
+			if btn, ok := tt.Find(label); ok && btn.X >= pill.X-1 && btn.X+btn.W <= pill.X+pill.W+1 {
+				btnMid := btn.Y + btn.H/2
+				if math.Abs(float64(btnMid-pillMid)) > 1.0 {
+					t.Errorf("%s: action button %q not vertically centered: btnMid=%v pillMid=%v", name, label, btnMid, pillMid)
+				}
+			}
+		}
+	}
+
+	// 1. Main chat composer.
+	checkComposer("主对话输入框")
+
+	// 2. Quick-add task input.
+	addBox, ok := tt.Find("添加任务")
+	if !ok {
+		t.Fatal("missing 添加任务 input")
+	}
+	if math.Abs(float64(addBox.H-composerMinH)) > 0.5 {
+		t.Errorf("添加任务 height = %v, want %v", addBox.H, composerMinH)
+	}
+
+	// 3. Task page composer (open in medium 1000px drawer so top overlay layer isolates task page's composer).
+	tt.Resize(1000, 860)
+	mustClick(t, tt, "任务")
+	waitText(t, tt, "登录限流")
+	mustClick(t, tt, "登录限流")
+	waitText(t, tt, "登录每分钟最多 5 次。")
+	checkComposer("任务页输入框")
+
+	// 4. Multi-line growth on 3 lines in main chat composer.
+	tt.Resize(1360, 860)
+	tt.Key(0, ui.KeyEscape)
+	waitText(t, tt, "添加任务")
+	mustClick(t, tt, "消息草稿")
+	tt.Type("第一行内容")
+	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Type("第二行内容")
+	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Type("第三行内容")
+	pillMulti, ok := tt.Find("消息输入区")
+	if !ok {
+		t.Fatal("missing multi-line composer pill")
+	}
+	if pillMulti.H <= 70 || pillMulti.H > composerMaxH {
+		t.Errorf("3-line composer height = %v, want in (70, %v]", pillMulti.H, composerMaxH)
+	}
+}
+
+func TestCodeBlockHorizontalScrollInBubble(t *testing.T) {
+	wideCode := `limiter := ratelimit.NewSlidingWindow(ratelimit.Config{Window: time.Minute, MaxPerAccount: 5, MaxPerIP: 20, KeyPrefix: "superiu:auth:login:sliding:window:v2", BurstFactor: 2})`
+	st, live := baseProject()
+	s := newFakeServer(t, st, live)
+	s.messages["lead"] = []harness.Message{
+		{ID: "1", Role: "assistant", Text: "配置示例如下：\n\n```go\n" + wideCode + "\n```", At: 100},
+	}
+
+	tt := openTestUI(t, s, 1200, 860)
+	waitText(t, tt, "配置示例如下：")
+
+	codeBox, okBox := tt.Find("Code, go")
+	codeSpan, okSpan := tt.Find(wideCode)
+	if !okBox || !okSpan {
+		t.Fatalf("missing code block elements: box=%v span=%v texts=%q", okBox, okSpan, tt.Texts())
+	}
+	if codeBox.W > bubbleMaxW {
+		t.Errorf("code block stretched past bubble max width: W=%v max=%v", codeBox.W, bubbleMaxW)
+	}
+	if codeSpan.W <= codeBox.W+100 {
+		t.Fatalf("expected wide code line to overflow code box: spanW=%v boxW=%v", codeSpan.W, codeBox.W)
+	}
+
+	// Horizontal scroll right inside the code block moves the code text left.
+	p := ui.Point{X: codeBox.X + codeBox.W/2, Y: codeSpan.Y + codeSpan.H/2}
+	beforeX := codeSpan.X
+	tt.Scroll(p, 200, 0)
+	after, ok := tt.Find(wideCode)
+	if !ok {
+		t.Fatal("code line disappeared after horizontal scroll")
+	}
+	if after.X >= beforeX-50 {
+		t.Errorf("code block did not scroll horizontally: beforeX=%v afterX=%v (codeBox=%+v)", beforeX, after.X, codeBox)
+	}
+	// Scroll back left restores original X.
+	tt.Scroll(p, -200, 0)
+	back, ok := tt.Find(wideCode)
+	if !ok || math.Abs(float64(back.X-beforeX)) > 1 {
+		t.Errorf("code block did not scroll back: beforeX=%v backX=%v (ok=%v)", beforeX, back.X, ok)
+	}
+
+	// Narrower chat column (1140 width -> 480px chat column < 620px bubbleMaxW) still constrains and scrolls.
+	tt.Resize(1140, 860)
+	narrowBox, okNB := tt.Find("Code, go")
+	narrowSpan, okNS := tt.Find(wideCode)
+	if !okNB || !okNS {
+		t.Fatalf("missing code block at 1140: box=%v span=%v", okNB, okNS)
+	}
+	if narrowBox.W > 480 {
+		t.Errorf("code block at 1140 overflowed chat column: W=%v", narrowBox.W)
+	}
+	np := ui.Point{X: narrowBox.X + narrowBox.W/2, Y: narrowSpan.Y + narrowSpan.H/2}
+	nBefore := narrowSpan.X
+	tt.Scroll(np, 200, 0)
+	nAfter, _ := tt.Find(wideCode)
+	if nAfter.X >= nBefore-50 {
+		t.Errorf("code block at 1140 did not scroll horizontally: beforeX=%v afterX=%v", nBefore, nAfter.X)
 	}
 }

@@ -407,4 +407,50 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 			})
 		}
 	}
+
+	// Two additional screenshots: visible 15-minute time labels and a 3-line composer draft.
+	baseNow := time.Date(2026, 6, 15, 14, 0, 0, 0, time.Local)
+	t.Run("1200-light-time-labels", func(t *testing.T) {
+		stTime, liveTime := baseProject()
+		stTime.Projects[0].Features[0].UpdatedAt = baseNow.Add(-5 * time.Minute).UnixMilli()
+		s := newFakeServer(t, stTime, liveTime)
+		t1 := baseNow.Add(-65 * time.Minute)
+		t2 := baseNow.Add(-40 * time.Minute)
+		t3 := baseNow.Add(-10 * time.Minute)
+		s.messages["lead"] = []harness.Message{
+			{ID: "1", Role: "user", Text: "先把登录接口的限流方案定一下。", At: t1.UnixMilli()},
+			{ID: "2", Role: "assistant", Text: "好的，按账号每分钟 5 次、按 IP 每分钟 20 次来设计滑动窗口。", At: t1.Add(time.Minute).UnixMilli()},
+			{ID: "3", Role: "user", Text: "半小时前那轮压测结果出来了吗？", At: t2.UnixMilli()},
+			{ID: "4", Role: "assistant", Text: "出来了，峰值 QPS 下误拦截率为 0，可以进入联调阶段。", At: t2.Add(time.Minute).UnixMilli()},
+			{ID: "5", Role: "user", Text: "太好了，把预览和改动摘要发我核对。", At: t3.UnixMilli()},
+			{ID: "6", Role: "assistant", Text: "已整理好，右侧任务栏可以直接展开预览。", At: t3.Add(time.Minute).UnixMilli()},
+		}
+		tt := openTestUI(t, s, 1200, 860, ui.TesterOptions{Now: baseNow})
+		waitText(t, tt, t2.Format("15:04"))
+		waitText(t, tt, t3.Format("15:04"))
+		saveShot(t, tt, "1200-light-time-labels")
+	})
+
+	t.Run("1200-light-composer-multiline", func(t *testing.T) {
+		stMulti, liveMulti := baseProject()
+		stMulti.Projects[0].Features[0].UpdatedAt = baseNow.Add(-5 * time.Minute).UnixMilli()
+		s := newFakeServer(t, stMulti, liveMulti)
+		s.messages["lead"] = []harness.Message{
+			{ID: "1", Role: "user", Text: "准备发下一轮修改说明。", At: baseNow.Add(-5 * time.Minute).UnixMilli()},
+			{ID: "2", Role: "assistant", Text: "好的，请把这一轮要改的几项一次发给我。", At: baseNow.Add(-4 * time.Minute).UnixMilli()},
+		}
+		tt := openTestUI(t, s, 1200, 860, ui.TesterOptions{Now: baseNow})
+		waitText(t, tt, "好的，请把这一轮要改的几项一次发给我。")
+		mustClick(t, tt, "消息草稿")
+		tt.Type("第一行：把任务栏里分组标题和状态图形的左边对齐到 16。")
+		tt.Key(ui.Shift, ui.KeyEnter)
+		tt.Type("第二行：单行输入框高度收回到 40，占位文字竖直居中。")
+		tt.Key(ui.Shift, ui.KeyEnter)
+		tt.Type("第三行：确认气泡里超宽代码块能横向滚动并补测试。")
+		pill, ok := tt.Find("消息输入区")
+		if !ok || pill.H <= 70 {
+			t.Fatalf("expected 3-line composer height > 70, got ok=%v box=%+v", ok, pill)
+		}
+		saveShot(t, tt, "1200-light-composer-multiline")
+	})
 }

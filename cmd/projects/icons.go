@@ -2,7 +2,6 @@ package main
 
 import (
 	"embed"
-	"math"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -34,6 +33,7 @@ var (
 	icoSettings     = mustSVG("settings")
 	icoArrowUp      = mustSVG("arrow-up")
 	icoSquare       = mustSVG("square")
+	icoCircleStop   = mustSVG("circle-stop")
 	icoClose        = mustSVG("x")
 	icoImage        = mustSVG("image")
 	icoFileText     = mustSVG("file-text")
@@ -45,6 +45,10 @@ func glyph(svg *ui.SVG) ui.Element {
 }
 
 func iconBtn(svg *ui.SVG, label, tip string, onClick func()) ui.Element {
+	return iconBtnBody(label, tip, onClick, func() { glyph(svg) })
+}
+
+func iconBtnBody(label, tip string, onClick func(), body func()) ui.Element {
 	b := ui.Button("").Label(label).Tooltip(tip).Style(
 		quiet,
 		motion(hoverTransition),
@@ -54,9 +58,7 @@ func iconBtn(svg *ui.SVG, label, tip string, onClick func()) ui.Element {
 		s.TextColor(colorMuted),
 		s.Hover(s.Background(colorHoverOverlay), s.TextColor(colorText)),
 		s.Pressed(s.Background(colorPressOverlay), s.TextColor(colorText)),
-	).Children(func() {
-		glyph(svg)
-	})
+	).Children(body)
 	if onClick != nil {
 		b.OnClick(onClick)
 	}
@@ -125,7 +127,6 @@ func statusShape(kind string) ui.Element {
 				LineTo(cx+rad*0.82, cy-rad*0.55)
 			p.StrokePath(&path, 1.8, col)
 		default:
-			_ = math.Pi
 			box := ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}
 			p.Border(box, col, 1.5, radFull)
 		}

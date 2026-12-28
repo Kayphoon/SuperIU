@@ -532,11 +532,10 @@ func (w *window) composer(t *talk, hint func() string, blocked func() string, se
 	body := func() {
 		ui.Show(func() bool { return blocked() != "" }, func() { ui.Text(blocked).Style(typeCaption) })
 		var lines ui.Reader[ui.TextLines]
-		pill := ui.Row().Style(
+		pill := ui.Row().Role(ui.RoleGroup).Label("消息输入区").Style(
 			s.Width(s.Fill),
 			s.MinHeight(composerMinH), s.MaxHeight(composerMaxH),
-			s.Padding(sp4, sp8, sp4, sp16), s.Gap(sp8),
-			s.Align(s.End),
+			s.Gap(sp8),
 			s.Background(colorRaised),
 			s.BorderWidth(1), s.BorderColor(colorBorder),
 		)
@@ -553,58 +552,56 @@ func (w *window) composer(t *talk, hint func() string, blocked func() string, se
 			})
 			area.Label("消息草稿").Style(
 				flex, typeBody,
-				s.MinHeight(0), s.MaxHeight(composerMaxH-sp12),
-				s.Padding(sp4, 0),
+				s.MinHeight(0), s.MaxHeight(composerMaxH-sp20),
+				s.Padding(0),
 				s.Background(s.Transparent), s.BorderWidth(0),
 			)
 			lines = area.TrackLines()
 
 			// 28px circular Send / Stop button.
-			ui.Row().Style(s.Padding(sp4, 0), s.NoShrink(true)).Children(func() {
-				ui.Show(showStop, func() {
-					ui.Button("").Label("停止").Tooltip("停止当前执行").Disabled(t.pressing).OnClick(func() {
-						t.pressing.Set(true)
-						w.app.call(rpc.Request{Op: "stop", Project: t.project, Thread: t.thread}, func(_ rpc.Response, err error) {
-							t.pressing.Set(false)
-							if err != nil && !w.closed {
-								w.problem.Set("没能停下，请到「终端」里看。")
-							}
-						})
-					}).Style(
-						motion(hoverTransition),
-						s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
-						s.Align(s.Center), s.Justify(s.Center),
-						s.Radius(radFull), s.BorderWidth(0), s.NoShrink(true),
-						s.Background(colorBad), s.TextColor(colorAccentText),
-						s.Hover(s.Background(hoverOn(colorBad))),
-						s.Pressed(s.Background(pressOn(colorBad))),
-					).Children(func() { glyph(icoSquare) })
-				}, func() {
-					ui.Button("").Label("发送").Tooltip("发送消息").Disabled(func() bool { return !canSend() }).OnClick(submit).Style(
-						motion(hoverTransition),
-						s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
-						s.Align(s.Center), s.Justify(s.Center),
-						s.Radius(radFull), s.BorderWidth(0), s.NoShrink(true),
-						s.Dynamic(func() s.Attr {
-							if canSend() {
-								return s.Of(
-									s.Background(colorAccent), s.TextColor(colorAccentText),
-									s.Hover(s.Background(hoverOn(colorAccent))),
-									s.Pressed(s.Background(pressOn(colorAccent))),
-								)
-							}
-							return s.Of(s.Background(colorBorder), s.TextColor(colorMuted))
-						}),
-					).Children(func() { glyph(icoArrowUp) })
-				})
+			ui.Show(showStop, func() {
+				ui.Button("").Label("停止").Tooltip("停止当前执行").Disabled(t.pressing).OnClick(func() {
+					t.pressing.Set(true)
+					w.app.call(rpc.Request{Op: "stop", Project: t.project, Thread: t.thread}, func(_ rpc.Response, err error) {
+						t.pressing.Set(false)
+						if err != nil && !w.closed {
+							w.problem.Set("没能停下，请到「终端」里看。")
+						}
+					})
+				}).Style(
+					motion(hoverTransition),
+					s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Radius(radFull), s.BorderWidth(0), s.NoShrink(true),
+					s.Background(colorBad), s.TextColor(colorAccentText),
+					s.Hover(s.Background(hoverOn(colorBad))),
+					s.Pressed(s.Background(pressOn(colorBad))),
+				).Children(func() { glyph(icoSquare) })
+			}, func() {
+				ui.Button("").Label("发送").Tooltip("发送消息").Disabled(func() bool { return !canSend() }).OnClick(submit).Style(
+					motion(hoverTransition),
+					s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Radius(radFull), s.BorderWidth(0), s.NoShrink(true),
+					s.Dynamic(func() s.Attr {
+						if canSend() {
+							return s.Of(
+								s.Background(colorAccent), s.TextColor(colorAccentText),
+								s.Hover(s.Background(hoverOn(colorAccent))),
+								s.Pressed(s.Background(pressOn(colorAccent))),
+							)
+						}
+						return s.Of(s.Background(colorBorder), s.TextColor(colorMuted))
+					}),
+				).Children(func() { glyph(icoArrowUp) })
 			})
 		})
 		pill.Style(s.Dynamic(func() s.Attr {
 			l := lines.Get()
 			if l.Count() > 1 || (l.Count() == 1 && len(l.Rows(0)) > 1) || strings.Contains(t.draft.Get(), "\n") {
-				return s.Radius(rad16)
+				return s.Of(s.Radius(rad16), s.Align(s.End), s.Padding(sp8, sp8, sp8, sp16))
 			}
-			return s.Radius(radFull)
+			return s.Of(s.Radius(radFull), s.Align(s.Center), s.Padding(sp4, sp8, sp4, sp16))
 		}))
 	}
 
