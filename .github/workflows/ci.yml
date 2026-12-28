@@ -6,68 +6,35 @@ on:
   pull_request:
     branches: [master]
 
+permissions:
+  contents: read
+
 jobs:
   check:
-    name: check (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: Go tests and Linux server
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Use official npm registry in CI
-        run: rm -f .npmrc
-
-      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-go@v6
         with:
-          version: "12"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm -r build
-
-      - name: Typecheck
-        run: pnpm -r typecheck
-
-      - name: Test
-        run: pnpm test
+          go-version-file: go.mod
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/superiud" ./cmd/superiud
 
   desktop-bundle-check:
-    name: desktop bundle check (macos-latest)
+    name: Mac client bundle
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Use official npm registry in CI
-        run: rm -f .npmrc
-
-      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-go@v6
         with:
-          version: "12"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm -r build
-
-      - name: Package macOS app bundle
-        run: pnpm --filter @agent/desktop run package:mac --no-install
-
-      - name: Verify bundle binary exists
+          go-version-file: go.mod
+      - run: sh packaging/macos.sh
+      - name: Verify executable and signature
         run: |
-          test -f packages/desktop/dist/SuperIU.app/Contents/MacOS/SuperIU
+          tar -xzf dist/SuperIU-Projects-mac-arm64.tar.gz -C "$RUNNER_TEMP"
+          app="$RUNNER_TEMP/SuperIU Projects.app"
+          test -x "$app/Contents/MacOS/superiu-projects"
+          codesign --verify --strict "$app"

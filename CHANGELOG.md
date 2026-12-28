@@ -8,11 +8,13 @@ SuperIU 的重要变更均记录于此。每个版本小节必须同时包含中
 
 ### 中文
 
-- 暂无新变更；滚动 `latest` 渠道当前分发最近一个标签版本的内容。
+- 主线切换至 Go 服务端与 Mygo 桌面客户端。项目、需求和主对话保存在 Linux 开发机上，客户端通过 SSH 连接，执行线程由 Herdr Core 托管。
+- 原 Electron 工程保留在 `backup/electron-v0.2.84`。旧版项目数据不会自动迁移，本次切换保留已有下载。
 
 ### English
 
-- No new changes yet; the rolling `latest` channel currently ships the most recent tagged release.
+- The main branch now contains the Go server and Mygo desktop client. The Linux development host stores projects, features and primary conversations. Clients connect over SSH and Herdr Core manages execution threads.
+- The Electron project remains available on `backup/electron-v0.2.84`. This change leaves existing downloads in place. Migration of legacy project data is manual.
 
 ## v0.2.84 (2026-12-14)
 

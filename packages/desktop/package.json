@@ -3,30 +3,5 @@
   "version": "0.2.84",
   "license": "MIT",
   "private": true,
-  "productName": "SuperIU",
-  "type": "module",
-  "main": "./dist/main.js",
-  "scripts": {
-    "build": "tsc && mkdir -p dist/views && cp -r src/views dist/",
-    "typecheck": "tsc --noEmit",
-    "clean": "rm -rf dist",
-    "start": "electron .",
-    "package:mac": "tsx scripts/bundle-mac.ts",
-    "package:zip": "tsx scripts/bundle-mac.ts --zip",
-    "package:dmg": "tsx scripts/bundle-mac.ts --dmg",
-    "package:dist": "tsx scripts/bundle-mac.ts --zip --dmg"
-  },
-  "dependencies": {
-    "@agent/core": "workspace:*",
-    "@agent/protocol": "workspace:*",
-    "@agent/ui": "workspace:*",
-    "ws": "^8.18.0"
-  },
-  "devDependencies": {
-    "@types/node": "^22.13.9",
-    "@types/ws": "^8.5.14",
-    "electron": "^44.4.3",
-    "tsx": "^4.23.15",
-    "typescript": "^5.8.2"
-  }
+  "productName": "SuperIU"
 }
