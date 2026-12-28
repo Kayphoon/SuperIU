@@ -84,9 +84,16 @@ func (w *window) askCard(project, thread string, terminal func()) {
 		if !k.on {
 			return
 		}
-		ui.Column().Style(s.Padding(14), s.Gap(10), s.Radius(12), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Surface)).Label("要你定的事").Children(func() {
+		ui.Column().Style(
+			s.Padding(sp16), s.Gap(sp12), s.Radius(rad12),
+			s.BorderWidth(1), s.BorderColor(colorWarn),
+			s.Background(colorSurface),
+		).Label("要你定的事").Children(func() {
 			if k.by {
-				ui.Text("它在终端里等你处理，例如登录或勾选多项。").Style(label)
+				ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
+					statusShape("needs")
+					ui.Text("它在终端里等你处理，例如登录或勾选多项。").Style(typeUIStrong, flex)
+				})
 				ui.PrimaryButton("打开终端").OnClick(terminal).Style(s.AlignSelf(s.Start))
 				return
 			}
@@ -96,10 +103,13 @@ func (w *window) askCard(project, thread string, terminal func()) {
 			if question == "" {
 				question = "它在等你选一项"
 			}
-			ui.Text(question).Selectable().Style(label)
+			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
+				statusShape("needs")
+				ui.Text(question).Selectable().Style(typeUIStrong, flex)
+			})
 			if ask.Detail != "" {
-				ui.ScrollView().Style(s.MaxHeight(160), s.Padding(8), s.Radius(8), s.Background(s.Palette.Background)).Children(func() {
-					ui.Text(ask.Detail).Selectable().Style(mono)
+				ui.ScrollView().Style(s.MaxHeight(detailScrollMaxH), s.Padding(sp8), s.Radius(rad8), s.Background(colorBg)).Children(func() {
+					ui.Text(ask.Detail).Selectable().Style(typeMonoUI)
 				})
 			}
 			write := false
@@ -113,27 +123,33 @@ func (w *window) askCard(project, thread string, terminal func()) {
 					if name == "" {
 						name = fmt.Sprintf("第 %d 项", i+1)
 					}
-					ui.RadioBase(c.pick, i).Label(name).Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Padding(9, 12), s.Gap(3), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.MinWidth(0),
-						s.Checked(s.BorderColor(s.Palette.Accent), s.Background(picked))).Children(func() {
-						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-							ui.Text(name).Style(s.MinWidth(0))
+					ui.RadioBase(c.pick, i).Label(name).Style(
+						motion(hoverTransition),
+						s.Direction(s.Vertical), s.Align(s.Stretch),
+						s.Padding(sp8, sp12), s.Gap(sp4), s.Radius(rad8),
+						s.BorderWidth(1), s.BorderColor(colorBorder), s.MinWidth(0),
+						s.Hover(s.Background(colorHoverOverlay)),
+						s.Checked(s.BorderColor(colorAccent), s.Background(colorSelected)),
+					).Children(func() {
+						ui.Row().Style(s.Gap(sp8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+							ui.Text(name).Style(typeUI, s.MinWidth(0))
 							if o.Recommended {
-								ui.Text("推荐").Style(muted, s.TextColor(s.Palette.Accent), s.NoShrink(true))
+								ui.Text("推荐").Style(typeMicro, s.TextColor(colorAccent), s.NoShrink(true))
 							}
 						})
 						if o.Detail != "" {
-							ui.Text(o.Detail).Style(muted)
+							ui.Text(o.Detail).Style(typeCaption)
 						}
 					})
 				}
-			}).Label(question).Style(s.Gap(6))
+			}).Label(question).Style(s.Gap(sp8))
 			if write {
-				ui.Text("都不合适的话，在下面的输入框写你自己的答案。").Style(muted)
+				ui.Text("都不合适的话，在下面的输入框写你自己的答案。").Style(typeCaption)
 			}
 			ui.Show(func() bool { return c.problem.Get() != "" }, func() {
-				ui.Text(c.problem).Style(muted, s.TextColor(s.Palette.Danger))
+				ui.Text(c.problem).Style(typeCaption, s.TextColor(colorBad))
 			})
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
 				ui.PrimaryButton(func() string {
 					switch {
 					case c.sending.Get():
