@@ -19,6 +19,10 @@ import (
 // simulated thread really keeps a Codex record open.
 const simulated = `#!/usr/bin/python3
 import json, os, subprocess, sys, time
+from pathlib import Path
+home = Path(__file__).parents[2]
+sys.stderr = open(home / 'cli.log', 'a', buffering=1)
+print(sys.argv[0], 'TEST_SUPERIUD' in os.environ, os.getenv('SUPERIU_HOME'), os.getenv('HC_TERMINAL_ID'), file=sys.stderr)
 name = os.path.basename(sys.argv[0])
 def state(word):
     print('\033]7501;state=' + word + '\033\\', end='', flush=True)
@@ -29,7 +33,7 @@ for line in sys.stdin:
     line = line.rstrip()
     if line.startswith('dispatch'):
         state('working')
-        r = subprocess.run([os.environ['TEST_SUPERIUD'], 'lead', 'start', '--agent', 'codex', '做一件事', '--file', '-'], input=b'begin', capture_output=True)
+        r = subprocess.run([home / 'superiud', 'lead', 'start', '--agent', 'codex', '做一件事', '--file', '-'], input=b'begin', capture_output=True, env=dict(os.environ, SUPERIU_HOME=str(home / 'home')))
         print('LEAD', r.returncode, (r.stdout + r.stderr).decode(), flush=True)
         state('idle')
     if line == 'begin':
@@ -95,7 +99,11 @@ func TestHCLead(t *testing.T) {
 	t.Setenv("TEST_SUPERIUD", exe)
 	t.Setenv("SUPERIU_HOME", dir)
 	defer func() {
-		stop := exec.Command(filepath.Join(bin, "hc"), "--session", "superiu-lead-test", "--json", "server", "stop")
+		if data, err := os.ReadFile(filepath.Join(tmp, "cli.log")); err == nil {
+			t.Logf("simulated CLIs (path, TEST_SUPERIUD present, SUPERIU_HOME, terminal):\n%s", data)
+		}
+		stop := exec.Command(filepath.Join(bin, "hc"), "--json", "server", "stop")
+		stop.Env = append(os.Environ(), "HC_SESSION="+os.Getenv("SUPERIU_HC_SESSION"))
 		if out, err := stop.CombinedOutput(); err != nil {
 			t.Error(err, string(out))
 		}
