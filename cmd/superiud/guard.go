@@ -48,7 +48,7 @@ const (
 )
 
 var (
-	heredoc   = regexp.MustCompile(`^(.*?)<<\s*(?:'(\w+)'|"(\w+)")\s*$`)
+	heredoc   = regexp.MustCompile(`^(.*?)[ \t]+<<[ \t]*(?:'(\w+)'|"(\w+)")[ \t]*$`)
 	gitReads  = []string{"status", "log", "diff", "show", "blame", "ls-files", "rev-parse", "shortlog", "grep"}
 	readers   = []string{"cat", "head", "tail", "ls", "rg", "grep", "find", "wc", "pwd", "git", "stat", "file", "jq", "tree", "du", "diff"}
 	forbidden = map[string][]string{
@@ -56,13 +56,14 @@ var (
 		"rg":   {"--pre", "--pre-glob", "--hostname-bin"},
 		"git":  {"--output", "--ext-diff", "--textconv", "-O", "--open-files-in-pager", "-c", "--exec-path", "--no-index"},
 		"tail": {"-f", "-F", "--follow", "--retry"},
-		"tree": {"-o"},
+		"tree": {"-o", "--output"},
 		"file": {"-C", "--compile"},
 	}
 )
 
 func checkCommand(command string) verdict {
-	command = strings.TrimSpace(command)
+	// The shell treats a carriage return as part of the delimiter.
+	command = strings.Trim(command, " \t\n")
 	// The text of a task may come from a here-document. With a quoted end mark
 	// the shell changes nothing in it.
 	first, rest, multi := strings.Cut(command, "\n")
@@ -80,7 +81,7 @@ func checkCommand(command string) verdict {
 		return refused
 	}
 	if isLead(steps[0]) {
-		if len(steps) != 1 {
+		if len(steps) != 1 || fed && !leadInput(steps[0]) {
 			return refused
 		}
 		return dispatching
@@ -94,6 +95,18 @@ func checkCommand(command string) verdict {
 		}
 	}
 	return reading
+}
+
+func leadInput(words []string) bool {
+	if len(words) < 3 || words[2] != "start" && words[2] != "send" {
+		return false
+	}
+	for i, w := range words {
+		if w == "--file=-" || w == "--file" && i+1 < len(words) && words[i+1] == "-" {
+			return true
+		}
+	}
+	return false
 }
 
 func isLead(words []string) bool {
@@ -123,12 +136,28 @@ func reads(words []string) bool {
 	}
 	for _, w := range words[1:] {
 		for _, bad := range forbidden[words[0]] {
-			if w == bad || strings.HasPrefix(bad, "--") && strings.HasPrefix(w, bad+"=") || len(bad) == 2 && words[0] != "find" && strings.HasPrefix(w, bad) {
+			if forbiddenOption(w, bad) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+func forbiddenOption(word, bad string) bool {
+	// Some readers accept an unambiguous prefix of a long option, and
+	// short options can be combined, as in tree -aoFILE.
+	if strings.HasPrefix(bad, "--") {
+		name, _, _ := strings.Cut(word, "=")
+		return len(name) > 2 && strings.HasPrefix(bad, name)
+	}
+	if bad == "-c" {
+		return strings.HasPrefix(word, bad)
+	}
+	if len(bad) == 2 && strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") {
+		return strings.Contains(word[1:], bad[1:])
+	}
+	return word == bad
 }
 
 // splitCommand understands plain words, quotes, pipes and lists. Anything that
@@ -177,8 +206,13 @@ func splitCommand(command string) ([][]string, error) {
 				if command[i] == '$' || command[i] == '`' || command[i] == '!' {
 					return nil, bad
 				}
-				if command[i] == '\\' && i+1 < len(command) && strings.IndexByte("\"\\$`", command[i+1]) >= 0 {
-					i++
+				if command[i] == '\\' && i+1 < len(command) {
+					if command[i+1] == '\n' {
+						return nil, bad
+					}
+					if strings.IndexByte("\"\\$`", command[i+1]) >= 0 {
+						i++
+					}
 				}
 				word.WriteByte(command[i])
 			}
@@ -194,6 +228,14 @@ func splitCommand(command string) ([][]string, error) {
 			if !next() {
 				return nil, bad
 			}
+		case '*', '?', '[':
+			// A filename can supply a forbidden option or extra arguments to git -C.
+			if len(words) > 0 && len(forbidden[words[0]]) > 0 &&
+				(word.Len() == 0 || strings.HasPrefix(word.String(), "-") || words[len(words)-1] == "-C") {
+				return nil, bad
+			}
+			word.WriteByte(c)
+			open = true
 		case '>', '<', '$', '`', '(', ')', '{', '}', '\\', '\n', '\r', '!', '#', '=':
 			// "=" and "#" are plain inside a word such as --limit=5 or a#1.
 			if (c == '=' || c == '#') && open && (len(words) > 0 || c == '#') {
