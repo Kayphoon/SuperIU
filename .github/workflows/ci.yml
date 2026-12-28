@@ -22,6 +22,16 @@ jobs:
       - run: go mod verify
       - run: go vet ./...
       - run: go test -race -count=1 ./...
+      - name: Capture layout screenshots
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+          mkdir -p "$PWD/screenshots"
+          SIU_SCREENSHOTS="$PWD/screenshots" go test -count=1 -v -run '^(TestSmoke|TestResponsiveWidthsLightAndDark|TestTaskListWindowScreenshots)$' ./cmd/projects
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layout-screenshots
+          path: screenshots/
+          if-no-files-found: error
       - name: Build Linux servers
         run: |
           for arch in amd64 arm64; do
