@@ -633,3 +633,45 @@ func TestIdleIsNotAResult(t *testing.T) {
 		}
 	}
 }
+
+func TestLeadRetryAfterRestart(t *testing.T) {
+	d := newDesk(t)
+	start := rpc.Request{Event: "start", Agent: "codex", ReadOnly: true, Title: "查记录", Text: "找", RequestID: "start"}
+	if out := d.lead("pane-claude", start); out.Error != "" {
+		t.Fatal(out.Error)
+	}
+	d.show("pane-codex", idle)
+	send := rpc.Request{Event: "send", Item: "1", Text: "补充", RequestID: "follow-up"}
+	if out := d.lead("pane-claude", send); out.Error != "" {
+		t.Fatal(out.Error)
+	}
+	before := d.f.history()
+	d.s = New(d.s.store, d.f.runner())
+	d.s.settle()
+	start.Retry, send.Retry = true, true
+	if out := d.lead("pane-claude", start); out.Error != "" || len(d.f.specs) != 2 {
+		t.Fatal(out, d.f.specs)
+	}
+	if out := d.lead("pane-claude", send); out.Error != "result unknown" || d.f.history() != before {
+		t.Fatal(out, d.f.history())
+	}
+}
+
+func TestCodingNeedsAWorktree(t *testing.T) {
+	d := newDesk(t)
+	id, err := d.s.store.Create("空目录", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.project = id
+	d.call(rpc.Request{Op: "start", Agent: "pi"})
+	d.show("pane-pi", idle)
+	q := rpc.Request{Event: "start", Agent: "codex", Title: "查入口", Text: "找"}
+	if out := d.lead("pane-pi", q); !strings.Contains(out.Error, "Git") || len(d.state().Features) > 0 || len(d.f.specs) != 2 {
+		t.Fatal(out, d.state())
+	}
+	q.ReadOnly = true
+	if out := d.lead("pane-pi", q); out.Error != "" || d.f.specs[2].Root != d.state().Root {
+		t.Fatal(out, d.f.specs)
+	}
+}

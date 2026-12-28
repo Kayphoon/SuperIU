@@ -45,7 +45,10 @@ for line in sys.stdin:
         r = subprocess.run([home / '.local/bin/superiud', 'lead', 'start', '--agent', 'codex', '做一件事', '--file', '-'], input=(home / 'task').read_bytes(), capture_output=True)
         print('LEAD', r.returncode, (r.stdout + r.stderr).decode(), flush=True)
         state('idle')
-    if line == 'begin':
+    if line == 'late':
+        while not (home / 'finish').exists():
+            time.sleep(0.05)
+    if line in ('begin', 'late'):
         state('working')
         me = '018cc251-f400-7000-8000-000000000001'
         path = home / ('.codex/sessions/2024/01/01/rollout-x-' + me + '.jsonl')
@@ -198,7 +201,7 @@ func (h *hcTest) wait(what string, ok func(projects.Project, map[string]rpc.Live
 func TestHCLead(t *testing.T) {
 	h := newHCTest(t)
 	call, wait := h.call, h.wait
-	task := "begin\n" + strings.Repeat("  保留 '单引号'、\"双引号\"、`代码` 和 $(字面量)  \n\n", 100) + "最后一行"
+	task := "begin\n" + strings.Repeat("  保留 '单引号'、\"双引号\"、`代码` 和 $(字面量)  \n\n", 100) + "最后一行  "
 	if err := os.WriteFile(filepath.Join(h.tmp, "task"), []byte(task), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +254,6 @@ func TestHCLead(t *testing.T) {
 			t.Fatal("the old main chat was not refused", screen)
 		}
 	}
-
 }
 
 func TestHCRevive(t *testing.T) {
@@ -326,6 +328,60 @@ func TestHCRevive(t *testing.T) {
 	for _, want := range []string{"[SuperIU 说明 ", "lead start", "先查日志", "不删旧入口", "每分钟五次", "你接手之前最近的对话", "finished in " + h.root} {
 		if !strings.Contains(hand, want) {
 			t.Fatalf("missing %q in %q", want, hand)
+		}
+	}
+}
+
+func TestHCHoldSwitch(t *testing.T) {
+	h := newHCTest(t)
+	if err := os.WriteFile(filepath.Join(h.tmp, "task"), []byte("不该启动"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	project := h.call(rpc.Request{Op: "create", Name: "p", Root: h.root}).ID
+	call := func(q rpc.Request) rpc.Response {
+		t.Helper()
+		q.Project = project
+		out := h.call(q)
+		if out.Error != "" {
+			t.Fatal(q.Op, out.Error)
+		}
+		return out
+	}
+	old := call(rpc.Request{Op: "start", Agent: "claude"}).ID
+	worker := call(rpc.Request{Op: "start", Agent: "codex", Title: "查日志", Text: "late", ReadOnly: true}).ID
+	h.wait("thread input", func(_ projects.Project, live map[string]rpc.Live) bool {
+		data, _ := os.ReadFile(filepath.Join(h.tmp, "codex.input"))
+		return strings.HasPrefix(string(data), "late\n") && len(live[worker].Queue) == 0 && live[old].State == "idle"
+	})
+	call(rpc.Request{Op: "hold"})
+	if err := os.WriteFile(filepath.Join(h.tmp, "finish"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	call(rpc.Request{Op: "send", Thread: old, Text: "dispatch"})
+	h.wait("dispatch refused", func(_ projects.Project, _ map[string]rpc.Live) bool {
+		return strings.Contains(strings.ReplaceAll(call(rpc.Request{Op: "screen", Thread: old}).Text, "\n", ""), "继续之前不能派工")
+	})
+	p := h.wait("late result held past merge window", func(p projects.Project, _ map[string]rpc.Live) bool {
+		return len(p.Reports) > 0 && time.Since(time.UnixMilli(p.Reports[0].At)) > 9*time.Second
+	})
+	if len(p.Features) != 1 || len(p.Reports) != 1 || p.Reports[0].Sent || p.Held != "user" {
+		t.Fatal(p)
+	}
+	next := call(rpc.Request{Op: "switchLead", Agent: "agy"}).ID
+	h.wait("replacement while paused", func(p projects.Project, _ map[string]rpc.Live) bool { return p.PrimaryID == next })
+	call(rpc.Request{Op: "resume"})
+	h.wait("report delivered to new main chat", func(p projects.Project, live map[string]rpc.Live) bool {
+		return p.Reports[0].Sent && len(live[next].Queue) == 0
+	})
+	report := "[SuperIU 回报 " + p.Reports[0].ID
+	for _, agent := range []string{"claude", "agy"} {
+		b, err := os.ReadFile(filepath.Join(h.tmp, agent+".input"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := string(b)
+		if agent == "claude" && strings.Contains(got, report) || agent == "agy" && (strings.Count(got, report) != 1 || !strings.Contains(got, "finished in "+h.root) || !strings.Contains(got, "lead start")) {
+			t.Fatal(agent, got)
 		}
 	}
 }
