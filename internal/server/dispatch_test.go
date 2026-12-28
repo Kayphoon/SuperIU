@@ -675,3 +675,110 @@ func TestCodingNeedsAWorktree(t *testing.T) {
 		t.Fatal(out, d.f.specs)
 	}
 }
+
+func TestStopOutcomes(t *testing.T) {
+	for _, op := range []string{"stop", "hold"} {
+		for _, outcome := range []string{"interrupted", "finished", "no record"} {
+			t.Run(op+"/"+outcome, func(t *testing.T) {
+				d := newDesk(t)
+				id := d.call(rpc.Request{Op: "start", Agent: "codex", ReadOnly: true, Title: "查入口", Text: "找"}).ID
+				d.show("pane-codex", idle)
+				d.show("pane-codex", working)
+				before := len(d.f.whole)
+				// The final record can already exist when the user clicks,
+				// even though the last sweep still showed a busy thread.
+				result := finished("完整结果")
+				if outcome == "finished" {
+					d.f.set("pane-codex", result, ">")
+				}
+				d.call(rpc.Request{Op: op, Thread: id})
+				th := d.s.thread(id)
+				if !th.Busy || th.StoppedAt == 0 || strings.Join(d.f.keys, ",") != "interrupt pane-codex" {
+					t.Fatal(th, d.f.keys)
+				}
+				switch outcome {
+				case "interrupted":
+					d.show("pane-codex", harness.Observation{
+						Program: "done", ProgramAt: th.StoppedAt + 1,
+						Turn: harness.Turn{State: "interrupted", At: th.StoppedAt, Reply: "半截回复"},
+					})
+				case "finished":
+					d.show("pane-codex", result)
+				case "no record":
+					d.show("pane-codex", idle)
+					view := d.s.view(id)
+					deadline := max(th.StoppedAt, view.Since) + stopMS
+					for _, now := range []int64{deadline - 1, deadline} {
+						d.s.advance(d.s.store.Snapshot(), map[string]news{id: {state: view.State, since: view.Since}}, now)
+						if d.s.thread(id).Busy != (now < deadline) {
+							t.Fatal("wrong idle grace period", now, deadline, d.s.thread(id))
+						}
+					}
+				}
+				p := d.state()
+				if d.s.thread(id).Busy {
+					t.Fatal("still busy", p)
+				}
+				if outcome == "finished" {
+					if p.Features[0].Status != "review" || len(p.Reports) != 1 || len(p.Reports[0].Items) != 1 || p.Reports[0].Items[0].Text != "完整结果" {
+						t.Fatal(p)
+					}
+				} else if len(p.Reports) != 0 || p.Features[0].Status != "doing" || d.s.view(id).State != "idle" || d.s.view(id).Reply != "" {
+					t.Fatal(p, d.s.view(id))
+				}
+				mergeMS = 0
+				d.s.settle()
+				d.s.settle()
+				if op == "hold" {
+					if len(d.f.whole) != before {
+						t.Fatal("sent before resume", d.f.history())
+					}
+					d.call(rpc.Request{Op: "resume"})
+				}
+				d.s.settle()
+				d.s.settle()
+				if outcome == "finished" {
+					if len(d.f.whole) != before+1 || !strings.Contains(d.last(), "完整结果") {
+						t.Fatal(d.f.history())
+					}
+				} else if len(d.f.whole) != before || len(d.state().Reports) != 0 {
+					t.Fatal("reported an interruption", d.f.history())
+				}
+			})
+		}
+	}
+}
+
+func TestTerminalInterruption(t *testing.T) {
+	d := newDesk(t)
+	id := d.call(rpc.Request{Op: "start", Agent: "codex", ReadOnly: true, Title: "查入口", Notes: "原说明", Text: "找"}).ID
+	d.show("pane-codex", idle)
+	d.show("pane-codex", working)
+	d.f.pages["pane-codex"] = []harness.Message{{Role: "assistant", Text: "半截回复"}}
+	at := time.Now().UnixMilli()
+	d.show("pane-codex", harness.Observation{Turn: harness.Turn{State: "interrupted", At: at, Reply: "半截回复"}})
+	p := d.state()
+	if d.s.thread(id).Busy || p.Features[0].Status != "doing" || len(p.Reports) != 0 || d.s.view(id).State != "idle" || d.s.view(id).Reply != "" {
+		t.Fatal(p, d.s.view(id))
+	}
+	if out := d.call(rpc.Request{Op: "task", Feature: p.Features[0].ID}); out.Task.Summary != "原说明" {
+		t.Fatal(out.Task)
+	}
+
+	// The old interruption can still be the last record when the user
+	// sends another message.
+	for time.Now().UnixMilli() <= at {
+		time.Sleep(time.Millisecond)
+	}
+	d.call(rpc.Request{Op: "send", Thread: id, Text: "再试"})
+	d.s.settle()
+	if th := d.s.thread(id); !th.Busy || th.StoppedAt != 0 {
+		t.Fatal(th)
+	}
+	d.show("pane-codex", working)
+	d.show("pane-codex", finished("新结果"))
+	p = d.state()
+	if p.Features[0].Status != "review" || len(p.Reports) != 1 || p.Reports[0].Items[0].Text != "新结果" {
+		t.Fatal(p)
+	}
+}
