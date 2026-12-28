@@ -247,7 +247,7 @@ func TestDeliveryOutcomes(t *testing.T) {
 	if q := s.thread(id).Queue; len(q) != 1 || q[0].State != "queued" || f.history() != "pane-pi:a" {
 		t.Fatal("refused message was lost or retried at once", q, f.history())
 	}
-	if out := s.call(rpc.Request{Op: "send", Project: p, Thread: id, Text: "b"}); out.Delivery != "queued" {
+	if out := s.call(rpc.Request{Op: "send", Project: p, Thread: id, Text: "b"}); out.Delivery != "waiting" {
 		t.Fatal("overtook the queue", out)
 	}
 	s.live.record(id).retryAt = 0

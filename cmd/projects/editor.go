@@ -10,27 +10,33 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (w *workspace) editor(p projects.Project, f projects.Feature) {
-	d := w.form
-	field := func(title, hint string, value *ui.Signal[string], multiline bool) {
+func (w *workspace) editor() {
+	d, p, page, task := w.form, w.peek(), w.page.Peek(), w.editing
+	field := func(title, hint string, value *ui.Signal[string], height float32) {
 		ui.Text(title).Style(label)
-		if multiline {
-			ui.TextArea(value).Placeholder(hint).ReadOnly(w.locked).Label(title).Style(s.Height(132))
+		if height > 0 {
+			ui.TextArea(value).Placeholder(hint).ReadOnly(w.locked).Label(title).Style(s.Height(height))
 		} else {
 			ui.TextInput(value).Placeholder(hint).ReadOnly(w.locked).Label(title).Style(s.Height(38))
 		}
 	}
+	// Leaving the form after a save never loses what was typed meanwhile,
+	// because the fields are locked while it runs.
+	home := func() {
+		w.original = w.form.values()
+		w.page.Set(mainChat)
+	}
 	ui.ScrollView().Style(flex, s.Align(s.Center), s.Padding(32)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(660), s.Gap(16)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(660), s.Gap(14)).Children(func() {
 			var submit string
 			var save func()
-			switch w.route.page {
+			switch page {
 			case createProject:
 				ui.Text("添加 dev 项目").Style(heading)
-				ui.Text("选择 dev 上的已有目录。需求和线程保存在 dev，归档不会删除项目文件。").Style(muted)
+				ui.Text("选择 dev 上的已有目录。任务和对话保存在 dev，归档不会删除项目文件。").Style(muted)
 				w.picker(d)
-				field("项目目录", "粘贴 dev 目录的绝对路径", d.notes, false)
-				field("项目名称", "留空使用目录名", d.name, false)
+				field("项目目录", "粘贴 dev 目录的绝对路径", d.notes, 0)
+				field("项目名称", "留空使用目录名", d.name, 0)
 				submit = "添加项目"
 				save = func() {
 					root, name := strings.TrimSpace(d.notes.Peek()), strings.TrimSpace(d.name.Peek())
@@ -41,55 +47,61 @@ func (w *workspace) editor(p projects.Project, f projects.Feature) {
 					if name == "" {
 						name = path.Base(path.Clean(root))
 					}
-					w.change("添加项目", rpc.Request{Op: "create", Name: name, Root: root}, route{})
+					w.write("添加项目", rpc.Request{Op: "create", Name: name, Root: root}, func(res rpc.Response) {
+						home()
+						w.selected.Set(res.ID)
+						w.pane.Set(pane{})
+					})
 				}
 			case settings:
 				ui.Text("项目设置").Style(heading)
 				ui.Text(p.Root).Selectable().Style(muted)
-				field("项目名称", "输入项目名称", d.name, false)
-				field("项目指令", "约定工作方式、代码规范或验收步骤", d.notes, true)
-				field("项目记忆", "记录决策与需要保留的上下文", d.memory, true)
-				ui.Text("指令和记忆保存在 dev，不会自动发送给执行器。").Style(muted)
+				field("项目名称", "输入项目名称", d.name, 0)
+				field("项目指令", "约定工作方式、代码规范或验收步骤", d.notes, 120)
+				field("项目记忆", "记录决策与需要保留的上下文", d.memory, 120)
+				ui.Text("指令和记忆会附在每条会话的第一条消息里。主对话也能往记忆里加，加过的会在对话里显示，可以撤回。").Style(muted)
+				field("派工规则", "留空用默认的分法", d.dispatch, 120)
 				submit = "保存设置"
 				save = func() {
-					name, notes, memory := d.name.Peek(), d.notes.Peek(), d.memory.Peek()
-					w.change("保存设置", rpc.Request{Op: "update", Project: p.ID, Name: name, Instructions: notes, Memory: memory}, route{})
+					q := rpc.Request{Op: "update", Project: p.ID, Name: d.name.Peek(), Instructions: d.notes.Peek(), Memory: d.memory.Peek(), Dispatch: d.dispatch.Peek()}
+					w.save("保存设置", q, func(st projects.State) int64 { now, _ := find(st, p.ID); return now.Rev }, func(rpc.Response) { home() })
 				}
-			case editFeature:
-				submit = "创建需求"
-				if f.ID != "" {
-					submit = "保存需求"
+			case editTask:
+				submit = "创建任务"
+				if task != "" {
+					submit = "保存任务"
 				}
 				ui.Text(submit + "  ·  " + p.Name).Style(heading)
-				field("需求标题", "简要描述目标", d.name, false)
-				field("需求描述", "写下范围、限制和验收条件", d.notes, true)
+				field("任务标题", "简要描述目标", d.name, 0)
+				field("任务说明", "写下范围、限制和验收条件", d.notes, 180)
 				save = func() {
-					title, notes := d.name.Peek(), d.notes.Peek()
-					q := rpc.Request{Op: "addFeature", Project: p.ID, Title: title, Notes: notes}
-					if f.ID != "" {
-						q.Op, q.Feature, q.Status = "updateFeature", f.ID, f.Status
+					q := rpc.Request{Op: "addFeature", Project: p.ID, Title: d.name.Peek(), Notes: d.notes.Peek()}
+					if task == "" {
+						w.write(submit, q, func(res rpc.Response) { home(); w.openTask(res.ID) })
+						return
 					}
-					w.change(submit, q, route{page: details, feature: f.ID})
+					q.Op, q.Feature = "updateFeature", task
+					w.save(submit, q, func(st projects.State) int64 {
+						now, _ := find(st, p.ID)
+						f, _ := taskOf(now, task)
+						return f.Rev
+					}, func(rpc.Response) { home() })
 				}
 			}
 			ui.Row().Style(s.Gap(10)).Children(func() {
-				if w.route.page == settings {
+				if page == settings {
 					ui.Button("归档项目").Disabled(w.locked).OnClick(func() {
-						if w.canLeave() {
-							w.change("归档项目", rpc.Request{Op: "archive", Project: p.ID, Archived: true}, route{})
+						if w.leave() {
+							w.write("归档项目", rpc.Request{Op: "archive", Project: p.ID, Archived: true}, nil)
 						}
 					})
 				}
 				ui.Spacer()
-				ui.Button("取消").Disabled(w.locked).OnClick(func() {
-					if w.route.page == editFeature {
-						w.display(route{page: board, feature: f.ID})
-					} else {
-						w.display(route{})
-					}
-				})
+				if p.ID != "" {
+					ui.Button("取消").Disabled(w.locked).OnClick(func() { w.problem.Set(""); home() })
+				}
 				ui.PrimaryButton(submit).Disabled(func() bool {
-					return w.locked() || (w.route.page != createProject && strings.TrimSpace(d.name.Get()) == "")
+					return w.locked() || page != createProject && strings.TrimSpace(d.name.Get()) == ""
 				}).OnClick(save)
 			})
 		})

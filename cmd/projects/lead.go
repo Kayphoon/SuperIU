@@ -1,0 +1,260 @@
+package main
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/Kayphoon/SuperIU/internal/harness"
+	"github.com/Kayphoon/SuperIU/internal/projects"
+	"github.com/Kayphoon/SuperIU/internal/rpc"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// pick is an agent, model and effort that are being chosen.
+type pick struct {
+	agent, model, effort *ui.Signal[string]
+	open                 *ui.Signal[bool]
+}
+
+func (w *workspace) pick(key string) *pick {
+	if w.picks[key] == nil {
+		w.picks[key] = &pick{ui.NewSignal(agents[0]), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(false)}
+	}
+	return w.picks[key]
+}
+
+func (p *pick) request(op, project string) rpc.Request {
+	return rpc.Request{Op: op, Project: project, Agent: p.agent.Peek(), Model: strings.TrimSpace(p.model.Peek()), Effort: p.effort.Peek()}
+}
+
+var effortNames = map[string]string{"": "默认强度", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
+
+func (p *pick) fields() {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.SelectNamed(p.agent, agents, func(a string) string { return agentNames[a] }).Label("用哪个 agent")
+		ui.TextInput(p.model).Placeholder("默认模型").Label("模型").Style(s.Width(170))
+		ui.SelectNamed(p.effort, []string{"", "low", "medium", "high", "xhigh", "max"}, func(e string) string { return effortNames[e] }).Label("强度")
+	})
+}
+
+func (w *workspace) mainView(project string) {
+	if project == "" {
+		return
+	}
+	lead := ui.NewMemo(func() string { return w.project().PrimaryID })
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+		ui.Text(func() string { return w.project().Name }).Style(heading, s.NoWrap(true), s.MinWidth(0))
+		ui.Text(func() string {
+			p := w.project()
+			if p.PrimaryID == "" {
+				return ""
+			}
+			text := engineText(threadOf(p, p.PrimaryID)) + " · " + stateText(w.status(p.PrimaryID))
+			if l := p.Lead(); l != nil && l.Soft {
+				text += " · 只靠说明约束"
+			}
+			return text
+		}).Style(muted, flex, s.NoWrap(true))
+		ui.DynamicOn(lead.Get, func(id string) {
+			if id == "" {
+				return
+			}
+			t := w.talk(project, id)
+			ui.Button(func() string {
+				if t.terminal.Get() {
+					return "对话"
+				}
+				return "终端"
+			}).OnClick(func() { t.terminal.Set(!t.terminal.Peek()); t.fetchScreen() }).Style(quiet)
+			ui.Button("换 agent").Disabled(w.locked).OnClick(func() { p := w.pick(project); p.open.Set(!p.open.Peek()) }).Style(quiet)
+		})
+		w.holdButton(project)
+		ui.Show(w.narrow, func() {
+			ui.Button(func() string {
+				n := 0
+				live := w.live.Get()
+				for _, f := range w.project().Features {
+					if groupOf(f, live) == "needs" {
+						n++
+					}
+				}
+				if n > 0 {
+					return "任务 ●"
+				}
+				return "任务"
+			}).OnClick(func() { w.tasksUp.Set(true) })
+		})
+	})
+	w.notices(project)
+	ui.DynamicOn(func() bool { return lead.Get() == "" }, func(none bool) {
+		if none {
+			w.firstWords(project)
+			return
+		}
+		w.switcher(project)
+		w.mainTalk(project, lead)
+	})
+}
+
+func (w *workspace) holdButton(project string) {
+	busy := func() bool {
+		p := w.project()
+		live := w.live.Get()
+		any := live[p.PrimaryID].State == "working"
+		p.EachThread(func(t *projects.Thread) { any = any || live[t.ID].State == "working" })
+		return any && p.Held == ""
+	}
+	ui.Show(busy, func() {
+		ui.Button("全部停止").Disabled(w.locked).OnClick(func() {
+			w.write("全部停止", rpc.Request{Op: "hold", Project: project}, nil)
+		}).Style(quiet)
+	})
+}
+
+// notices are states of the whole project that wait for the user.
+func (w *workspace) notices(project string) {
+	bar := func(on func() bool, text func() string, action string, do func()) {
+		ui.Show(on, func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Padding(8, 12), s.Radius(10), s.Background(s.Palette.Surface)).Children(func() {
+				ui.Text(text).Style(small, flex)
+				if action != "" {
+					ui.Button(action).Disabled(w.locked).OnClick(do)
+				}
+			})
+		})
+	}
+	bar(func() bool { return w.project().Held != "" }, func() string {
+		if w.project().Held == "loop" {
+			return "连续 10 次都是线程回报在推动，先停下来问你。点继续，或直接说一句。"
+		}
+		return "已全部停止。线程的回报先留着，点继续才送给主对话。"
+	}, "继续", func() { w.write("继续", rpc.Request{Op: "resume", Project: project}, nil) })
+	bar(func() bool { return w.project().NextID != "" }, func() string {
+		p := w.project()
+		next := threadOf(p, p.NextID)
+		if w.status(next.ID).State == "needs_you" {
+			return "正在换成 " + engineText(next) + "，它在等你处理登录或信任提示。"
+		}
+		return "正在换成 " + engineText(next) + "，好了会自动接手。"
+	}, "取消", func() { w.write("取消更换", rpc.Request{Op: "cancelSwitch", Project: project}, nil) })
+	bar(func() bool { return w.project().Trouble != "" }, func() string { return w.project().Trouble }, "", nil)
+	// The session that takes over may ask about signing in before it can.
+	ui.DynamicOn(func() string { return w.project().NextID }, func(next string) {
+		if next == "" {
+			return
+		}
+		t := w.talk(project, next)
+		w.askCard(project, next, func() { t.terminal.Set(!t.terminal.Peek()); t.fetchScreen() })
+		ui.Show(t.terminal, func() {
+			ui.Column().Style(s.Height(260), s.Gap(8)).Children(func() {
+				t.follow()
+				t.rawScreen("")
+				t.keys()
+			})
+		})
+	})
+}
+
+// switcher replaces the main chat's agent. The threads go on.
+func (w *workspace) switcher(project string) {
+	p := w.pick(project)
+	ui.Show(p.open, func() {
+		now := threadOf(w.peek(), w.peek().PrimaryID)
+		p.agent.Set(now.Agent)
+		p.model.Set(now.Model)
+		p.effort.Set(now.Effort)
+		ui.Column().Style(s.Padding(14), s.Gap(10), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+			ui.Text("换主对话的 agent").Style(label)
+			p.fields()
+			ui.Text("新会话会拿到项目指令、记忆、所有线程的状态和最近几轮对话。线程照常跑，回报送给新的主对话。").Style(muted)
+			busy := func() bool {
+				p := w.project()
+				return w.locked() || w.status(p.PrimaryID).State == "working" || p.NextID != ""
+			}
+			ui.Show(func() bool { return w.status(w.project().PrimaryID).State == "working" }, func() {
+				ui.Text("主对话这一轮还没结束，等它停下或先点「停止」。").Style(muted)
+			})
+			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+				ui.PrimaryButton("切换").Disabled(busy).OnClick(func() {
+					w.write("切换主对话", p.request("switchLead", project), func(rpc.Response) { p.open.Set(false) })
+				})
+				ui.Button("取消").OnClick(func() { p.open.Set(false) })
+				// Sessions that led before can go on where they stopped.
+				seen := []string{now.ID}
+				for _, l := range slices.Backward(w.peek().Leads) {
+					if slices.Contains(seen, l.Thread) {
+						continue
+					}
+					seen = append(seen, l.Thread)
+					ui.Button("接着上次的 " + engineText(threadOf(w.peek(), l.Thread))).Disabled(busy).OnClick(func() {
+						w.write("切换主对话", rpc.Request{Op: "switchLead", Project: project, Thread: l.Thread}, func(rpc.Response) { p.open.Set(false) })
+					})
+				}
+			})
+		})
+	})
+}
+
+func (w *workspace) firstWords(project string) {
+	p := w.pick(project)
+	t := w.talk(project, "first")
+	ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+		ui.Text("说目标，主对话来拆").Style(heading)
+		ui.Text("它只负责派活和收结果，代码由线程去写。").Style(muted)
+		p.fields()
+		ui.Text(func() string { return w.project().Root }).Selectable().Style(muted, s.NoWrap(true))
+	})
+	t.composer(func() string { return "说目标，主对话来拆" }, func() string {
+		switch {
+		case w.offline.Get():
+			return "和 dev 断开了，可以先写着，连上后再发。"
+		case w.locked():
+			return "正在启动…"
+		}
+		return ""
+	}, func(text string) {
+		q := p.request("start", project)
+		q.Text = text
+		w.busy.Set("启动 " + agentNames[q.Agent] + "…")
+		w.call(q, func(res rpc.Response, err error) {
+			w.busy.Set("")
+			if res.State != nil {
+				w.install(res)
+			}
+			if err != nil {
+				t.restore(text)
+				w.problem.Set("启动失败。" + explain(err))
+			}
+		})
+	}, nil)
+}
+
+func (w *workspace) mainTalk(project string, lead *ui.Memo[string]) {
+	messages := w.leadMessages(project)
+	ui.DynamicOn(lead.Get, func(id string) {
+		if id == "" {
+			return
+		}
+		t := w.talk(project, id)
+		w.conversation(t, func() []row {
+			p, _ := find(w.state.Get(), project)
+			return append(mainRows(p, messages), waitingRows(id, t.bubbles.Get(), w.status(id).Queue, p.Reports)...)
+		}, "说目标，主对话来拆。")
+		w.askCard(project, id, func() { t.terminal.Set(true); t.fetchScreen() })
+		t.composer(func() string { return "说目标，主对话来拆。它忙的时候也能发" }, func() string { return w.whyNot(id) }, t.say, t.stopButton)
+		ui.Watch(func() bool { return w.status(id).State == "done" && w.ctx.WindowActive().Get() }, func(done, _ bool) {
+			if done {
+				w.seen(project, id)
+			}
+		})
+	})
+}
+
+// leadMessages reads the loaded messages of any stretch of the main chat.
+func (w *workspace) leadMessages(project string) func(string) ([]harness.Message, bool) {
+	return func(thread string) ([]harness.Message, bool) {
+		t := w.talk(project, thread)
+		return t.messages.Get(), t.loaded.Get()
+	}
+}

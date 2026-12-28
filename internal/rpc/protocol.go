@@ -112,6 +112,7 @@ type Response struct {
 	// Kind and Data describe an output. Data is set for a picture.
 	Kind string `json:",omitempty"`
 	Data []byte `json:",omitempty"`
-	// Delivery of a send: sent, queued or uncertain.
+	// Delivery of a send: sent, queued in the CLI, waiting on disk because the
+	// CLI is not ready, or uncertain.
 	Delivery string `json:",omitempty"`
 }

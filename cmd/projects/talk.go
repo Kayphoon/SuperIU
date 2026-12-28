@@ -1,0 +1,523 @@
+package main
+
+import (
+	"crypto/rand"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Kayphoon/SuperIU/internal/harness"
+	"github.com/Kayphoon/SuperIU/internal/projects"
+	"github.com/Kayphoon/SuperIU/internal/rpc"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "codex": "Codex", "pi": "Pi"}
+
+// talk is one conversation, kept while the app runs. Showing it again, or
+// seeing another thread change, never drops a draft or a loaded message.
+type talk struct {
+	w               *workspace
+	project, thread string
+	draft           *ui.Signal[string]
+	messages        *ui.Signal[[]harness.Message]
+	loaded          *ui.Signal[bool]
+	more            *ui.Signal[bool]
+	problem         *ui.Signal[string] // why the record cannot be shown
+	screen          *ui.Signal[string]
+	bubbles         *ui.Signal[[]bubble]
+	open            map[string]*ui.Signal[bool]
+	next            string
+	reading, again  bool
+	terminal        *ui.Signal[bool]
+	pressing        *ui.Signal[bool]
+	scroll          *ui.ScrollState
+}
+
+func (w *workspace) talk(project, thread string) *talk {
+	key := project + "/" + thread
+	if t := w.talks[key]; t != nil {
+		return t
+	}
+	t := &talk{
+		w: w, project: project, thread: thread, draft: ui.NewSignal(""), messages: ui.NewSignalFunc[[]harness.Message](nil, nil),
+		loaded: ui.NewSignal(false), more: ui.NewSignal(false), problem: ui.NewSignal(""), screen: ui.NewSignal(""),
+		bubbles: ui.NewSignalFunc[[]bubble](nil, slices.Equal), open: map[string]*ui.Signal[bool]{}, terminal: ui.NewSignal(false), pressing: ui.NewSignal(false),
+		scroll: ui.NewScrollState(),
+	}
+	w.talks[key] = t
+	return t
+}
+
+func (t *talk) opened(key string) *ui.Signal[bool] {
+	if t.open[key] == nil {
+		t.open[key] = ui.NewSignal(false)
+	}
+	return t.open[key]
+}
+
+// fetch reads what is new. Calls while one is under way end in one more read.
+func (t *talk) fetch() {
+	if t.thread == "" {
+		return
+	}
+	if t.reading {
+		t.again = true
+		return
+	}
+	t.reading = true
+	t.w.call(rpc.Request{Op: "messages", Project: t.project, Thread: t.thread, After: t.next}, func(res rpc.Response, err error) {
+		t.reading = false
+		switch {
+		case err == nil:
+			t.next = res.Next
+			list := res.Messages
+			if !res.Reset {
+				list = append(slices.Clone(t.messages.Peek()), list...)
+			} else {
+				t.more.Set(res.More)
+			}
+			if res.Reset || len(res.Messages) > 0 {
+				t.messages.Set(list)
+			}
+			t.bubbles.Set(settle(t.bubbles.Peek(), list))
+			t.loaded.Set(true)
+			t.problem.Set("")
+		case strings.HasPrefix(res.Error, "no unambiguous current session record"):
+			t.loaded.Set(true)
+			if len(t.messages.Peek()) == 0 {
+				t.problem.Set("record")
+				t.fetchScreen()
+			}
+		case res.Error != "":
+			t.problem.Set(explain(err))
+		}
+		// Without a connection the messages stay, and the next change of the
+		// live view reads again.
+		if t.again {
+			t.again = false
+			t.fetch()
+		}
+	})
+}
+
+func (t *talk) fetchScreen() {
+	t.w.call(rpc.Request{Op: "screen", Project: t.project, Thread: t.thread}, func(res rpc.Response, err error) {
+		if err == nil {
+			t.screen.Set(strings.TrimRight(strings.ToValidUTF8(res.Text, "�"), "\n "))
+		}
+	})
+}
+
+// follow reads the conversation while it is shown and its thread moves.
+func (t *talk) follow() {
+	type key struct {
+		size, since int64
+		state       string
+		queued      int
+	}
+	w := t.w
+	ui.Watch(func() key {
+		v := w.status(t.thread)
+		return key{v.Size, v.Since, v.State, len(v.Queue)}
+	}, func(key, key) { t.fetch() })
+	w.ctx.Post(t.fetch)
+	// A record can be found some time after its thread began, and a terminal
+	// changes without a record.
+	var cancel func()
+	alive := true
+	var tick func()
+	tick = func() {
+		cancel = w.ctx.After(3*time.Second, func() {
+			if !alive {
+				return
+			}
+			if t.terminal.Peek() || t.problem.Peek() == "record" {
+				t.fetchScreen()
+			}
+			if v := w.live.Peek()[t.thread]; !t.loaded.Peek() || t.problem.Peek() != "" || v.Size == 0 && v.State != "ended" {
+				t.fetch()
+			}
+			tick()
+		})
+	}
+	tick()
+	ui.OnCleanup(func() {
+		alive = false
+		cancel()
+	})
+}
+
+func (t *talk) setBubble(id string, change func(*bubble)) {
+	list := slices.Clone(t.bubbles.Peek())
+	for i := range list {
+		if list[i].id == id {
+			change(&list[i])
+		}
+	}
+	t.bubbles.Set(list)
+}
+
+func (t *talk) dropBubble(id string) {
+	t.bubbles.Set(slices.DeleteFunc(slices.Clone(t.bubbles.Peek()), func(b bubble) bool { return b.id == id }))
+}
+
+// send shows the words at once and types them on dev. If the outcome is
+// unclear they stay, marked, and are never sent again by themselves.
+func (t *talk) send(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	b := bubble{id: rand.Text(), text: text, state: "sending", had: countText(t.messages.Peek(), text), at: t.w.ctx.Now().UnixMilli()}
+	for _, other := range t.bubbles.Peek() {
+		if sameText(other.text, text) && other.state != "failed" {
+			b.had++
+		}
+	}
+	t.bubbles.Set(append(slices.Clone(t.bubbles.Peek()), b))
+	t.w.call(rpc.Request{Op: "send", Project: t.project, Thread: t.thread, Text: text}, func(res rpc.Response, err error) {
+		t.setBubble(b.id, func(b *bubble) {
+			switch {
+			case err == nil:
+				b.state = res.Delivery
+			case res.Error != "" && res.Delivery == "":
+				b.state, b.why = "failed", explain(err)
+			default:
+				b.state, b.why = "uncertain", explain(err)
+			}
+		})
+		t.fetch()
+	})
+}
+
+// Markdown never loads a picture that a reply names, because that would tell
+// its host what is being read.
+var prose = markdown.Options{PreserveLineBreaks: true}
+
+var bubbleNotes = map[string]string{
+	"sending": "发送中…", "queued": "已排队", "waiting": "等它启动好就发", "uncertain": "未确认送达", "failed": "没发出去",
+}
+
+const longText = 3000
+
+func (t *talk) row(r row, list func() bool) {
+	w := t.w
+	fold := func(title string, body func()) {
+		open := t.opened(r.key)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Button("").Label(title).OnClick(func() { open.Set(!open.Peek()) }).Style(quiet, s.Padding(4, 8), s.Gap(6), s.MinWidth(0)).Children(func() {
+				ui.Text(func() string {
+					if open.Get() {
+						return "▾"
+					}
+					return "▸"
+				}).Style(muted)
+				ui.Text(title).Style(muted, s.NoWrap(true), s.MinWidth(0))
+			})
+			ui.Show(open, func() {
+				ui.Column().Style(s.Padding(6, 10), s.Margin(4, 0, 4, 10), s.Gap(8), s.Radius(8), s.Background(s.Palette.Surface)).Children(body)
+			})
+		})
+	}
+	mine := func(text string, note func()) {
+		ui.Column().Style(s.Grow(1), s.Align(s.End), s.Gap(4), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(s.MaxWidth(560), s.Padding(10, 14), s.Radius(14), s.Background(picked), s.MinWidth(0), s.Gap(6)).Children(func() {
+				t.long(r.key, text, func(text string) { ui.Text(text).Selectable() })
+			})
+			if note != nil {
+				note()
+			}
+		})
+	}
+	switch r.kind {
+	case "user":
+		mine(r.text, nil)
+	case "assistant":
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(760)).Children(func() { markdown.View(r.text, &prose) })
+	case "notice":
+		ui.Text(r.text).Selectable().Style(muted, s.Grow(1), s.TextAlign(s.Center))
+	case "divider":
+		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(10), s.Padding(6, 0)).Children(func() {
+			ui.Divider().Style(s.Grow(1))
+			ui.Text(r.title).Style(muted)
+			ui.Divider().Style(s.Grow(1))
+		})
+	case "tools":
+		fold(r.title, func() {
+			for _, m := range r.calls {
+				t.call(m)
+			}
+		})
+	case "report":
+		fold("线程回报："+r.title, func() { ui.Text(r.text).Selectable().Style(small) })
+	case "brief":
+		fold("自动附上的说明，里面有项目指令和记忆", func() { ui.Text(r.text).Selectable().Style(small) })
+	case "earlier":
+		ui.Row().Style(s.Grow(1), s.Justify(s.Center)).Children(func() {
+			ui.Button(r.title).OnClick(func() { w.talk(t.project, r.item).fetch() }).Style(quiet)
+		})
+	case "task":
+		w.taskCard(t.project, r.item)
+	case "note":
+		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
+			ui.Text("记住了："+r.text).Style(muted, s.MinWidth(0))
+			ui.Button("撤回").Disabled(w.locked).OnClick(func() {
+				w.write("撤回记忆", rpc.Request{Op: "forget", Project: t.project, Item: r.item}, nil)
+			}).Style(quiet, s.FontSize(13), s.Padding(2, 8))
+		})
+	case "pending":
+		mine(r.text, func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string {
+					for _, b := range t.bubbles.Get() {
+						if b.id == r.item {
+							if b.why != "" {
+								return bubbleNotes[b.state] + "。" + b.why
+							}
+							return bubbleNotes[b.state]
+						}
+					}
+					return ""
+				}).Style(muted)
+				switch r.title {
+				case "failed":
+					ui.Button("重新发送").OnClick(func() { t.dropBubble(r.item); t.send(r.text) }).Style(quiet)
+					ui.Button("放回输入框").OnClick(func() { t.dropBubble(r.item); t.restore(r.text) }).Style(quiet)
+				case "uncertain":
+					ui.Button("放回输入框").OnClick(func() { t.dropBubble(r.item); t.restore(r.text) }).Style(quiet)
+					ui.Button("知道了").OnClick(func() { t.dropBubble(r.item) }).Style(quiet)
+				}
+			})
+		})
+	case "waiting":
+		mine(r.text, func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(map[string]string{"queued": "等它能收的时候发", "sending": "正在发…", "uncertain": "未确认送达，没有自动重发"}[r.title]).Style(muted)
+				act := func(op string) func() {
+					return func() {
+						w.call(rpc.Request{Op: op, Project: t.project, Thread: r.thread, Item: r.item}, func(_ rpc.Response, err error) {
+							if err != nil {
+								w.problem.Set(explain(err))
+							}
+						})
+					}
+				}
+				if r.title == "uncertain" {
+					ui.Button("重新发送").OnClick(act("resend")).Style(quiet)
+				}
+				if r.title != "sending" {
+					ui.Button("不发了").OnClick(act("discard")).Style(quiet)
+				}
+			})
+		})
+	}
+}
+
+func (t *talk) restore(text string) {
+	if before := t.draft.Peek(); before != "" {
+		text = before + "\n\n" + text
+	}
+	t.draft.Set(text)
+}
+
+// long shows the start of a very long text until the user asks for the rest.
+func (t *talk) long(key, text string, show func(string)) {
+	if r := []rune(text); len(r) > longText {
+		open := t.opened(key + ":long")
+		ui.Show(open, func() { show(text) }, func() {
+			show(string(r[:longText]) + "…")
+			ui.Button("展开全文").OnClick(func() { open.Set(true) }).Style(quiet)
+		})
+		return
+	}
+	show(text)
+}
+
+func (t *talk) call(m harness.Message) {
+	switch {
+	case m.Role == "thinking":
+		ui.Text(m.Text).Selectable().Style(small, s.TextColor(s.Palette.TextMuted))
+	case m.Kind == "result":
+		text := m.Text
+		if text == "" {
+			text = "（没有输出）"
+		}
+		if r := []rune(text); len(r) > 1500 {
+			text = string(r[:1500]) + "…"
+		}
+		color := s.TextColor(s.Palette.TextMuted)
+		if m.Failed {
+			color = s.TextColor(s.Palette.Danger)
+		}
+		ui.Text(text).Selectable().Style(mono, color)
+	default:
+		title := m.Title
+		if title == "" {
+			title = "工具"
+		}
+		ui.Text(title).Selectable().Style(small, s.FontWeight(s.Bold))
+	}
+}
+
+// history is the scrolling part. rows is derived by the view that shows it.
+func (t *talk) history(rows func() []row, empty string) {
+	list := ui.NewMemoFunc(rows, func(a, b []row) bool { return slices.EqualFunc(a, b, row.equal) })
+	ui.Column().Style(flex, s.MinHeight(0)).Children(func() {
+		ui.Show(t.more, func() {
+			ui.Text("前面还有更早的内容，只显示最近的部分。").Style(muted, s.Padding(6, 0), s.TextAlign(s.Center))
+		})
+		ui.Show(func() bool { return len(list.Get()) == 0 }, func() {
+			ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(20)).Children(func() {
+				ui.Text(func() string {
+					if !t.loaded.Get() && t.thread != "" {
+						return "正在读取…"
+					}
+					return empty
+				}).Style(muted)
+			})
+		})
+		var shown *ui.ListElement[row, string]
+		shown = ui.List(list, func(r row) string { return r.key }, func(r row, _ ui.ListRow) {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 4), s.MinWidth(0)).Children(func() { t.row(r, nil) })
+		}).FollowEnd().EstimatedRowHeight(60)
+		shown.Element.TrackScroll(t.scroll)
+		shown.Style(flex)
+		ui.Show(func() bool { return !shown.AtEnd() && len(list.Get()) > 0 }, func() {
+			ui.Row().Style(s.Justify(s.Center), s.Padding(4, 0)).Children(func() {
+				ui.Button("回到最新").OnClick(shown.ScrollToEnd).Style(quiet)
+			})
+		})
+	})
+}
+
+// rawScreen shows the terminal as text, for a thread without a record and for
+// signing in.
+func (t *talk) rawScreen(note string) {
+	ui.Column().Style(flex, s.Gap(8), s.MinHeight(0)).Children(func() {
+		if note != "" {
+			ui.Text(note).Style(muted)
+		}
+		ui.ScrollView().FollowEnd().Style(flex, s.Padding(12), s.Radius(10), s.Background(s.Palette.Surface)).Children(func() {
+			ui.Text(func() string {
+				if text := t.screen.Get(); text != "" {
+					return text
+				}
+				return "终端暂无输出。"
+			}).Selectable().Style(mono)
+		})
+	})
+}
+
+func (t *talk) keys() {
+	ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+		for _, k := range []struct{ text, key string }{{"回车", "enter"}, {"退出键", "escape"}, {"↑", "up"}, {"↓", "down"}, {"中断 Ctrl+C", "ctrl+c"}} {
+			ui.Button(k.text).Disabled(t.pressing).OnClick(func() {
+				t.pressing.Set(true)
+				t.w.call(rpc.Request{Op: "key", Project: t.project, Thread: t.thread, Key: k.key}, func(_ rpc.Response, err error) {
+					t.pressing.Set(false)
+					if err != nil {
+						t.w.problem.Set("按键没有送到。" + explain(err))
+					}
+					t.fetchScreen()
+				})
+			})
+		}
+	})
+}
+
+// composer sends with Enter and breaks the line with Shift+Enter. The input
+// method keeps its own Enter while it composes.
+func (t *talk) composer(hint func() string, blocked func() string, send func(string), extra func()) {
+	var area *ui.TextAreaElement
+	submit := func() {
+		if text := strings.TrimSpace(t.draft.Peek()); text != "" && blocked() == "" {
+			t.draft.Set("")
+			send(text)
+		}
+	}
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Show(func() bool { return blocked() != "" }, func() { ui.Text(blocked).Style(muted) })
+		area = ui.TextArea(t.draft).Placeholder(hint).Lines(2, 8).OnSubmit(submit).OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEnter || k.Mods != 0 || area.Composing() {
+				return false
+			}
+			submit()
+			return true
+		})
+		area.Label("消息草稿")
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			if extra != nil {
+				extra()
+			}
+			ui.Spacer()
+			ui.PrimaryButton("发送").Disabled(func() bool {
+				return blocked() != "" || strings.TrimSpace(t.draft.Get()) == ""
+			}).OnClick(submit)
+		})
+	})
+}
+
+// whyNot explains why a thread cannot take a message right now.
+func (w *workspace) whyNot(thread string) string {
+	if w.offline.Get() {
+		return "和 dev 断开了，可以先写着，连上后再发。"
+	}
+	v := w.status(thread)
+	switch {
+	case v.State == "ended":
+		return "这条会话已退出，先点「恢复」。"
+	case v.State == "needs_you" && v.Ask != nil && canWrite(v.Ask):
+		return ""
+	case v.State == "needs_you" && v.Ask != nil:
+		return "它在等你选，先回答上面的问题。"
+	case v.State == "needs_you":
+		return "它在终端里等你，先到「终端」处理。"
+	}
+	return ""
+}
+
+func canWrite(a *harness.Ask) bool {
+	return slices.ContainsFunc(a.Options, func(o harness.Option) bool { return o.Write })
+}
+
+// say sends words to a thread. While its question takes own words, they are
+// the answer.
+func (t *talk) say(text string) {
+	v := t.w.live.Peek()[t.thread]
+	if v.State == "needs_you" && v.Ask != nil && canWrite(v.Ask) {
+		t.w.answer(t.project, t.thread, *v.Ask, "", text, func(err error) {
+			if err != nil {
+				t.restore(text)
+			}
+		})
+		return
+	}
+	t.send(text)
+}
+
+func (t *talk) stopButton() {
+	ui.Show(func() bool { return t.w.status(t.thread).State == "working" }, func() {
+		ui.Button("停止").Disabled(t.pressing).OnClick(func() {
+			t.pressing.Set(true)
+			t.w.call(rpc.Request{Op: "stop", Project: t.project, Thread: t.thread}, func(_ rpc.Response, err error) {
+				t.pressing.Set(false)
+				if err != nil {
+					t.w.problem.Set("没能停下，请到「终端」里看。")
+				}
+			})
+		})
+	})
+	ui.Show(func() bool { return t.w.status(t.thread).State == "ended" }, func() {
+		ui.Button("恢复").Disabled(t.w.locked).OnClick(func() {
+			t.w.write("恢复会话", rpc.Request{Op: "revive", Project: t.project, Thread: t.thread}, nil)
+		})
+	})
+}
+
+func threadOf(p projects.Project, id string) projects.Thread {
+	t, _ := p.Thread(id)
+	return t
+}

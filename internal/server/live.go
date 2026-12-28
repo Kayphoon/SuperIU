@@ -523,7 +523,7 @@ func (s *Server) deliverText(p projects.Project, t projects.Thread, text string)
 		}
 		s.live.bump()
 		s.live.poke()
-		return rpc.Response{Delivery: "queued"}
+		return rpc.Response{Delivery: "waiting"}
 	}
 	if fresh := s.project(p.ID); fresh.ID != "" {
 		p = fresh

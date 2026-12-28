@@ -1,0 +1,248 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/Kayphoon/SuperIU/internal/harness"
+	"github.com/Kayphoon/SuperIU/internal/projects"
+)
+
+// row is one entry of a conversation. Kind is user, assistant, notice, tools,
+// report, brief, divider, task, note, pending, waiting or earlier.
+type row struct {
+	key, kind, title, text string
+	at                     int64
+	thread                 string
+	item                   string // the queued message, task, note or bubble
+	calls                  []harness.Message
+}
+
+func (a row) equal(b row) bool {
+	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls)
+}
+
+// bubble is a message that this window sent and the record does not show yet.
+type bubble struct {
+	id, text string
+	state    string // sending, sent, queued, waiting, uncertain, failed
+	why      string
+	// had counts the same text in the record before it was sent.
+	had int
+	at  int64
+}
+
+func sameText(a, b string) bool {
+	return strings.Join(strings.Fields(a), " ") == strings.Join(strings.Fields(b), " ")
+}
+
+func countText(messages []harness.Message, text string) int {
+	n := 0
+	for _, m := range messages {
+		if m.Role == "user" && m.Kind == "" && sameText(m.Text, text) {
+			n++
+		}
+	}
+	return n
+}
+
+// settle drops bubbles that the record shows by now. Two bubbles with the same
+// text wait for two messages.
+func settle(bubbles []bubble, messages []harness.Message) []bubble {
+	var kept []bubble
+	used := map[string]int{}
+	for _, b := range bubbles {
+		key := strings.Join(strings.Fields(b.text), " ")
+		if b.state != "failed" && countText(messages, b.text)-b.had-used[key] > 0 {
+			used[key]++
+			continue
+		}
+		kept = append(kept, b)
+	}
+	return kept
+}
+
+var foldNames = []struct{ kind, text string }{
+	{"read", "读了 %d 个文件"}, {"search", "搜了 %d 次"}, {"edit", "改了 %d 处"}, {"run", "跑了 %d 条命令"},
+	{"web", "看了 %d 个网页"}, {"agent", "派了 %d 个子代理"}, {"todo", "更新了 %d 次步骤"}, {"ask", "提了 %d 个问题"}, {"other", "用了 %d 次其他工具"},
+}
+
+// foldTitle says what a run of tool calls did, such as "读了 4 个文件，跑了 2 条命令".
+func foldTitle(calls []harness.Message) string {
+	count, failed, thought := map[string]int{}, 0, false
+	for _, m := range calls {
+		switch {
+		case m.Role == "thinking":
+			thought = true
+		case m.Kind == "result":
+			if m.Failed {
+				failed++
+			}
+		case m.Kind == "":
+			count["other"]++
+		default:
+			count[m.Kind]++
+		}
+	}
+	var parts []string
+	for _, f := range foldNames {
+		if n := count[f.kind]; n > 0 {
+			parts = append(parts, fmt.Sprintf(f.text, n))
+		}
+	}
+	if len(parts) == 0 && thought {
+		return "想了想"
+	}
+	title := strings.Join(parts, "，")
+	if failed > 0 {
+		title += fmt.Sprintf("，%d 次没成功", failed)
+	}
+	if title == "" {
+		title = "工具输出"
+	}
+	return title
+}
+
+// messageRows folds each run of tool calls and thoughts into one row. marks
+// are cards that belong between messages by their time.
+func messageRows(thread string, messages []harness.Message, marks []row) []row {
+	var rows []row
+	var run []harness.Message
+	flush := func() {
+		if len(run) > 0 {
+			rows = append(rows, row{key: "run:" + run[0].ID, kind: "tools", title: foldTitle(run), at: run[0].At, thread: thread, calls: run})
+			run = nil
+		}
+	}
+	for _, m := range messages {
+		for len(marks) > 0 && m.At > marks[0].at {
+			flush()
+			rows, marks = append(rows, marks[0]), marks[1:]
+		}
+		if m.Role == "tool" || m.Role == "thinking" {
+			run = append(run, m)
+			continue
+		}
+		flush()
+		r := row{key: m.ID, kind: m.Role, text: m.Text, title: m.Title, at: m.At, thread: thread}
+		if m.Kind == "report" || m.Kind == "brief" {
+			r.kind = m.Kind
+		}
+		rows = append(rows, r)
+	}
+	flush()
+	return append(rows, marks...)
+}
+
+// between keeps the messages of one stretch of the main chat. A message
+// without a time belongs where the one before it does.
+func between(messages []harness.Message, from, to int64) []harness.Message {
+	var out []harness.Message
+	at := from
+	for _, m := range messages {
+		if m.At != 0 {
+			at = m.At
+		}
+		if at >= from && (to == 0 || at < to) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// marks are the cards of a project's main chat: tasks that it dispatched and
+// lines that it remembered.
+func marks(p projects.Project, from, to int64) []row {
+	var out []row
+	in := func(at int64) bool { return at >= from && (to == 0 || at < to) }
+	for _, f := range p.Features {
+		if len(f.Threads) > 0 && f.Threads[0].Parent != "" && in(f.Threads[0].CreatedAt) {
+			out = append(out, row{key: "task:" + f.ID, kind: "task", item: f.ID, at: f.Threads[0].CreatedAt})
+		}
+	}
+	for _, n := range p.Notes {
+		if in(n.At) {
+			out = append(out, row{key: "note:" + n.ID, kind: "note", item: n.ID, text: n.Text, at: n.At})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b row) int { return int(a.at - b.at) })
+	return out
+}
+
+// waitingRows shows what is on its way: this window's bubbles, and messages
+// that superiud keeps until the CLI can take them.
+func waitingRows(thread string, bubbles []bubble, queue []projects.Outgoing, reports []projects.Report) []row {
+	var out []row
+	for _, m := range queue {
+		r := row{key: "queue:" + m.ID, kind: "waiting", item: m.ID, text: m.Text, title: m.State, thread: thread}
+		if slices.ContainsFunc(reports, func(r projects.Report) bool { return r.ID == m.ID }) {
+			r.text = "线程回报"
+		}
+		out = append(out, r)
+	}
+	for _, b := range bubbles {
+		if b.state == "waiting" && slices.ContainsFunc(queue, func(m projects.Outgoing) bool { return sameText(m.Text, b.text) }) {
+			continue
+		}
+		out = append(out, row{key: "bubble:" + b.id, kind: "pending", item: b.id, text: b.text, title: b.state, thread: thread})
+	}
+	return out
+}
+
+// lead conversations read as one. Earlier stretches show once they are loaded.
+func mainRows(p projects.Project, messages func(thread string) ([]harness.Message, bool)) []row {
+	var rows []row
+	leads := p.Leads
+	if len(leads) == 0 && p.PrimaryID != "" {
+		leads = []projects.Lead{{Thread: p.PrimaryID}}
+	}
+	first := len(leads) - 1
+	for ; first > 0; first-- {
+		if _, ok := messages(leads[first-1].Thread); !ok {
+			break
+		}
+	}
+	if first > 0 {
+		old, _ := p.Thread(leads[first-1].Thread)
+		rows = append(rows, row{key: "earlier", kind: "earlier", item: old.ID, title: "看之前和 " + agentNames[old.Agent] + " 的对话"})
+	}
+	for i := max(first, 0); i < len(leads); i++ {
+		l := leads[i]
+		var from, to int64
+		if slices.ContainsFunc(leads[:i], func(o projects.Lead) bool { return o.Thread == l.Thread }) {
+			from = l.At
+		}
+		if i+1 < len(leads) {
+			to = leads[i+1].At
+		}
+		if i > 0 {
+			t, _ := p.Thread(l.Thread)
+			rows = append(rows, row{key: fmt.Sprintf("lead:%d", l.At), kind: "divider", title: "已换成 " + engineText(t), at: l.At})
+		}
+		start := l.At
+		if i == 0 {
+			start = 0
+		}
+		m, _ := messages(l.Thread)
+		part := messageRows(l.Thread, between(m, from, to), marks(p, start, to))
+		if from != 0 {
+			// The same record can hold two stretches.
+			for j := range part {
+				part[j].key = fmt.Sprintf("%d:%s", l.At, part[j].key)
+			}
+		}
+		rows = append(rows, part...)
+	}
+	return rows
+}
+
+func engineText(t projects.Thread) string {
+	text := agentNames[t.Agent]
+	for _, s := range []string{t.Model, t.Effort} {
+		if s != "" {
+			text += " · " + s
+		}
+	}
+	return text
+}
