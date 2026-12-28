@@ -67,8 +67,8 @@ jobs:
           codesign --verify --strict "$app"
       - name: Capture responsive screenshots
         run: |
-          mkdir -p screenshots
-          SIU_SCREENSHOTS=screenshots go test -count=1 -v -run '^TestResponsiveWidthsLightAndDark$' ./cmd/projects
+          mkdir -p "$PWD/screenshots"
+          SIU_SCREENSHOTS="$PWD/screenshots" go test -count=1 -v -run '^TestResponsiveWidthsLightAndDark$' ./cmd/projects
       - uses: actions/upload-artifact@v4
         with:
           name: chat-ui-screenshots
