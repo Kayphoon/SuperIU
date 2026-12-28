@@ -187,7 +187,7 @@ func TestEditConflictProjectAndTask(t *testing.T) {
 
 	// 2) Task edit conflict.
 	mustClick(t, tt, "登录限流")
-	waitText(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
 	mustClick(t, tt, "更多")
 	if err := tt.ChooseMenuItem("编辑标题和说明"); err != nil {
 		t.Fatalf("ChooseMenuItem: %v", err)
@@ -207,7 +207,7 @@ func TestEditConflictProjectAndTask(t *testing.T) {
 		t.Fatalf("task draft lost on conflict: %q", tt.Texts())
 	}
 	mustClick(t, tt, "保存任务")
-	waitText(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
 	fUpdates := s.callsOf("updateFeature")
 	if len(fUpdates) != 2 || fUpdates[0].Rev != 1 || fUpdates[1].Rev != 2 {
 		t.Fatalf("updateFeature calls = %+v", fUpdates)
@@ -296,7 +296,7 @@ func TestNotificationsBackgroundOnlyNoDuplicates(t *testing.T) {
 	tt.SetWindowActive(true)
 	ns[0].open()
 	tt.Frame()
-	waitText(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
 }
 
 func TestResponsiveWidthsLightAndDark(t *testing.T) {
@@ -306,27 +306,31 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 		ProjectThreads: []projects.Thread{{ID: "lead", Agent: "claude", Model: "claude-opus-4", Led: true}},
 		Leads:          []projects.Lead{{Thread: "lead", At: 1, Briefed: true}},
 		Features: []projects.Feature{
-			{ID: "f1", Title: "登录限流", Status: "doing", UpdatedAt: now, Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex", Model: "gpt-6.3-astra", Parent: "lead", CreatedAt: 50, Branch: "superiu/1", Dir: "/trees/1"}}},
-			{ID: "f2", Title: "首页改版", Status: "review", UpdatedAt: now, Threads: []projects.Thread{{ID: "t2", N: 2, Agent: "agy", Parent: "lead", CreatedAt: 60}}},
-			{ID: "f3", Title: "清理旧配置", Status: "doing", UpdatedAt: now, Threads: []projects.Thread{{ID: "t3", N: 3, Agent: "pi", Parent: "lead", CreatedAt: 65}}},
+			{ID: "f1", Title: "为移动端与桌面端登录接口补充按账号和 IP 维度的滑动窗口限流策略", Status: "doing", UpdatedAt: now - 5*60*1000, Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex", Model: "gpt-6.3-astra", Parent: "lead", CreatedAt: now - 25*60*1000, Branch: "superiu/1", Dir: "/trees/1"}}},
+			{ID: "f2", Title: "首页首屏标题与定价卡片间距重排并补齐深色模式对比度", Status: "review", UpdatedAt: now - 12*60*1000, Threads: []projects.Thread{{ID: "t2", N: 2, Agent: "agy", Parent: "lead", CreatedAt: now - 24*60*1000}}},
+			{ID: "f3", Title: "登录流程时序图导出核对", Status: "review", UpdatedAt: now - 18*60*1000, Threads: []projects.Thread{{ID: "t3", N: 3, Agent: "pi", Parent: "lead", CreatedAt: now - 23*60*1000}}},
+			{ID: "f4", Title: "清理旧配置与过期的环境变量开关", Status: "doing", UpdatedAt: now - 30*60*1000, Threads: []projects.Thread{{ID: "t4", N: 4, Agent: "pi", Parent: "lead", CreatedAt: now - 22*60*1000}}},
+			{ID: "f5", Title: "补齐健康检查与优雅退出日志", Status: "done", UpdatedAt: now - 2*60*60*1000, Threads: []projects.Thread{{ID: "t5", N: 5, Agent: "codex", Parent: "lead", CreatedAt: now - 3*60*60*1000}}},
 		},
 	}}}
 	live := map[string]rpc.Live{
 		"lead": {Thread: "lead", State: "idle", Size: 9},
 		"t1": {
 			Thread: "t1", State: "needs_you",
-			Todos: []harness.Todo{{Text: "读代码", State: "done"}, {Text: "改登录", State: "working"}},
+			Todos: []harness.Todo{{Text: "读代码并梳理现有登录入口", State: "done"}, {Text: "实现滑动窗口限流并补测试", State: "working"}},
 			Ask: &harness.Ask{
-				ID: "a", Question: "旧入口要保留吗？",
-				Options: []harness.Option{{Label: "保留", Detail: "兼容旧版客户端", Recommended: true}, {Label: "去掉"}, {Label: "Type something", Write: true}},
+				ID: "a", Question: "旧版 /api/v1/login 入口要保留兼容还是直接下线？",
+				Options: []harness.Option{{Label: "保留兼容", Detail: "旧版客户端继续走同一限流策略", Recommended: true}, {Label: "直接下线"}, {Label: "Type something", Write: true}},
 			},
-			Reply: "已检查现有登录接口，等待确认是否保留旧入口。",
+			Reply: "已检查现有登录接口，等待确认是否保留旧版入口。",
 		},
-		"t2": {Thread: "t2", State: "done", Reply: "标题改大了，构建通过。"},
-		"t3": {Thread: "t3", State: "working", Step: "跑测试"},
+		"t2": {Thread: "t2", State: "done", Reply: "标题与定价卡片已按令牌表对齐，浅深色模式均已核对。"},
+		"t3": {Thread: "t3", State: "done", Reply: "已导出登录时序图并附在产出里。"},
+		"t4": {Thread: "t4", State: "working", Step: "跑配置清理回归测试"},
+		"t5": {Thread: "t5", State: "done", Reply: "健康检查与退出日志已合入。"},
 	}
 
-	widths := []float32{740, 900, 1060, 1360}
+	widths := []float32{760, 1000, 1140, 1750}
 	for _, dark := range []bool{false, true} {
 		mode := "light"
 		if dark {
@@ -336,28 +340,37 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 			t.Run(fmt.Sprintf("%d-%s", int(w), mode), func(t *testing.T) {
 				s := newFakeServer(t, st, live)
 				s.messages["lead"] = []harness.Message{
-					{ID: "1", Role: "user", Text: "加上登录限流，再把首页标题改大", At: 10},
-					{ID: "2", Role: "tool", Kind: "read", Title: "读 a.go", At: 20},
-					{ID: "3", Role: "tool", Kind: "run", Title: "运行 superiud lead start", At: 40},
-					{ID: "4", Role: "assistant", Text: "派了**三条**线程分别处理登录限流、首页改版和配置清理。", At: 70},
+					{ID: "1", Role: "user", Text: "给登录接口加上按账号和 IP 的限流，再把首页标题和定价卡片的间距统一一下。", At: now - 40*60*1000},
+					{ID: "2", Role: "tool", Kind: "read", Title: "读 auth/login.go", At: now - 39*60*1000},
+					{ID: "3", Role: "tool", Kind: "run", Title: "运行 superiud lead start", At: now - 38*60*1000},
+					{ID: "4", Role: "assistant", Text: "已拆分并派发线程。核心限流配置如下：\n\n```go\nlimiter := ratelimit.NewSlidingWindow(ratelimit.Config{Window: time.Minute, MaxPerAccount: 5, MaxPerIP: 20, KeyPrefix: \"superiu:auth:login\"})\n```\n\n| 模块 | 负责人 | 限流阈值 | 兼容旧入口 | 状态 |\n| --- | --- | --- | --- | --- |\n| 登录限流 | Codex | 5 次/分钟 | 待确认 | 需要你 |\n| 首页改版 | agy | — | 是 | 待验收 |\n| 旧配置清理 | Pi | — | 否 | 进行中 |", At: now - 37*60*1000},
+					{ID: "5", Role: "user", Text: "收到，等限流那条确认完就把预览发我看。", At: now - 10*60*1000},
+					{ID: "6", Role: "assistant", Text: "好的，首页改版和时序图已经进入「待验收」，右侧可以直接看预览。", At: now - 9*60*1000},
 				}
 				s.tasks["f1"] = &rpc.Task{
-					Summary: "登录每分钟最多 5 次。",
+					Summary: "登录接口按账号每分钟最多 5 次、按 IP 每分钟最多 20 次。",
 					Dirty:   true,
-					Outputs: []rpc.Output{{Thread: "t1", Path: "src/login.go", Kind: "code", Status: "changed", Added: 12, Removed: 3, Preview: "+limit := 5"}},
+					Outputs: []rpc.Output{{Thread: "t1", Path: "src/auth/login_limit.go", Kind: "code", Status: "changed", Added: 48, Removed: 6, Preview: "+limit := ratelimit.New(5, time.Minute)\n+if !limit.Allow(key) { return ErrTooMany }"}},
 				}
 				s.tasks["f2"] = &rpc.Task{
-					Summary: "首页标题加粗。",
-					Outputs: []rpc.Output{{Thread: "t2", Path: "web/home.css", Kind: "code", Status: "changed", Added: 4, Removed: 1, Preview: "+font-size: 24px;"}},
+					Summary: "首页标题与定价卡片按新令牌重排。",
+					Outputs: []rpc.Output{{Thread: "t2", Path: "web/home.css", Kind: "code", Status: "changed", Added: 24, Removed: 11, Preview: ".hero-title {\n  font-size: 15px;\n  line-height: 20px;\n}"}},
+				}
+				s.tasks["f3"] = &rpc.Task{
+					Summary: "导出登录与限流时序图。",
+					Outputs: []rpc.Output{{Thread: "t3", Path: "docs/login-flow.png", Kind: "image", Status: "added"}},
 				}
 
-				tt := openTestUI(t, s, w, 860, ui.TesterOptions{Dark: dark})
+				tt := openTestUI(t, s, w, 900, ui.TesterOptions{Dark: dark})
 				waitText(t, tt, "读了 1 个文件，跑了 1 条命令")
 
-				// Verify header buttons sit cleanly inside window bounds without overlapping.
+				// Verify header icon buttons sit cleanly inside window bounds without overlapping.
 				buttons := []string{"终端", "换 agent", "全部停止"}
+				if w < mediumAt {
+					buttons = append([]string{"侧栏"}, buttons...)
+				}
 				if w < wideAt {
-					buttons = append(buttons, "任务 ●")
+					buttons = append(buttons, "任务")
 				}
 				var boxes []ui.Rect
 				for _, label := range buttons {
@@ -377,15 +390,20 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 				}
 				saveShot(t, tt, fmt.Sprintf("%d-%s-main", int(w), mode))
 
-				// Open task page and verify ask card & layout at this width too.
+				// Open tasks drawer for <1140 and capture overlay screenshot at 1000px.
 				if w < wideAt {
-					mustClick(t, tt, "任务 ●")
-					waitText(t, tt, "登录限流")
+					mustClick(t, tt, "任务")
+					waitText(t, tt, "为移动端与桌面端登录接口补充")
+					if int(w) == 1000 {
+						saveShot(t, tt, fmt.Sprintf("%d-%s-drawer", int(w), mode))
+					}
 				}
-				mustClick(t, tt, "登录限流")
-				waitText(t, tt, "旧入口要保留吗？")
-				waitText(t, tt, "src/login.go")
-				saveShot(t, tt, fmt.Sprintf("%d-%s-task", int(w), mode))
+				mustClick(t, tt, "为移动端与桌面端登录接口补充按账号和 IP 维度的滑动窗口限流策略")
+				waitText(t, tt, "旧版 /api/v1/login 入口要保留兼容还是直接下线？")
+				waitText(t, tt, "src/auth/login_limit.go")
+				if int(w) == 1750 {
+					saveShot(t, tt, fmt.Sprintf("%d-%s-task", int(w), mode))
+				}
 			})
 		}
 	}

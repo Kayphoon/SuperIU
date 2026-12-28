@@ -75,9 +75,9 @@ func TestMultiWindowLiveSyncSingleWatchAndDedupe(t *testing.T) {
 	if taskWin.title != "登录限流" {
 		t.Fatalf("task window title = %q, want 登录限流", taskWin.title)
 	}
-	// Task window has no "‹ 任务" back-to-list button.
-	if taskWin.tt.HasText("‹ 任务") {
-		t.Fatalf("single task window should not show ‹ 任务: %q", taskWin.tt.Texts())
+	// Task window has no "返回任务列表" back-to-list button.
+	if taskWin.tt.HasText("返回任务列表") {
+		t.Fatalf("single task window should not show 返回任务列表: %q", taskWin.tt.Texts())
 	}
 
 	// Clicking "在新窗口中打开" again for the same task focuses existing window instead of opening a second.
@@ -95,7 +95,7 @@ func TestMultiWindowLiveSyncSingleWatchAndDedupe(t *testing.T) {
 	}
 
 	// Right-click in task list also opens (or focuses) that task's window.
-	mustClick(t, main.tt, "‹ 任务")
+	mustClick(t, main.tt, "返回任务列表")
 	ta.waitText(main, "首页改版")
 	if err := main.tt.RightClick("登录限流"); err != nil {
 		t.Fatalf("RightClick(登录限流): %v", err)
@@ -128,7 +128,7 @@ func TestMultiWindowLiveSyncSingleWatchAndDedupe(t *testing.T) {
 
 	// Esc inside task window goes up one level (from full conversation back to task page), never closes window.
 	mustClick(t, taskWin.tt, "打开对话")
-	ta.waitText(taskWin, "‹ 返回")
+	ta.waitText(taskWin, "返回")
 	taskWin.tt.Key(0, ui.KeyEscape)
 	ta.waitText(taskWin, "登录每分钟最多 5 次。")
 	taskWin.tt.Key(0, ui.KeyEscape)
@@ -335,10 +335,10 @@ func TestMultiWindowIndependentScrollExpandAndSelection(t *testing.T) {
 	ta, main := openTestApp(t, s)
 	ta.waitText(main, "任务项-29")
 
-	// Open standalone task list window via right pane "⋯" menu.
-	mustClick(t, main.tt, "⋯")
+	// Open standalone task list window via right pane "任务菜单" menu.
+	mustClick(t, main.tt, "任务菜单")
 	if err := main.tt.ChooseMenuItem("在新窗口中打开"); err != nil {
-		t.Fatalf("⋯ menu ChooseMenuItem: %v", err)
+		t.Fatalf("任务菜单 ChooseMenuItem: %v", err)
 	}
 	listWin := ta.waitWindow(winTaskList, "p", "")
 	ta.waitText(listWin, "任务项-29")
@@ -365,12 +365,12 @@ func TestMultiWindowIndependentScrollExpandAndSelection(t *testing.T) {
 
 	// Clicking a task in listWin expands it inside listWin without changing main window's pane.
 	mustClick(t, listWin.tt, "任务项-10")
-	ta.waitText(listWin, "‹ 任务")
-	if main.tt.HasText("‹ 任务") {
+	ta.waitText(listWin, "返回任务列表")
+	if main.tt.HasText("返回任务列表") {
 		t.Fatal("opening task in listWin must not change main window selection")
 	}
 	// Back to list in listWin keeps listWin's scroll position.
-	mustClick(t, listWin.tt, "‹ 任务")
+	mustClick(t, listWin.tt, "返回任务列表")
 	ta.waitText(listWin, "任务项-10")
 
 	// Open 任务项-29's full conversation in both main window and a dedicated task window;
@@ -504,7 +504,7 @@ func TestMultiWindowNotificationsAndClickRouting(t *testing.T) {
 	if taskWin.focusCount != taskFocusBefore+1 {
 		t.Fatalf("clicking t1 notification did not focus existing taskWin: focus=%d", taskWin.focusCount)
 	}
-	if main.tt.HasText("‹ 任务") {
+	if main.tt.HasText("返回任务列表") {
 		t.Fatal("clicking t1 notification should not switch main window when taskWin is open")
 	}
 
@@ -514,5 +514,5 @@ func TestMultiWindowNotificationsAndClickRouting(t *testing.T) {
 	notifT2.open()
 	reopened := ta.waitWindow(winMain, "", "")
 	ta.waitText(reopened, "t2 后台问题")
-	ta.waitText(reopened, "‹ 任务")
+	ta.waitText(reopened, "返回任务列表")
 }

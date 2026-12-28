@@ -126,8 +126,8 @@ func TestWatchPushKeepsDraftFocusAndScroll(t *testing.T) {
 
 	// Also open and close a task in the right column.
 	mustClick(t, tt, "登录限流")
-	waitText(t, tt, "‹ 任务")
-	mustClick(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
+	mustClick(t, tt, "返回任务列表")
 	waitText(t, tt, "新任务乙")
 
 	// Re-verify draft and scroll position (focus was intentionally clicked on task list, so check watch push alone first next).

@@ -447,3 +447,41 @@ func TestEngineTextAndHelpers(t *testing.T) {
 		t.Errorf("firstLine = %q", got)
 	}
 }
+
+func TestWithTimeLabels(t *testing.T) {
+	base := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	ms := func(d time.Duration) int64 { return base.Add(d).UnixMilli() }
+
+	t.Run("inserts label at 15 minutes and skips shorter gaps", func(t *testing.T) {
+		rows := []row{
+			{key: "1", kind: "user", text: "第一条", at: ms(0)},
+			{key: "2", kind: "assistant", text: "14分59秒后", at: ms(15*time.Minute - time.Second)},
+			{key: "3", kind: "user", text: "正好15分钟后", at: ms(30*time.Minute - time.Second)},
+			{key: "4", kind: "assistant", text: "跨天消息", at: ms(26 * time.Hour)},
+		}
+		got := withTimeLabelsIn(rows, time.UTC)
+		var kinds, texts []string
+		for _, r := range got {
+			kinds = append(kinds, r.kind)
+			texts = append(texts, r.text)
+		}
+		wantKinds := []string{"user", "assistant", "time", "user", "time", "assistant"}
+		if !slices.Equal(kinds, wantKinds) {
+			t.Fatalf("kinds = %v, want %v", kinds, wantKinds)
+		}
+		if texts[2] != "10:29" || texts[4] != "05-02 12:00" {
+			t.Errorf("time labels = [%q, %q], want [10:29, 05-02 12:00]", texts[2], texts[4])
+		}
+	})
+
+	t.Run("timeless rows get no time label", func(t *testing.T) {
+		rows := []row{
+			{key: "1", kind: "user", text: "无时间一"},
+			{key: "2", kind: "assistant", text: "无时间二"},
+		}
+		got := withTimeLabelsIn(rows, time.UTC)
+		if len(got) != 2 {
+			t.Fatalf("timeless rows got %d entries: %+v", len(got), got)
+		}
+	})
+}

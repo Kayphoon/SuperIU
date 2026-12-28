@@ -55,8 +55,8 @@ func TestTaskListScrollPreservedOnOpenAndBack(t *testing.T) {
 
 	// Open task page in place, then return with button.
 	mustClick(t, tt, "任务项-10")
-	waitText(t, tt, "‹ 任务")
-	mustClick(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
+	mustClick(t, tt, "返回任务列表")
 	waitText(t, tt, "任务项-10")
 	afterBtn, ok := tt.Find("任务项-10")
 	if !ok || afterBtn.Y != before.Y {
@@ -65,7 +65,7 @@ func TestTaskListScrollPreservedOnOpenAndBack(t *testing.T) {
 
 	// Open again and return with Escape.
 	mustClick(t, tt, "任务项-10")
-	waitText(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
 	tt.Key(0, ui.KeyEscape)
 	waitText(t, tt, "任务项-10")
 	afterEsc, ok := tt.Find("任务项-10")
@@ -105,7 +105,7 @@ func TestTaskNeighboursPrevNext(t *testing.T) {
 
 	// Open first task (任务-需要你): 上一条 disabled, 下一条 goes to 任务-进行中.
 	mustClick(t, tt, "任务-需要你")
-	waitText(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
 	if prev, ok := tt.AccessByRole(ui.RoleButton, "上一条"); !ok || !prev.Disabled {
 		t.Errorf("at first task, 上一条 should be disabled: %+v", prev)
 	}
@@ -137,43 +137,43 @@ func TestNarrowWindow(t *testing.T) {
 	})
 	s.messages["lead"] = []harness.Message{{ID: "1", Role: "assistant", Text: "主对话内容", At: 10}}
 
-	tt := openTestUI(t, s, 900, 760)
+	tt := openTestUI(t, s, 1000, 760)
 	waitText(t, tt, "主对话内容")
-	waitText(t, tt, "任务 ●")
+	if _, ok := tt.Find("任务"); !ok {
+		t.Fatal("in medium width (1000), topbar should show 任务 button")
+	}
 	if tt.HasText("登录限流") {
-		t.Fatal("in narrow window, right column should not show beside main chat")
+		t.Fatal("in medium width (1000), right column should not show beside main chat")
 	}
 
-	// Open task list, then task page: fills middle (width > 600).
-	mustClick(t, tt, "任务 ●")
+	// Open tasks drawer (420px from right), then task page.
+	mustClick(t, tt, "任务")
 	waitText(t, tt, "登录限流")
-	if tt.HasText("主对话内容") {
-		t.Fatal("task list should replace main chat in narrow window")
-	}
 	mustClick(t, tt, "登录限流")
-	waitText(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
 	titleBox, ok := tt.Find("登录限流")
-	if !ok || titleBox.X < 206 {
-		t.Fatalf("task page title box = %+v, ok=%v", titleBox, ok)
+	if !ok || titleBox.X < 1000-taskPaneDefaultW {
+		t.Fatalf("medium drawer task title box = %+v, ok=%v", titleBox, ok)
 	}
 
-	// Esc goes back to task list, second Esc returns to main chat.
+	// Esc goes back to task list, second Esc closes drawer.
 	tt.Key(0, ui.KeyEscape)
 	waitText(t, tt, "需要你  1")
 	tt.Key(0, ui.KeyEscape)
+	tt.Advance(250 * time.Millisecond)
+	waitGone(t, tt, "需要你  1")
 	waitText(t, tt, "主对话内容")
 
-	// Open task while wide, then narrow below 1060 -> task page stays filling middle.
-	tt.Resize(1360, 860)
+	// Compact (<820) opens tasks full-width, and sidebar from left.
+	tt.Resize(760, 760)
+	if _, ok := tt.Find("侧栏"); !ok {
+		t.Fatal("in compact width (760), topbar should show 侧栏 button")
+	}
+	mustClick(t, tt, "任务")
 	waitText(t, tt, "登录限流")
 	mustClick(t, tt, "登录限流")
-	waitText(t, tt, "‹ 任务")
-	tt.Resize(880, 760)
-	waitText(t, tt, "‹ 任务")
-	if tt.HasText("主对话内容") {
-		t.Fatal("narrowing with open task should show task page full-width in middle")
-	}
-	mustClick(t, tt, "‹ 任务")
+	waitText(t, tt, "返回任务列表")
+	mustClick(t, tt, "返回任务列表")
 	waitText(t, tt, "需要你  1")
 }
 
@@ -238,6 +238,6 @@ func TestTaskPageNoDuplicateQuestionAndOutputPreview(t *testing.T) {
 	// Click output card to view diff, then return to task page.
 	mustClick(t, tt, "src/login.go")
 	waitText(t, tt, "@@ -1,2 +1,3 @@")
-	mustClick(t, tt, "‹ 返回")
+	mustClick(t, tt, "返回")
 	waitText(t, tt, "登录每分钟最多 5 次。")
 }
