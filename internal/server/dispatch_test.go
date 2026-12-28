@@ -554,3 +554,82 @@ func TestTaskPage(t *testing.T) {
 		t.Fatal(err, d.f.ended)
 	}
 }
+
+// The report is already on disk, but the next sweep has not typed it yet.
+func TestSwitchWithQueuedReport(t *testing.T) {
+	d := newDesk(t)
+	old := d.state().PrimaryID
+	if err := d.s.store.Change(d.project, func(p *projects.Project) error {
+		p.AddResult(projects.Result{Thread: "w", N: 1, Title: "查入口", State: "done", Text: "在这里"})
+		p.Reports[0].At -= mergeMS
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d.s.sweep()
+	d.s.Wait()
+	before := len(d.f.sent)
+	thread := d.s.thread(old)
+	if len(thread.Queue) != 1 || thread.Queue[0].State != "queued" {
+		t.Fatal(thread.Queue)
+	}
+
+	d.call(rpc.Request{Op: "hold"})
+	// Even a goroutine scheduled before the stop must check again.
+	d.s.deliver(d.project, thread)
+	d.s.settle()
+	if len(d.f.sent) != before {
+		t.Fatal(d.f.history())
+	}
+	d.call(rpc.Request{Op: "resume"})
+	next := d.call(rpc.Request{Op: "switchLead", Agent: "agy"}).ID
+	d.s.settle()
+	if d.state().PrimaryID != old || len(d.f.sent) != before {
+		t.Fatal(d.f.history())
+	}
+	d.show("pane-agy", idle)
+	d.s.settle()
+	d.s.settle()
+	if d.state().PrimaryID != next || len(d.s.thread(old).Queue) != 0 || len(d.s.thread(next).Queue) != 0 ||
+		len(d.f.sent) != before+1 || !strings.HasPrefix(d.f.sent[before], "pane-agy:"+reportHead+thread.Queue[0].ID) ||
+		!strings.Contains(d.last(), "在这里") || strings.Count(d.last(), briefHead) != 1 || !d.state().Leads[1].Briefed {
+		t.Fatal(d.f.history(), d.state())
+	}
+}
+
+func TestLateResultDuringHold(t *testing.T) {
+	d := newDesk(t)
+	start := rpc.Request{Event: "start", Agent: "codex", Title: "查入口", ReadOnly: true, Text: "找"}
+	if out := d.lead("pane-claude", start); out.Error != "" {
+		t.Fatal(out.Error)
+	}
+	d.show("pane-codex", idle)
+	d.show("pane-codex", working)
+	d.call(rpc.Request{Op: "hold"})
+	n := len(d.f.sent)
+	d.show("pane-codex", finished("晚到的结果"))
+	if p := d.state(); len(p.Reports) != 1 || p.Reports[0].Sent || p.Reports[0].Items[0].Text != "晚到的结果" {
+		t.Fatal(p)
+	}
+	d.later()
+	start.Title = "不该启动"
+	if out := d.lead("pane-claude", start); out.Error == "" || len(d.state().Features) != 1 || len(d.f.sent) != n {
+		t.Fatal(out, d.f.history())
+	}
+	d.call(rpc.Request{Op: "resume"})
+	d.s.settle()
+	d.s.settle()
+	if len(d.f.sent) != n+1 || !strings.Contains(d.last(), "晚到的结果") {
+		t.Fatal(d.f.history())
+	}
+}
+
+func TestIdleIsNotAResult(t *testing.T) {
+	for _, prev := range []string{"working", "idle", ""} {
+		p := projects.Project{Features: []projects.Feature{{Status: "doing", Threads: []projects.Thread{{ID: "worker", Busy: true, BusyAt: 1}}}}}
+		step(&p, map[string]news{"worker": {state: "idle", prev: prev, since: 2}}, 60000)
+		if len(p.Reports) != 0 || p.Features[0].Status != "doing" || !p.Features[0].Threads[0].Busy {
+			t.Fatal(prev, p)
+		}
+	}
+}

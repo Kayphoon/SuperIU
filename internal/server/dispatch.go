@@ -154,7 +154,12 @@ func (s *Server) switchLead(p projects.Project, q rpc.Request) (string, error) {
 		return "", errors.New("switch already under way")
 	}
 	if old, ok := p.Thread(p.PrimaryID); ok {
-		if v := s.view(old.ID); v.State == "working" || len(old.Queue) > 0 {
+		for _, m := range old.Queue {
+			if m.State != "queued" || p.Report(m.ID) == nil {
+				return "", errors.New("main chat is busy")
+			}
+		}
+		if v := s.view(old.ID); v.State == "working" {
 			return "", errors.New("main chat is busy")
 		}
 		// The same Claude session can go on with another model.

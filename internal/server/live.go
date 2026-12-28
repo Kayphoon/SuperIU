@@ -180,10 +180,10 @@ func (s *Server) sweep() {
 	}
 	state := s.store.Snapshot()
 	all := threads(state)
-	held := map[string]bool{}
+	byThread := map[string]*projects.Project{}
 	for i := range state.Projects {
 		p := &state.Projects[i]
-		p.EachThread(func(t *projects.Thread) { held[t.ID] = p.Held == "user" && t.ID != p.PrimaryID })
+		p.EachThread(func(t *projects.Thread) { byThread[t.ID] = p })
 	}
 	handles := make([]string, len(all))
 	for i, t := range all {
@@ -228,7 +228,7 @@ func (s *Server) sweep() {
 		}
 		switch view.State {
 		case "idle", "done", "working", "error":
-			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && !held[t.ID] {
+			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && canDeliver(byThread[t.ID], t, view.State) {
 				kept.delivering = true
 				deliver = append(deliver, t)
 			}
@@ -251,7 +251,7 @@ func (s *Server) sweep() {
 		s.background.Add(1)
 		go func() {
 			defer s.background.Done()
-			s.deliver(t)
+			s.deliver(byThread[t.ID].ID, t)
 		}()
 	}
 }
@@ -427,9 +427,16 @@ func (s *Server) setQueued(thread, item, state string) error {
 	})
 }
 
+func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
+	if p.Report(t.Queue[0].ID) != nil {
+		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)
+	}
+	return p.Held != "user" || t.ID == p.PrimaryID
+}
+
 // deliver types the first queued message once. Only a refusal before typing
 // puts it back. Everything else that fails waits for the user.
-func (s *Server) deliver(t projects.Thread) {
+func (s *Server) deliver(project string, t projects.Thread) {
 	m := t.Queue[0]
 	lock := s.live.thread(t.ID)
 	lock.Lock()
@@ -441,7 +448,25 @@ func (s *Server) deliver(t projects.Thread) {
 		s.live.mu.Unlock()
 		s.live.poke()
 	}()
-	if s.setQueued(t.ID, m.ID, "sending") != nil {
+	// The user can stop or replace the main chat between a sweep and
+	// delivery. A transferred report needs the new chat's own hand-over.
+	p := s.project(project)
+	var brief string
+	if report := p.Report(m.ID); report != nil && p.Lead() != nil && !p.Lead().Briefed && t.ID == p.PrimaryID {
+		m.Text, brief = s.attach(p, t, reportText(*report))
+	}
+	state := s.view(t.ID).State
+	if err := s.store.Change(project, func(p *projects.Project) error {
+		current, ok := p.Thread(t.ID)
+		if !ok || p.Archived || current.Pane != t.Pane || len(current.Queue) == 0 ||
+			current.Queue[0] != t.Queue[0] || !canDeliver(p, current, state) {
+			return errors.New("queue changed")
+		}
+		briefed(p, t.ID, brief)
+		return p.ChangeThread(t.ID, func(t *projects.Thread) {
+			t.Queue[0].State, t.Queue[0].Text = "sending", m.Text
+		})
+	}); err != nil {
 		return
 	}
 	began := time.Now().UnixMilli()

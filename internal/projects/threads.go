@@ -126,6 +126,16 @@ func (p *Project) Lead() *Lead {
 	return nil
 }
 
+// Report looks up a queued report by its message ID.
+func (p *Project) Report(id string) *Report {
+	for i := range p.Reports {
+		if p.Reports[i].ID == id {
+			return &p.Reports[i]
+		}
+	}
+	return nil
+}
+
 // SetLead makes a thread the main chat. Messages that wait for the old one,
 // reports among them, go on to the new one.
 func (p *Project) SetLead(id string, soft bool) error {
@@ -142,7 +152,7 @@ func (p *Project) SetLead(id string, soft bool) error {
 		}
 		t.Busy, t.Said = false, nil // What it did as a main chat is no result.
 		t.Queue = slices.DeleteFunc(t.Queue, func(m Outgoing) bool {
-			if m.State != "queued" || !slices.ContainsFunc(p.Reports, func(r Report) bool { return r.ID == m.ID }) {
+			if m.State != "queued" || p.Report(m.ID) == nil {
 				return false
 			}
 			moved = append(moved, m)

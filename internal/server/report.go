@@ -12,9 +12,6 @@ import (
 const (
 	maxLoops = 10   // reports in a row before the user is asked
 	stopMS   = 8000 // a stopped thread may still look busy this long
-	// An agent without a readable record that stays idle this long after a
-	// message has nothing more to say.
-	quietTurnMS = 30000
 )
 
 // news is what one look at a thread means for the project.
@@ -32,14 +29,8 @@ func newsOf(prev string, v rpc.Live, o harness.Observation, r record) news {
 
 // over tells whether the turn that t is busy with has ended. Right after a
 // message was typed, the thread still shows the end of the turn before.
-func (n news) over(t *projects.Thread, now int64) bool {
-	switch {
-	case n.state == "ended" || n.turnEnd >= t.BusyAt && n.turnEnd != 0:
-		return true
-	case n.state == "idle" && n.turnEnd == 0:
-		return n.prev == "working" || now-max(n.since, t.BusyAt) > quietTurnMS
-	}
-	return false
+func (n news) over(t *projects.Thread) bool {
+	return n.state == "ended" || n.turnEnd >= t.BusyAt && n.turnEnd != 0
 }
 
 func active(state string) bool {
@@ -120,7 +111,7 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 					move("doing")
 				}
 			case "done", "error", "ended", "idle":
-				if !t.Busy || len(t.Queue) > 0 || !n.over(t, now) {
+				if !t.Busy || len(t.Queue) > 0 || !n.over(t) {
 					continue
 				}
 				t.Busy, f.UpdatedAt, changed = false, now, true
@@ -159,7 +150,7 @@ func (s *Server) flush(p projects.Project, all map[string]news, now int64) {
 	text, brief := s.attach(p, lead, reportText(p.Reports[n-1]))
 	s.store.Change(p.ID, func(p *projects.Project) error {
 		n := len(p.Reports)
-		if n == 0 || p.Reports[n-1].ID != id || p.Reports[n-1].Sent || p.PrimaryID != lead.ID || p.Held != "" {
+		if n == 0 || p.Reports[n-1].ID != id || p.Reports[n-1].Sent || p.PrimaryID != lead.ID || p.Held != "" || p.NextID != "" {
 			return nil
 		}
 		if p.Loops >= maxLoops {
@@ -202,7 +193,9 @@ func (s *Server) hold(p projects.Project, why string) error {
 			return
 		}
 		count++
-		go func(t projects.Thread) { failed <- s.stop(t) != nil }(*t)
+		// A final result may already be on its way. Keep Busy until the
+		// next observation can account for it.
+		go func(t projects.Thread) { failed <- s.run.Interrupt(t.Pane) != nil }(*t)
 	})
 	bad := false
 	for range count {

@@ -26,13 +26,20 @@ sys.stderr = open(home / 'cli.log', 'a', buffering=1)
 name = os.path.basename(sys.argv[0])
 def state(word):
     print('\033]7501;state=' + word + '\033\\', end='', flush=True)
-print('READY ' + name, flush=True)
+if 'fail-start' in sys.argv:
+    state('blocked')
+    time.sleep(2)
+    sys.exit(1)
+print('READY ' + name, *sys.argv[1:], flush=True)
 state('idle')
 kept = None
 received = open(home / (name + '.input'), 'a', buffering=1)
 for line in sys.stdin:
     received.write(line)
     line = line.rstrip()
+    if line == 'check':
+        r = subprocess.run([home / '.local/bin/superiud', 'lead', 'status'], capture_output=True)
+        print('STATUS', r.returncode, (r.stdout + r.stderr).decode(), flush=True)
     if line.startswith('dispatch'):
         state('working')
         r = subprocess.run([home / '.local/bin/superiud', 'lead', 'start', '--agent', 'codex', '做一件事', '--file', '-'], input=(home / 'task').read_bytes(), capture_output=True)
@@ -245,4 +252,80 @@ func TestHCLead(t *testing.T) {
 		}
 	}
 
+}
+
+func TestHCRevive(t *testing.T) {
+	h := newHCTest(t)
+	p := h.call(rpc.Request{Op: "create", Name: "p", Root: h.root}).State.Projects[0]
+	call := func(q rpc.Request) rpc.Response {
+		t.Helper()
+		q.Project = p.ID
+		out := h.call(q)
+		if out.Error != "" {
+			t.Fatal(q.Op, out.Error)
+		}
+		return out
+	}
+	call(rpc.Request{Op: "update", Name: "p", Rev: p.Rev, Instructions: "不删旧入口", Memory: "每分钟五次", Dispatch: "先查日志"})
+	old := call(rpc.Request{Op: "start", Agent: "codex", Text: "begin"}).ID
+	h.wait("a saved session", func(_ projects.Project, live map[string]rpc.Live) bool {
+		return live[old].State == "done" && live[old].Size > 0
+	})
+	call(rpc.Request{Op: "switchLead", Agent: "agy", Model: "fail-start"})
+	h.wait("failed switch", func(p projects.Project, _ map[string]rpc.Live) bool {
+		return p.Trouble != "" && p.PrimaryID == old && p.NextID == ""
+	})
+	call(rpc.Request{Op: "send", Thread: old, Text: "check"})
+	h.wait("old lead still commands", func(_ projects.Project, _ map[string]rpc.Live) bool {
+		return strings.Contains(call(rpc.Request{Op: "screen", Thread: old}).Text, "STATUS 0 还没有任务")
+	})
+	next := call(rpc.Request{Op: "switchLead", Agent: "claude"}).ID
+	h.wait("new lead", func(p projects.Project, _ map[string]rpc.Live) bool { return p.PrimaryID == next })
+	call(rpc.Request{Op: "send", Thread: next, Text: "接手"})
+	h.wait("first hand-over", func(_ projects.Project, _ map[string]rpc.Live) bool {
+		b, _ := os.ReadFile(filepath.Join(h.tmp, "claude.input"))
+		return strings.Contains(string(b), "finished in "+h.root)
+	})
+
+	h.core("restart")
+	h.wait("old terminals ended", func(_ projects.Project, live map[string]rpc.Live) bool {
+		return live[old].State == "ended" && live[next].State == "ended"
+	})
+	if out := call(rpc.Request{Op: "messages", Thread: old}); len(out.Messages) == 0 {
+		t.Fatal("lost the saved session")
+	}
+	call(rpc.Request{Op: "revive", Thread: old})
+	call(rpc.Request{Op: "revive", Thread: next})
+	h.wait("revived terminals", func(_ projects.Project, live map[string]rpc.Live) bool {
+		return live[old].State == "idle" && live[next].State == "idle"
+	})
+	screen := call(rpc.Request{Op: "screen", Thread: old}).Text
+	if !strings.Contains(screen, "READY codex --no-daemon resume 018cc251-f400-7000-8000-000000000001") {
+		t.Fatal(screen)
+	}
+	screen = call(rpc.Request{Op: "screen", Thread: next}).Text
+	if !strings.Contains(screen, "READY claude --session-id ") || strings.Contains(screen, "--resume") {
+		t.Fatal(screen)
+	}
+	call(rpc.Request{Op: "send", Thread: old, Text: "继续查"})
+	call(rpc.Request{Op: "send", Thread: next, Text: "新对话"})
+	h.wait("new input", func(_ projects.Project, _ map[string]rpc.Live) bool {
+		a, _ := os.ReadFile(filepath.Join(h.tmp, "codex.input"))
+		b, _ := os.ReadFile(filepath.Join(h.tmp, "claude.input"))
+		return strings.Contains(string(a), "继续查") && strings.Count(string(b), "finished in "+h.root) >= 2
+	})
+	saved, err := os.ReadFile(filepath.Join(h.tmp, "codex.input"))
+	if err != nil || strings.Count(string(saved), "begin\n") != 1 || strings.Count(string(saved), "[SuperIU 说明 ") != 1 || !strings.HasSuffix(string(saved), "check\n继续查\n") {
+		t.Fatal(err, string(saved))
+	}
+	fresh, err := os.ReadFile(filepath.Join(h.tmp, "claude.input"))
+	_, hand, ok := strings.Cut(string(fresh), "新对话\n\n")
+	if err != nil || !ok || strings.Count(string(fresh), "接手\n\n[SuperIU 说明 ") != 1 {
+		t.Fatal(err, string(fresh))
+	}
+	for _, want := range []string{"[SuperIU 说明 ", "lead start", "先查日志", "不删旧入口", "每分钟五次", "你接手之前最近的对话", "finished in " + h.root} {
+		if !strings.Contains(hand, want) {
+			t.Fatalf("missing %q in %q", want, hand)
+		}
+	}
 }
