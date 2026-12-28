@@ -1,19 +1,17 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
-	"github.com/Kayphoon/SuperIU/internal/harness"
 	"github.com/Kayphoon/SuperIU/internal/projects"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
-	"github.com/Kayphoon/SuperIU/internal/server"
 )
 
 // The simulated main chat really runs superiud lead in its terminal, and the
@@ -69,8 +67,7 @@ for line in sys.stdin:
 type hcTest struct {
 	t                   *testing.T
 	tmp, bin, root, dir string
-	stop                context.CancelFunc
-	done                chan error
+	daemon              *exec.Cmd
 }
 
 func newHCTest(t *testing.T) *hcTest {
@@ -98,7 +95,7 @@ func newHCTest(t *testing.T) *hcTest {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(bin, "superiud")
-	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-race", "-o", exe, ".").CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
 	}
 	root, dir := filepath.Join(tmp, "work"), filepath.Join(tmp, ".local/share/superiu-next")
@@ -121,6 +118,13 @@ func newHCTest(t *testing.T) *hcTest {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("SUPERIU_HC_SESSION", "superiu-test-"+strings.ToLower(rand.Text()[:10]))
 	t.Setenv("SUPERIU_HOME", dir)
+	key := filepath.Join(tmp, "hc.key")
+	secret := make([]byte, 32)
+	rand.Read(secret)
+	if err := os.WriteFile(key, secret, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SUPERIU_KEY_FILE", key)
 	h := &hcTest{t: t, tmp: tmp, bin: bin, root: root, dir: dir}
 	t.Cleanup(func() {
 		h.down()
@@ -148,14 +152,12 @@ func (h *hcTest) core(action string) {
 }
 
 func (h *hcTest) up() {
-	runner := server.Runner{
-		Start: harness.HCStart, Send: harness.HCSend, Write: harness.HCWrite, Key: harness.HCKey,
-		Screen: harness.HCScreen, Messages: harness.HCMessages, Interrupt: harness.HCInterrupt, End: harness.HCEnd,
-		Observe: harness.HCObserve, Session: harness.HCSession, Terminal: harness.HCTerminal,
+	cmd := exec.Command(filepath.Join(h.bin, "superiud"))
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		h.t.Fatal(err)
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	h.stop, h.done = stop, make(chan error, 1)
-	go func() { h.done <- serve(ctx, h.dir, runner) }()
+	h.daemon = cmd
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		if conn, err := dial(h.dir); err == nil {
 			conn.Close()
@@ -167,9 +169,28 @@ func (h *hcTest) up() {
 }
 
 func (h *hcTest) down() {
-	h.stop()
-	if err := <-h.done; err != nil {
+	if h.daemon == nil {
+		return
+	}
+	if err := h.daemon.Process.Signal(syscall.SIGTERM); err != nil {
 		h.t.Error(err)
+	}
+	if err := h.daemon.Wait(); err != nil {
+		h.t.Error(err)
+	}
+	h.daemon = nil
+}
+
+func (h *hcTest) crash() {
+	h.t.Helper()
+	if err := h.daemon.Process.Kill(); err != nil {
+		h.t.Fatal(err)
+	}
+	err := h.daemon.Wait()
+	status := h.daemon.ProcessState.Sys().(syscall.WaitStatus)
+	h.daemon = nil
+	if status.Signal() != syscall.SIGKILL {
+		h.t.Fatal("expected SIGKILL", err)
 	}
 }
 
@@ -367,6 +388,11 @@ func TestHCHoldSwitch(t *testing.T) {
 	if len(p.Features) != 1 || len(p.Reports) != 1 || p.Reports[0].Sent || p.Held != "user" {
 		t.Fatal(p)
 	}
+	h.crash()
+	h.up()
+	h.wait("held report after restart", func(current projects.Project, live map[string]rpc.Live) bool {
+		return current.Held == "user" && len(current.Reports) == 1 && current.Reports[0].ID == p.Reports[0].ID && !current.Reports[0].Sent && live[old].State == "idle"
+	})
 	next := call(rpc.Request{Op: "switchLead", Agent: "agy"}).ID
 	h.wait("replacement while paused", func(p projects.Project, _ map[string]rpc.Live) bool { return p.PrimaryID == next })
 	call(rpc.Request{Op: "resume"})
