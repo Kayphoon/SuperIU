@@ -28,16 +28,94 @@ type Project struct {
 	Features                             []Feature
 	PrimaryID                            string   `json:",omitempty"`
 	ProjectThreads                       []Thread `json:",omitempty"`
+
+	// Rev changes with the settings that a form edits, so that two edits of
+	// the same thing are noticed and edits of different things never clash.
+	Rev int64 `json:",omitempty"`
+	// Dispatch says which work goes to which agent. Empty: DefaultDispatch.
+	Dispatch string `json:",omitempty"`
+	// Held stops reports and new threads: "user" pressed stop all, "loop"
+	// means that Loops reports went by without a word from the user.
+	Held  string `json:",omitempty"`
+	Loops int    `json:",omitempty"`
+	// Count is the last thread number given out.
+	Count int `json:",omitempty"`
+	// NextID becomes the main chat once its input box is there. Trouble says
+	// why the last switch failed.
+	NextID  string   `json:",omitempty"`
+	Trouble string   `json:",omitempty"`
+	Leads   []Lead   `json:",omitempty"`
+	Reports []Report `json:",omitempty"`
+	Notes   []Note   `json:",omitempty"`
+}
+
+// Lead is one stretch of the main chat. The last one is current.
+type Lead struct {
+	Thread string
+	At     int64
+	// Soft: only told to direct others, because its CLI cannot enforce that or
+	// it was started as an ordinary thread.
+	Soft bool `json:",omitempty"`
+	// Briefed: the hand-over has been attached to a message.
+	Briefed bool `json:",omitempty"`
+}
+
+// Report collects what threads said when they stopped. It is on disk before
+// it is typed into the main chat.
+type Report struct {
+	ID    string
+	At    int64 // when the last result was added
+	Sent  bool  `json:",omitempty"`
+	Items []Result
+}
+
+type Result struct {
+	Thread, Title, State string
+	N                    int
+	Text                 string   `json:",omitempty"`
+	Said                 []string `json:",omitempty"`
+}
+
+// Note is a line that the main chat added to the project's memory.
+type Note struct {
+	ID, Text string
+	At       int64
 }
 
 type Feature struct {
 	ID, Title, Notes, Status string
 	Threads                  []Thread
+	Rev                      int64  `json:",omitempty"`
+	Archived                 bool   `json:",omitempty"`
+	UpdatedAt                int64  `json:",omitempty"`
+	Request                  string `json:",omitempty"`
 }
 
 type Thread struct {
 	ID, Agent, Pane string
 	CreatedAt       int64 `json:",omitempty"` // ms
+	// N is the number that people and the main chat use for a thread.
+	N int `json:",omitempty"`
+	// Task is what was asked. Briefs name the texts superiud attached to it.
+	Task     string   `json:",omitempty"`
+	Briefs   []string `json:",omitempty"`
+	Model    string   `json:",omitempty"`
+	Effort   string   `json:",omitempty"`
+	Dir      string   `json:",omitempty"` // empty: the project directory
+	Branch   string   `json:",omitempty"`
+	Base     string   `json:",omitempty"` // the commit the work started from
+	ReadOnly bool     `json:",omitempty"`
+	Parent   string   `json:",omitempty"` // the main chat that started it
+	Led      bool     `json:",omitempty"` // started with the limits of a main chat
+	// Record is the provider's session, Request the call that created it.
+	Record  string `json:",omitempty"`
+	Request string `json:",omitempty"`
+	// Busy: a turn began at BusyAt whose result has not been reported. Said is
+	// what the user told the thread directly since then.
+	Busy      bool     `json:",omitempty"`
+	BusyAt    int64    `json:",omitempty"`
+	StoppedAt int64    `json:",omitempty"`
+	Said      []string `json:",omitempty"`
 	// Seen is when the user last looked at this thread's result. Queue holds
 	// messages that wait for the CLI. Both travel in the live view only.
 	Seen  int64      `json:",omitempty"`
@@ -69,6 +147,11 @@ func Open(path string) (*Store, error) {
 	if err := s.transaction(nil); err != nil {
 		return nil, err
 	}
+	if s.state.Version < stateVersion {
+		if err := s.transaction(func(*State) error { return nil }); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -81,6 +164,11 @@ func (s *Store) Snapshot() State {
 	for i := range out.Projects {
 		p := &out.Projects[i]
 		p.ProjectThreads = cloneThreads(p.ProjectThreads)
+		p.Leads, p.Notes = slices.Clone(p.Leads), slices.Clone(p.Notes)
+		p.Reports = slices.Clone(p.Reports)
+		for j := range p.Reports {
+			p.Reports[j].Items = slices.Clone(p.Reports[j].Items)
+		}
 		p.Features = slices.Clone(p.Features)
 		for j := range p.Features {
 			f := &p.Features[j]
@@ -94,6 +182,8 @@ func cloneThreads(threads []Thread) []Thread {
 	threads = slices.Clone(threads)
 	for i := range threads {
 		threads[i].Queue = slices.Clone(threads[i].Queue)
+		threads[i].Briefs = slices.Clone(threads[i].Briefs)
+		threads[i].Said = slices.Clone(threads[i].Said)
 	}
 	return threads
 }
@@ -142,7 +232,9 @@ func (s *Store) transaction(change func(*State) error) error {
 				return err
 			}
 		}
-		state.Version = stateVersion
+		if state.Version < stateVersion {
+			state.upgrade()
+		}
 		if err := change(&state); err != nil {
 			return err
 		}
@@ -154,6 +246,25 @@ func (s *Store) transaction(change func(*State) error) error {
 	}
 	s.state = state
 	return nil
+}
+
+// upgrade numbers the threads that exist and gives the main chat its history.
+func (state *State) upgrade() {
+	state.Version = stateVersion
+	for i := range state.Projects {
+		p := &state.Projects[i]
+		for j := range p.Features {
+			for k := range p.Features[j].Threads {
+				if t := &p.Features[j].Threads[k]; t.N == 0 {
+					p.Count++
+					t.N = p.Count
+				}
+			}
+		}
+		if p.PrimaryID != "" && len(p.Leads) == 0 {
+			p.Leads = []Lead{{Thread: p.PrimaryID, Soft: true}}
+		}
+	}
 }
 
 func backup(path string, version int) error {

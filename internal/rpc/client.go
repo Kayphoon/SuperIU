@@ -3,6 +3,7 @@ package rpc
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,13 +12,17 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 // The desktop has no local fallback. Only SSH authenticates the endpoint. No
 // credential, bound TCP port, project directory or command is supplied by UI data.
-type Client struct{ http *http.Client }
+type Client struct {
+	http   *http.Client
+	cursor atomic.Value // the newest cursor seen, for Retry
+}
 
 func NewClient() *Client {
 	return newClient(func() *exec.Cmd {
@@ -88,39 +93,67 @@ func connect(cmd *exec.Cmd) (net.Conn, error) {
 }
 
 func (c *Client) Call(q Request) (Response, error) {
-	read := q.Op == "snapshot" || q.Op == "dirs" || q.Op == "screen" || q.Op == "messages" || q.Op == "watch"
-	timeout := 20 * time.Second
+	timeout := 30 * time.Second
 	switch q.Op {
-	case "start":
-		timeout = 75 * time.Second
+	case "start", "switchLead", "revive":
+		timeout = 100 * time.Second
 	case "send":
 		// hc waits up to 60 s for an unfinished draft in the terminal.
 		timeout = 80 * time.Second
+	case "answer", "hold":
+		timeout = 60 * time.Second
 	case "watch":
 		timeout = 40 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	body, err := json.Marshal(q)
-	if err != nil {
-		return Response{}, err
+	read := q.Reads()
+	if !read && q.RequestID == "" {
+		q.RequestID = rand.Text()
 	}
-	resp, err := c.call(ctx, body)
-	if err != nil && read && ctx.Err() == nil {
-		resp, err = c.call(ctx, body)
+	resp, err := c.send(ctx, q)
+	if err != nil && ctx.Err() == nil {
+		// A write carries its RequestID, so superiud answers with what it did
+		// the first time, or carries it out if it never arrived.
+		if !read {
+			q.Retry = true
+			q.Cursor, _ = c.cursor.Load().(string)
+			select {
+			case <-time.After(time.Second):
+			case <-ctx.Done():
+			}
+		}
+		resp, err = c.send(ctx, q)
+	}
+	if err == nil && resp.Error == "result unknown" {
+		return Response{}, ErrUnknown
 	}
 	if err != nil {
 		if !read {
-			return Response{}, errors.New("dev 未确认操作结果，请先刷新核对，避免重复提交。")
+			return Response{}, ErrUnknown
 		}
 		return Response{}, errors.New("无法读取 dev 的数据，请检查 SSH 连接和 SuperIU 服务后重试。")
+	}
+	if resp.Cursor != "" {
+		c.cursor.Store(resp.Cursor)
 	}
 	return resp, nil
 }
 
+// ErrUnknown means that a write may or may not have been carried out.
+var ErrUnknown = errors.New("连接断了，dev 没有确认结果。请先看看有没有做成，再决定要不要重试。")
+
+func (c *Client) send(ctx context.Context, q Request) (Response, error) {
+	body, err := json.Marshal(q)
+	if err != nil {
+		return Response{}, err
+	}
+	return c.call(ctx, body)
+}
+
 func (c *Client) call(ctx context.Context, body []byte) (Response, error) {
-	// Do not provide GetBody or an idempotency key. Mutations must not be
-	// replayed when a response is lost after remote execution.
+	// Do not provide GetBody or an idempotency key, so that only Call decides
+	// about sending a request again.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://superiu.internal"+Endpoint, io.NopCloser(bytes.NewReader(body)))
 	if err != nil {
 		return Response{}, err

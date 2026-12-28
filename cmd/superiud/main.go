@@ -38,10 +38,14 @@ func run() error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return serve(ctx, dir, server.Runner{
-			Start: harness.HCStart, Send: harness.HCSend, Key: harness.HCKey,
+			Start: harness.HCStart, Send: harness.HCSend, Write: harness.HCWrite, Key: harness.HCKey,
 			Screen: harness.HCScreen, Messages: harness.HCMessages,
-			Observe: harness.HCObserve, Session: harness.HCSession,
+			Interrupt: harness.HCInterrupt, End: harness.HCEnd,
+			Observe: harness.HCObserve, Session: harness.HCSession, Terminal: harness.HCTerminal,
 		})
+	}
+	if os.Args[1] == "lead" {
+		return lead(dir, os.Args[2:], os.Stdin, os.Stdout)
 	}
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
@@ -52,7 +56,9 @@ func run() error {
 		case "hook":
 			hook(dir, os.Stdin)
 			return nil
+		case "guard":
+			return guard(os.Stdin, os.Stdout)
 		}
 	}
-	return errors.New("usage: superiud [bridge|rpc|hook]")
+	return errors.New("usage: superiud [bridge|rpc|hook|guard|lead]")
 }

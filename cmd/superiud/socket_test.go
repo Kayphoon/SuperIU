@@ -236,7 +236,7 @@ func TestHookReport(t *testing.T) {
 	// The hook must stay silent and harmless without a server.
 	hook(filepath.Join(t.TempDir(), "gone"), strings.NewReader(`{"session_id":"x","hook_event_name":"Stop"}`))
 	command, err := hookCommand("/a b/c'd")
-	if err != nil || !strings.HasPrefix(command, `SUPERIU_HOME='/a b/c'\''d' '`) || !strings.HasSuffix(command, "' hook") {
+	if err != nil || !strings.HasPrefix(command, `SUPERIU_HOME='/a b/c'\''d' '`) || !strings.HasSuffix(command, "'") {
 		t.Fatal(command, err)
 	}
 }

@@ -35,7 +35,7 @@ func TestBridgeProcess(t *testing.T) {
 		if mode == "drop" {
 			os.Exit(4)
 		}
-		body, _ := json.Marshal(Response{Text: q.Text, Revision: fmt.Sprint(i), Error: q.Name})
+		body, _ := json.Marshal(Response{Text: q.Text, Revision: fmt.Sprint(i), Error: q.Name, ID: q.RequestID, Kind: fmt.Sprint(q.Retry), Cursor: q.Cursor})
 		fmt.Fprintf(os.Stdout, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
 	}
 }
@@ -71,13 +71,16 @@ func TestInterruptedOperation(t *testing.T) {
 	for _, op := range []string{"snapshot", "start", "send", "key", "updateFeature"} {
 		t.Run(op, func(t *testing.T) {
 			c, attempts := fixture(t, true)
-			_, err := c.Call(Request{Op: op})
-			if op == "snapshot" {
-				if err != nil || attempts.Load() != 2 {
-					t.Fatal("read did not recover")
-				}
-			} else if err == nil || attempts.Load() != 1 {
-				t.Fatal("lost mutation replayed or acknowledged")
+			out, err := c.Call(Request{Op: op})
+			if err != nil || attempts.Load() != 2 {
+				t.Fatal("did not recover", err)
+			}
+			// A write is only sent again in a way that superiud recognises.
+			if write := op != "snapshot"; (out.Kind == "true") != write || (out.ID != "") != write {
+				t.Fatalf("%+v", out)
+			}
+			if _, err := c.Call(Request{Op: op, Name: "result unknown"}); err != ErrUnknown {
+				t.Fatal("an unknown result was taken for an answer", err)
 			}
 		})
 	}

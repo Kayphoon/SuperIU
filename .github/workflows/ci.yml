@@ -48,7 +48,7 @@ jobs:
         run: |
           curl -fsSL https://releases.herdr.dev/core/install.sh | sh
           "$HOME/.local/bin/hc" --version
-      - run: SUPERIU_HC_INTEGRATION=1 go test -race -count=1 -v -run '^TestHC' ./internal/...
+      - run: SUPERIU_HC_INTEGRATION=1 go test -race -count=1 -v -run '^TestHC' ./internal/... ./cmd/superiud
 
   desktop-bundle-check:
     name: Mac client bundle

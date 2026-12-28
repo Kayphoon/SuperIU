@@ -55,5 +55,5 @@ func hookCommand(dir string) (string, error) {
 		return "", err
 	}
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-	return "SUPERIU_HOME=" + quote(dir) + " " + quote(exe) + " hook", nil
+	return "SUPERIU_HOME=" + quote(dir) + " " + quote(exe), nil
 }

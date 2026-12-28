@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -79,20 +80,87 @@ type fakeRun struct {
 	sync.Mutex
 	seen    map[string]harness.Observation
 	screens map[string]string
-	sent    []string
+	sent    []string // without what superiud attached
+	whole   []string
+	keys    []string
+	specs   []harness.Spec
+	ended   []string
+	pages   map[string][]harness.Message // by session or handle
 	fail    error
+	refuse  bool // starting fails
+	key     func(handle, key string)
 }
 
 func (f *fakeRun) runner() Runner {
 	return Runner{
-		Start: func(spec harness.Spec) (string, error) { return "pane-" + spec.Agent, nil },
+		Start: func(spec harness.Spec) (string, error) {
+			f.Lock()
+			defer f.Unlock()
+			if f.refuse {
+				return "", errors.New("no such program")
+			}
+			f.specs = append(f.specs, spec)
+			// The first of a kind keeps a plain name.
+			name, n := "pane-"+spec.Agent, 0
+			for _, s := range f.specs {
+				if s.Agent == spec.Agent {
+					n++
+				}
+			}
+			if n > 1 {
+				name = fmt.Sprintf("%s%d", name, n)
+			}
+			return name, nil
+		},
 		Send: func(h, text string) error {
 			f.Lock()
 			defer f.Unlock()
+			f.whole = append(f.whole, text)
+			text, _, _ = strings.Cut(text, "\n\n"+briefHead)
 			f.sent = append(f.sent, h+":"+text)
 			return f.fail
 		},
-		Key: func(string, string) error { return nil },
+		Write: func(h, text string) error {
+			f.Lock()
+			defer f.Unlock()
+			f.keys = append(f.keys, "write "+text)
+			return nil
+		},
+		Key: func(h string, keys ...string) error {
+			for _, k := range keys {
+				f.Lock()
+				f.keys = append(f.keys, k)
+				f.Unlock()
+				if f.key != nil {
+					f.key(h, k)
+				}
+			}
+			return nil
+		},
+		Messages: func(_, _, h, session, _ string) (harness.Page, error) {
+			f.Lock()
+			defer f.Unlock()
+			if m, ok := f.pages[h]; ok && h != "" {
+				return harness.Page{Messages: m}, nil
+			}
+			if m, ok := f.pages[session]; ok && session != "" {
+				return harness.Page{Messages: m}, nil
+			}
+			return harness.Page{}, errors.New("no record")
+		},
+		Interrupt: func(h string) error {
+			f.Lock()
+			defer f.Unlock()
+			f.keys = append(f.keys, "interrupt "+h)
+			return nil
+		},
+		End: func(h string) error {
+			f.Lock()
+			defer f.Unlock()
+			f.ended = append(f.ended, h)
+			return nil
+		},
+		Terminal: func(h string) string { return "t-" + h },
 		Screen: func(h string) (string, error) {
 			f.Lock()
 			defer f.Unlock()
@@ -125,7 +193,7 @@ func (f *fakeRun) history() string {
 
 func liveServer(t *testing.T) (*Server, *fakeRun, string) {
 	t.Helper()
-	f := &fakeRun{seen: map[string]harness.Observation{}, screens: map[string]string{}}
+	f := &fakeRun{seen: map[string]harness.Observation{}, screens: map[string]string{}, pages: map[string][]harness.Message{}}
 	s := setup(t, f.runner())
 	p, err := s.store.Create("p", t.TempDir())
 	if err != nil {
@@ -136,7 +204,7 @@ func liveServer(t *testing.T) (*Server, *fakeRun, string) {
 
 func (s *Server) startForTest(t *testing.T, project, agent, text string) string {
 	t.Helper()
-	out := s.call(rpc.Request{Op: "start", Project: project, Agent: agent, Text: text, Revision: s.snapshot().Revision})
+	out := s.call(rpc.Request{Op: "start", Project: project, Agent: agent, Text: text})
 	if out.Error != "" || out.ID == "" {
 		t.Fatal(out.Error)
 	}

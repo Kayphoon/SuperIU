@@ -244,9 +244,103 @@ func (h *hcHandle) verify(t hcTerminal, starting bool) error {
 
 // Spec describes one session to start.
 type Spec struct {
-	Root, Agent string
+	Root, Agent   string
+	Model, Effort string
+	// Lead starts a session that only directs others. How far a CLI enforces
+	// that differs, see Enforced.
+	Lead bool
+	// System is added to Claude's system prompt.
+	System string
+	// Resume continues an earlier session of the same agent in this folder.
+	Resume string
 }
 
+var (
+	modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}$`)
+	efforts   = []string{"low", "medium", "high", "xhigh", "max"}
+)
+
+// Check rejects a model or effort that is not a plain name.
+func (s Spec) Check() error {
+	if !supported(s.Agent) {
+		return errors.New("invalid agent")
+	}
+	if s.Model != "" && !modelName.MatchString(s.Model) {
+		return errors.New("invalid model")
+	}
+	if s.Effort != "" && !slices.Contains(efforts, s.Effort) {
+		return errors.New("invalid effort")
+	}
+	if s.Resume != "" && !sessionID.MatchString(s.Resume) {
+		return errors.New("invalid session")
+	}
+	return nil
+}
+
+// Enforced tells whether an agent started with Lead cannot edit files itself.
+// Pi loses its editing tools but keeps a free shell. A read-only sandbox for
+// Codex may also cut it off from superiud, so Codex and agy are only told.
+func Enforced(agent string) bool { return agent == "claude" }
+
+// arguments builds the command line after the program and names the session.
+func (s Spec) arguments(path string) (args []string, record string) {
+	add := func(flag, value string) {
+		if value != "" {
+			args = append(args, flag, value)
+		}
+	}
+	record = s.Resume
+	switch s.Agent {
+	case "codex":
+		args = append(args, "--no-daemon")
+		add("-m", s.Model)
+		if s.Effort != "" {
+			args = append(args, "-c", "model_reasoning_effort="+s.Effort)
+		}
+		add("resume", s.Resume)
+	case "agy":
+		add("--model", s.Model)
+		add("--effort", s.Effort)
+		add("--conversation", s.Resume)
+	case "pi":
+		// Older versions of Pi would refuse to start. They keep the terminal
+		// view. The same flag creates a session and opens it again.
+		if hasFlag(path, "--session-id") {
+			if record == "" {
+				record = newUUID()
+			}
+			add("--session-id", record)
+		} else {
+			record = ""
+		}
+		add("--model", s.Model)
+		add("--thinking", s.Effort)
+		if s.Lead {
+			add("--tools", "read,bash,grep,find,ls")
+		}
+	case "claude":
+		if record == "" {
+			record = newUUID()
+			add("--session-id", record)
+		} else {
+			add("--resume", record)
+		}
+		add("--model", s.Model)
+		add("--effort", s.Effort)
+		// Newer models get no checklist tools unless one of them is named here.
+		add("--allowedTools", "TaskCreate,TaskGet,TaskList,TaskUpdate")
+		if s.Lead {
+			add("--disallowedTools", "Edit,Write,NotebookEdit,Agent,Task")
+		}
+		add("--append-system-prompt", s.System)
+		if hookCommand != "" {
+			add("--settings", HookSettings(hookCommand, s.Lead))
+		}
+	}
+	return args, record
+}
+
+// hookCommand runs superiud in a shell. The hook adds a subcommand.
 var hookCommand string
 
 func newUUID() string {
@@ -256,14 +350,17 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
-// SetHookCommand sets the shell command that Claude's session hooks run.
+// SetHookCommand sets the shell command that starts superiud from a hook.
 func SetHookCommand(command string) { hookCommand = command }
 
 // HCStart launches a local program directly, without a parent shell or keep recovery.
 func HCStart(spec Spec) (string, error) {
 	root, agent := spec.Root, spec.Agent
-	if !supported(agent) || !filepath.IsAbs(root) {
-		return "", errors.New("invalid agent or project path")
+	if err := spec.Check(); err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(root) {
+		return "", errors.New("invalid project path")
 	}
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -281,25 +378,10 @@ func HCStart(spec Spec) (string, error) {
 		return "", fmt.Errorf("cannot resolve %s on PATH", agent)
 	}
 	h := hcHandle{Session: c.session, Root: root, Agent: agent, Name: "siu-" + strings.ToLower(rand.Text()[:26]), Argv: []string{path}}
-	switch agent {
-	case "codex":
-		h.Argv = append(h.Argv, "--no-daemon")
-	case "pi":
-		// Older versions of Pi would refuse to start. They keep the terminal view.
-		if hasFlag(path, "--session-id") {
-			h.Record = newUUID()
-			h.Argv = append(h.Argv, "--session-id", h.Record)
-		}
-	case "claude":
-		h.Record = newUUID()
-		// Newer models get no checklist tools unless one of them is named here.
-		h.Argv = append(h.Argv, "--session-id", h.Record, "--allowedTools", "TaskCreate,TaskGet,TaskList,TaskUpdate")
-		if hookCommand != "" {
-			h.Argv = append(h.Argv, "--settings", HookSettings(hookCommand))
-		}
-	}
+	args, record := spec.arguments(path)
+	h.Argv, h.Record = append(h.Argv, args...), record
 	var run struct{ Address, Name, Cwd, State string }
-	args := []string{"run", "--bg", "--no-parent", "--no-notify", "--name", h.Name, "--cwd", root, "--"}
+	args = []string{"run", "--bg", "--no-parent", "--no-notify", "--name", h.Name, "--cwd", root, "--"}
 	if err := c.call(&run, append(args, h.Argv...)...); err != nil {
 		return "", err
 	}
@@ -350,14 +432,14 @@ func hcCheck(token string) (hcClient, hcHandle, error) {
 	return c, h, c.inspect(&h, false)
 }
 
-func hcInput(token, action string, limit time.Duration, values ...string) error {
+func hcInput(token string, action []string, limit time.Duration, values ...string) error {
 	c, h, err := hcCheck(token)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	var result struct{ Turn *uint64 }
 	// hc addresses are permanent on this core. Live names can be reused.
-	if err := c.callFor(limit, &result, append([]string{action, "--", h.Address}, values...)...); err != nil {
+	if err := c.callFor(limit, &result, append(append(slices.Clone(action), "--", h.Address), values...)...); err != nil {
 		return err
 	}
 	if result.Turn == nil {
@@ -372,18 +454,84 @@ func HCSend(handle, text string) error {
 	if strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\x1b") {
 		return fmt.Errorf("%w: invalid prompt", ErrNotSent)
 	}
-	return hcInput(handle, "send", 75*time.Second, text)
+	return hcInput(handle, []string{"send"}, 75*time.Second, text)
 }
 
-func HCKey(handle, key string) error {
-	switch key {
-	case "escape":
-		key = "esc"
-	case "enter", "up", "down", "ctrl+c":
-	default:
-		return errors.New("unsupported key")
+// HCWrite types text into a dialog that is open, which HCSend never does.
+func HCWrite(handle, text string) error {
+	if strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\x1b\n\r") {
+		return fmt.Errorf("%w: invalid answer", ErrNotSent)
 	}
-	return hcInput(handle, "keys", 15*time.Second, key)
+	return hcInput(handle, []string{"send", "--force"}, 20*time.Second, text)
+}
+
+func HCKey(handle string, keys ...string) error {
+	pressed := make([]string, len(keys))
+	for i, key := range keys {
+		switch key {
+		case "escape":
+			key = "esc"
+		case "enter", "up", "down", "ctrl+c":
+		default:
+			return errors.New("unsupported key")
+		}
+		pressed[i] = key
+	}
+	if len(pressed) == 0 {
+		return errors.New("no key")
+	}
+	return hcInput(handle, []string{"keys"}, 15*time.Second, pressed...)
+}
+
+// HCInterrupt presses the stop key once. The program goes on running.
+func HCInterrupt(handle string) error {
+	c, h, err := hcCheck(handle)
+	if err != nil {
+		return err
+	}
+	var result struct{ Outcome string }
+	return c.callFor(20*time.Second, &result, "interrupt", "--timeout", "4", "--", h.Address)
+}
+
+// HCEnd ends the program of a terminal that superiud started.
+func HCEnd(handle string) error {
+	c, err := localHC()
+	if err != nil {
+		return err
+	}
+	h, err := hcDecode(c, handle)
+	if err != nil {
+		return err
+	}
+	core, err := c.generation()
+	if err != nil || core != h.Core {
+		return errHC
+	}
+	var t hcTerminal
+	if err := c.call(&t, "get", h.Address); err != nil {
+		return err
+	}
+	// The foreground program may differ by now. The terminal must not.
+	if t.Address != h.Address || t.Name != h.Name || t.CreatedMS != h.CreatedMS {
+		return errHC
+	}
+	if t.State != "live" {
+		return nil
+	}
+	return c.callFor(20*time.Second, new(any), "kill", h.Address)
+}
+
+// HCTerminal is what a program in this terminal sees as HC_TERMINAL_ID.
+func HCTerminal(handle string) string {
+	c, err := localHC()
+	if err != nil {
+		return ""
+	}
+	h, err := hcDecode(c, handle)
+	if err != nil {
+		return ""
+	}
+	return h.Address
 }
 
 // Observation is what can be seen of one thread without changing it.
@@ -497,22 +645,38 @@ func HCScreen(handle string) (string, error) {
 
 // HCMessages reads the conversation of one terminal, or only what follows the
 // mark in after. It returns errRecord rather than guess which session is shown.
-func HCMessages(root, agent, handle, after string) (Page, error) {
-	_, h, err := hcCheck(handle)
-	path, pathErr := filepath.EvalSymlinks(root)
-	if err != nil || pathErr != nil || path != h.Root || agent != h.Agent {
-		return Page{}, errRecord
+// A known session ID still answers once the terminal has ended.
+func HCMessages(root, agent, token, session, after string) (Page, error) {
+	s, live, err := hcSource(root, agent, token)
+	if err != nil && session != "" {
+		home, homeErr := os.UserHomeDir()
+		path, pathErr := filepath.EvalSymlinks(root)
+		if homeErr != nil || pathErr != nil || !supported(agent) {
+			return Page{}, errRecord
+		}
+		s.file, s.id, err = locate(home, handle{Root: path, Agent: agent}, reference{Kind: "id", Value: session})
 	}
-	s, err := h.record()
 	if err != nil {
 		return Page{}, errRecord
 	}
-	page, err := readPage(h.Agent, s, after)
+	page, err := readPage(agent, s, after)
 	if err != nil {
 		return Page{}, errRecord
 	}
-	if _, _, err := hcCheck(handle); err != nil {
-		return Page{}, errRecord
+	if live {
+		if _, _, err := hcCheck(token); err != nil && session == "" {
+			return Page{}, errRecord
+		}
 	}
 	return page, nil
+}
+
+func hcSource(root, agent, token string) (source, bool, error) {
+	_, h, err := hcCheck(token)
+	path, pathErr := filepath.EvalSymlinks(root)
+	if err != nil || pathErr != nil || path != h.Root || agent != h.Agent {
+		return source{}, false, errRecord
+	}
+	s, err := h.record()
+	return s, true, err
 }

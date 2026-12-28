@@ -1,0 +1,141 @@
+package main
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Kayphoon/SuperIU/internal/rpc"
+)
+
+const leadUsage = `用法（只能在 SuperIU 主对话的终端里用）：
+  superiud lead start --agent codex|agy|claude|pi [--model M] [--effort low|medium|high|xhigh|max] [--read-only] "标题" "说明"
+  superiud lead start ... "标题" --file -      说明从标准输入读
+  superiud lead send 编号 "话"                 长的话用 --file -
+  superiud lead status
+  superiud lead read 编号|main [--limit 20]
+  superiud lead stop 编号
+  superiud lead remember "一句话"`
+
+// parseLead turns a command line into a request. Anything unknown is an error,
+// because a typo must not start work with other settings.
+func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
+	usage := func(why string) (rpc.Request, error) { return rpc.Request{}, errors.New(why + "\n" + leadUsage) }
+	if len(args) == 0 {
+		return usage("缺少命令")
+	}
+	q := rpc.Request{Op: "lead", Event: args[0]}
+	allowed := map[string]string{
+		"start": "--agent --model --effort --read-only --file", "send": "--file", "status": "", "read": "--limit", "stop": "", "remember": "",
+	}
+	flags, ok := allowed[q.Event]
+	if !ok {
+		return usage("没有命令 " + q.Event)
+	}
+	var words []string
+	fromFile := false
+	for i := 1; i < len(args); i++ {
+		name, value, inline := strings.Cut(args[i], "=")
+		if !strings.HasPrefix(name, "--") {
+			words = append(words, args[i])
+			continue
+		}
+		if name == "--" {
+			words = append(words, args[i+1:]...)
+			break
+		}
+		if !strings.Contains(" "+flags+" ", " "+name+" ") {
+			return usage("lead " + q.Event + " 没有参数 " + name)
+		}
+		if name == "--read-only" {
+			q.ReadOnly = true
+			continue
+		}
+		if !inline {
+			if i++; i >= len(args) {
+				return usage(name + " 后面缺内容")
+			}
+			value = args[i]
+		}
+		switch name {
+		case "--agent":
+			q.Agent = value
+		case "--model":
+			q.Model = value
+		case "--effort":
+			q.Effort = value
+		case "--limit":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 1 {
+				return usage("--limit 要是正整数")
+			}
+			q.Limit = n
+		case "--file":
+			if value != "-" {
+				return usage("--file 只支持 -，也就是标准输入")
+			}
+			b, err := io.ReadAll(io.LimitReader(stdin, 1<<20+1))
+			if err != nil {
+				return q, err
+			}
+			if len(b) > 1<<20 {
+				return usage("说明太长")
+			}
+			q.Text, fromFile = strings.TrimSpace(string(b)), true
+		}
+	}
+	need := map[string]int{"start": 2, "send": 2, "status": 0, "read": 1, "stop": 1, "remember": 1}[q.Event]
+	if fromFile {
+		need--
+	}
+	if len(words) != need {
+		return usage(fmt.Sprintf("lead %s 要 %d 个参数，收到 %d 个。有空格的内容要加引号", q.Event, need, len(words)))
+	}
+	switch q.Event {
+	case "start":
+		q.Title = words[0]
+		if q.Agent == "" {
+			return usage("缺少 --agent")
+		}
+	case "send", "read", "stop":
+		q.Item = words[0]
+	}
+	if q.Event == "remember" || need == 2 {
+		q.Text = words[len(words)-1]
+	}
+	return q, nil
+}
+
+func lead(dir string, args []string, stdin io.Reader, out io.Writer) error {
+	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(out, leadUsage)
+		return nil
+	}
+	q, err := parseLead(args, stdin)
+	if err != nil {
+		return err
+	}
+	q.Terminal, q.RequestID = os.Getenv("HC_TERMINAL_ID"), rand.Text()
+	if q.Terminal == "" {
+		return errors.New("只能在 SuperIU 主对话的终端里用")
+	}
+	var res rpc.Response
+	if err = post(dir, q, &res, 2*time.Minute); err != nil {
+		// superiud answers the same request with what it did the first time.
+		time.Sleep(2 * time.Second)
+		q.Retry = true
+		if err = post(dir, q, &res, 2*time.Minute); err != nil {
+			return errors.New("连不上 superiud，不确定有没有执行，先用 lead status 看看")
+		}
+	}
+	if res.Error != "" {
+		return errors.New(res.Error)
+	}
+	_, err = fmt.Fprintln(out, res.Text)
+	return err
+}

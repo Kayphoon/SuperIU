@@ -34,24 +34,25 @@ func TestBoard(t *testing.T) {
 		t.Fatal(s.Snapshot())
 	}
 	check(t, s.Select(a))
-	check(t, s.Update(a, "Alpha", "instructions", "memory"))
-	f, err := s.AddFeature(a, " Task ", "notes")
+	check(t, s.Update(a, 0, "Alpha", "instructions", "memory", ""))
+	f, err := s.AddFeature(a, " Task ", "notes", "")
 	check(t, err)
-	_, err = s.AddFeature(b, "Task", "")
+	_, err = s.AddFeature(b, "Task", "", "")
 	check(t, err)
 	if got := s.Snapshot().Projects[0].Features[0]; got.Title != "Task" || got.Status != "todo" {
 		t.Fatal(got)
 	}
 	for i, agent := range []string{"claude", "agy", "codex", "pi"} {
-		id, err := s.AddThread(a, f, agent, fmt.Sprint(i))
+		th, _, err := s.AddThread(a, NewThread{Feature: f, Thread: Thread{Agent: agent, Pane: fmt.Sprint(i)}})
 		check(t, err)
-		if id == "" {
+		if th.ID == "" || th.N != i+1 {
 			t.Fatal("empty thread ID")
 		}
 	}
 	for _, status := range []string{"todo", "doing", "review", "done"} {
-		check(t, s.UpdateFeature(a, f, "Next", "updated", status))
+		check(t, s.SetStatus(a, f, status))
 	}
+	check(t, s.UpdateFeature(a, f, 0, "Next", "updated"))
 	copy := s.Snapshot()
 	copy.Projects[0].Name = "changed"
 	copy.Projects[0].Features[0].Title = "changed"
@@ -87,7 +88,7 @@ func TestRejectedChanges(t *testing.T) {
 	check(t, err)
 	b, err := s.Create("B", t.TempDir())
 	check(t, err)
-	f, err := s.AddFeature(a, "task", "")
+	f, err := s.AddFeature(a, "task", "", "")
 	check(t, err)
 	before := s.Snapshot()
 	reject := func(err error) {
@@ -103,22 +104,19 @@ func TestRejectedChanges(t *testing.T) {
 	for _, name := range []string{" \t", " a "} {
 		_, err := s.Create(name, t.TempDir())
 		reject(err)
-		reject(s.Update(b, name, "", ""))
+		reject(s.Update(b, 0, name, "", "", ""))
 	}
 	for _, title := range []string{"\n", " Task "} {
-		_, err := s.AddFeature(a, title, "")
+		_, err := s.AddFeature(a, title, "", "")
 		reject(err)
 	}
 	reject(s.Select(""))
 	reject(s.Archive("missing", true))
-	reject(s.UpdateFeature(b, f, "other", "", "doing"))
-	reject(s.UpdateFeature(a, f, " ", "", "doing"))
-	reject(s.UpdateFeature(a, f, "valid", "", "invalid"))
-	_, err = s.AddThread(b, f, "pi", "1")
-	reject(err)
-	_, err = s.AddThread(a, f, "unknown", "1")
-	reject(err)
-	_, err = s.AddThread(a, f, "pi", " \t")
+	reject(s.UpdateFeature(b, f, 0, "other", ""))
+	reject(s.UpdateFeature(a, f, 0, " ", ""))
+	reject(s.UpdateFeature(a, f, 1, "valid", ""))
+	reject(s.SetStatus(a, f, "invalid"))
+	_, _, err = s.AddThread(b, NewThread{Feature: f, Thread: Thread{Agent: "pi"}})
 	reject(err)
 	if !reflect.DeepEqual(before, s.Snapshot()) || !reflect.DeepEqual(before, openStore(t, path).Snapshot()) {
 		t.Fatal("failed change modified state")
@@ -134,7 +132,7 @@ func TestConcurrentStores(t *testing.T) {
 	for i := range 20 {
 		wg.Go(func() {
 			s := stores[i%2]
-			if _, err := s.AddFeature(id, fmt.Sprint(i), ""); err != nil {
+			if _, err := s.AddFeature(id, fmt.Sprint(i), "", ""); err != nil {
 				t.Error(err)
 			}
 			s.Snapshot()

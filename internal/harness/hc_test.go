@@ -67,7 +67,7 @@ func TestHCIntegration(t *testing.T) {
 		}
 	}()
 	hooked := filepath.Join(dir, "hooked")
-	SetHookCommand("/bin/cat >> '" + hooked + "'")
+	SetHookCommand("/bin/cat >> '" + hooked + "' #")
 	defer SetHookCommand("")
 	// The simulated CLIs report through OSC 7501 and run session hooks the way
 	// the real ones are documented to.
@@ -179,7 +179,7 @@ for line in sys.stdin:
 				t.Fatalf("%+v", o)
 			}
 		}
-		if _, err := HCMessages(dir, agent, token, ""); !errors.Is(err, errRecord) {
+		if _, err := HCMessages(dir, agent, token, "", ""); !errors.Is(err, errRecord) {
 			t.Fatal(err)
 		}
 		_, h, err := hcCheck(token)
@@ -203,7 +203,7 @@ for line in sys.stdin:
 			if o := observe(token, func(o Observation) bool { return o.Session == id }); o.Turn.Reply != agent {
 				t.Fatalf("%+v", o)
 			}
-			if m, err := HCMessages(dir, agent, token, ""); err != nil || len(m.Messages) != 1 || m.Messages[0].Text != agent {
+			if m, err := HCMessages(dir, agent, token, "", ""); err != nil || len(m.Messages) != 1 || m.Messages[0].Text != agent {
 				t.Fatal(m, err)
 			}
 		}
@@ -240,7 +240,7 @@ for line in sys.stdin:
 					t.Fatalf("hook did not run with HC_TERMINAL_ID: %s", b)
 				}
 			}
-			if m, err := HCMessages(dir, agent, token, ""); err != nil || len(m.Messages) != 1 || m.Messages[0].Text != "hello" {
+			if m, err := HCMessages(dir, agent, token, "", ""); err != nil || len(m.Messages) != 1 || m.Messages[0].Text != "hello" {
 				t.Fatal(m, err)
 			}
 			if err := HCSend(token, "switch"); err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -89,17 +90,29 @@ func (s *Store) Select(id string) error {
 	})
 }
 
-func (s *Store) Update(id, name, instructions, memory string) error {
+// ErrConflict means that someone else changed the same thing in between.
+var ErrConflict = errors.New("revision conflict")
+
+func (s *Store) Update(id string, rev int64, name, instructions, memory, dispatch string) error {
 	name = strings.TrimSpace(name)
 	return s.transaction(func(state *State) error {
 		p, err := state.project(id)
 		if err != nil {
 			return err
 		}
+		if p.Rev != rev {
+			return ErrConflict
+		}
 		if err := state.checkName(id, name); err != nil {
 			return err
 		}
-		p.Name, p.Instructions, p.Memory = name, instructions, memory
+		if strings.TrimSpace(dispatch) == strings.TrimSpace(DefaultDispatch) {
+			dispatch = ""
+		}
+		p.Name, p.Instructions, p.Memory, p.Dispatch = name, instructions, memory, dispatch
+		p.Rev++
+		// A note whose line was edited away can no longer be taken back.
+		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool { return !hasLine(p.Memory, "- "+n.Text) })
 		return nil
 	})
 }
@@ -139,7 +152,7 @@ func (p *Project) checkTitle(id, title string) error {
 	return nil
 }
 
-func (s *Store) AddFeature(projectID, title, notes string) (string, error) {
+func (s *Store) AddFeature(projectID, title, notes, request string) (string, error) {
 	title = strings.TrimSpace(title)
 	id := rand.Text()
 	err := s.transaction(func(state *State) error {
@@ -147,10 +160,16 @@ func (s *Store) AddFeature(projectID, title, notes string) (string, error) {
 		if err != nil {
 			return err
 		}
+		for _, f := range p.Features {
+			if request != "" && f.Request == request {
+				id = f.ID
+				return nil
+			}
+		}
 		if err := p.checkTitle("", title); err != nil {
 			return err
 		}
-		p.Features = append(p.Features, Feature{ID: id, Title: title, Notes: notes, Status: "todo"})
+		p.Features = append(p.Features, Feature{ID: id, Title: title, Notes: notes, Status: "todo", UpdatedAt: time.Now().UnixMilli(), Request: request})
 		return nil
 	})
 	if err != nil {
@@ -159,12 +178,7 @@ func (s *Store) AddFeature(projectID, title, notes string) (string, error) {
 	return id, nil
 }
 
-func (s *Store) UpdateFeature(projectID, featureID, title, notes, status string) error {
-	switch status {
-	case "todo", "doing", "review", "done":
-	default:
-		return errors.New("invalid feature status")
-	}
+func (s *Store) UpdateFeature(projectID, featureID string, rev int64, title, notes string) error {
 	title = strings.TrimSpace(title)
 	return s.transaction(func(state *State) error {
 		p, err := state.project(projectID)
@@ -175,23 +189,33 @@ func (s *Store) UpdateFeature(projectID, featureID, title, notes, status string)
 		if err != nil {
 			return err
 		}
+		if f.Rev != rev {
+			return ErrConflict
+		}
 		if err := p.checkTitle(featureID, title); err != nil {
 			return err
 		}
-		f.Title, f.Notes, f.Status = title, notes, status
+		f.Title, f.Notes = title, notes
+		f.Rev++
 		return nil
 	})
 }
 
-func (s *Store) AddThread(projectID, featureID, agent, pane string) (string, error) {
-	if featureID == "" {
-		return "", errors.New("feature required")
+// SetStatus moves a task between the stages. It is no edit of the task, so an
+// open form still saves.
+func (s *Store) SetStatus(projectID, featureID, status string) error {
+	switch status {
+	case "todo", "doing", "review", "done":
+	default:
+		return errors.New("invalid feature status")
 	}
-	return s.addThread(projectID, featureID, agent, pane)
-}
-
-func (s *Store) AddPrimary(projectID, agent, pane string) (string, error) {
-	return s.addThread(projectID, "", agent, pane)
+	return s.Change(projectID, func(p *Project) error {
+		f, err := p.feature(featureID)
+		if err == nil {
+			f.Status, f.UpdatedAt = status, time.Now().UnixMilli()
+		}
+		return err
+	})
 }
 
 // A primary can refer to a project thread or a feature thread without copying it.
@@ -211,58 +235,6 @@ func (p Project) Thread(id string) (Thread, bool) {
 		}
 	}
 	return Thread{}, false
-}
-
-func (s *Store) SetPrimary(projectID, threadID string) error {
-	return s.transaction(func(state *State) error {
-		p, err := state.project(projectID)
-		if err != nil {
-			return err
-		}
-		if _, ok := p.Thread(threadID); !ok || p.Archived {
-			return errors.New("unknown thread in active project")
-		}
-		p.PrimaryID = threadID
-		return nil
-	})
-}
-
-func (s *Store) addThread(projectID, featureID, agent, pane string) (string, error) {
-	switch agent {
-	case "claude", "agy", "codex", "pi":
-	default:
-		return "", errors.New("invalid agent")
-	}
-	pane = strings.TrimSpace(pane)
-	if pane == "" {
-		return "", errors.New("pane required")
-	}
-	id := rand.Text()
-	err := s.transaction(func(state *State) error {
-		p, err := state.project(projectID)
-		if err != nil {
-			return err
-		}
-		t := Thread{ID: id, Agent: agent, Pane: pane, CreatedAt: time.Now().UnixMilli()}
-		if featureID == "" {
-			if p.Archived {
-				return errors.New("cannot start thread in archived project")
-			}
-			p.ProjectThreads = append(p.ProjectThreads, t)
-			p.PrimaryID = id
-			return nil
-		}
-		f, err := p.feature(featureID)
-		if err != nil {
-			return err
-		}
-		f.Threads = append(f.Threads, t)
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return id, nil
 }
 
 // EachThread visits every thread of a project in place.

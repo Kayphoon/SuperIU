@@ -73,6 +73,10 @@ func serve(ctx context.Context, dir string, runner server.Runner) error {
 	}
 	defer ln.Close()
 	app := server.New(store, runner)
+	app.Dir = dir
+	if app.Command, err = os.Executable(); err != nil {
+		return err
+	}
 	// The sweep ends before Shutdown, which would wait for open watches.
 	sweep, stop := context.WithCancel(ctx)
 	swept := make(chan struct{})

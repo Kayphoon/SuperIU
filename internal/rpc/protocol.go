@@ -29,6 +29,51 @@ type Request struct {
 	// Session and Event come from a CLI hook on the same machine.
 	Session string `json:",omitempty"`
 	Event   string `json:",omitempty"`
+	// Terminal is the caller's HC_TERMINAL_ID, sent by superiud lead.
+	Terminal string `json:",omitempty"`
+
+	// Rev is the version of the project or task that an edit began from.
+	Rev int64 `json:",omitempty"`
+	// RequestID makes a write happen once. Retry asks for the first outcome
+	// after a lost answer, with the newest Cursor the client has seen.
+	RequestID string `json:",omitempty"`
+	Retry     bool   `json:",omitempty"`
+
+	Model    string `json:",omitempty"`
+	Effort   string `json:",omitempty"`
+	Dispatch string `json:",omitempty"`
+	ReadOnly bool   `json:",omitempty"`
+	// Choice is the option of an answer, counted from 0.
+	Choice string `json:",omitempty"`
+	// Path names one changed file for output.
+	Path  string `json:",omitempty"`
+	Limit int    `json:",omitempty"`
+}
+
+// Reads tells which operations change nothing and can be repeated freely.
+func (q Request) Reads() bool {
+	switch q.Op {
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output":
+		return true
+	}
+	return false
+}
+
+// Task is what a task's page shows beyond the live view.
+type Task struct {
+	Summary string
+	Outputs []Output `json:",omitempty"`
+	// Dirty: some of this is in no commit yet.
+	Dirty bool `json:",omitempty"`
+}
+
+// Output is one thing a thread made: a changed file or a pull request.
+type Output struct {
+	Thread, Path   string
+	Kind           string // code, doc, image, binary, link
+	Status         string `json:",omitempty"`
+	Added, Removed int    `json:",omitempty"`
+	Preview        string `json:",omitempty"`
 }
 
 // Live is what superiud can see of one thread right now. Clients only show it.
@@ -63,6 +108,10 @@ type Response struct {
 	Next  string `json:",omitempty"`
 	Reset bool   `json:",omitempty"`
 	More  bool   `json:",omitempty"`
+	Task  *Task  `json:",omitempty"`
+	// Kind and Data describe an output. Data is set for a picture.
+	Kind string `json:",omitempty"`
+	Data []byte `json:",omitempty"`
 	// Delivery of a send: sent, queued or uncertain.
 	Delivery string `json:",omitempty"`
 }

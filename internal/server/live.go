@@ -18,9 +18,14 @@ import (
 const (
 	sweepEvery = time.Second
 	watchFor   = 25 * time.Second
-	settleMS   = 4000 // a turn must stay finished this long
 	quietMS    = 1500 // a called tool may be waiting for approval after this
 	retryMS    = 3000
+)
+
+// Tests shorten these two.
+var (
+	settleMS = int64(4000) // a turn must stay finished this long
+	mergeMS  = int64(8000) // threads that stop within this go into one report
 )
 
 // record is everything known about one thread between two looks. The view is
@@ -37,6 +42,10 @@ type record struct {
 	retryAt          int64
 	delivering       bool
 	view             rpc.Live
+	turnEnd          int64  // when the last turn is known to have ended
+	settling         bool   // the turn just ended, but may go on
+	answered         string // the last question answered, and when
+	answeredAt       int64
 }
 
 type liveState struct {
@@ -48,12 +57,13 @@ type liveState struct {
 	kick    chan struct{}
 	closed  chan struct{}
 	locks   map[string]*sync.Mutex
+	started map[string]bool // threads whose program is being started
 }
 
 func newLive() liveState {
 	return liveState{
 		records: map[string]*record{}, epoch: rand.Text()[:8], version: 1, changed: make(chan struct{}),
-		kick: make(chan struct{}, 1), closed: make(chan struct{}), locks: map[string]*sync.Mutex{},
+		kick: make(chan struct{}, 1), closed: make(chan struct{}), locks: map[string]*sync.Mutex{}, started: map[string]bool{},
 	}
 }
 
@@ -64,6 +74,29 @@ func (l *liveState) record(id string) *record {
 		l.records[id] = r
 	}
 	return r
+}
+
+func (l *liveState) starting(id string, on bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if on {
+		l.started[id] = true
+	} else {
+		delete(l.started, id)
+	}
+}
+
+func (l *liveState) isStarting(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.started[id]
+}
+
+// forget drops what was seen of a program that another one replaced.
+func (l *liveState) forget(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.records, id)
 }
 
 // thread serializes everything typed into one terminal. Other threads go on.
@@ -145,7 +178,13 @@ func (s *Server) sweep() {
 	if s.run.Observe == nil {
 		return
 	}
-	all := threads(s.store.Snapshot())
+	state := s.store.Snapshot()
+	all := threads(state)
+	held := map[string]bool{}
+	for i := range state.Projects {
+		p := &state.Projects[i]
+		p.EachThread(func(t *projects.Thread) { held[t.ID] = p.Held == "user" && t.ID != p.PrimaryID })
+	}
 	handles := make([]string, len(all))
 	for i, t := range all {
 		handles[i] = t.Pane
@@ -161,6 +200,7 @@ func (s *Server) sweep() {
 	known := map[string]bool{}
 	changed := false
 	var deliver []projects.Thread
+	news := make(map[string]news, len(all))
 	for i, t := range all {
 		known[t.ID] = true
 		// Judge a copy, because reading a screen can take seconds. Only this
@@ -182,12 +222,13 @@ func (s *Server) sweep() {
 		}
 		kept.size, kept.sizeAt, kept.screen, kept.stillSince = r.size, r.sizeAt, r.screen, r.stillSince
 		kept.ready = kept.ready || r.ready
+		news[t.ID] = newsOf(kept.view.State, view, seen[i], r)
 		if !reflect.DeepEqual(view, kept.view) {
 			kept.view, changed = view, true
 		}
 		switch view.State {
 		case "idle", "done", "working", "error":
-			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt {
+			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && !held[t.ID] {
 				kept.delivering = true
 				deliver = append(deliver, t)
 			}
@@ -205,6 +246,7 @@ func (s *Server) sweep() {
 		s.live.bumpLocked()
 	}
 	s.live.mu.Unlock()
+	s.advance(state, news, now)
 	for _, t := range deliver {
 		s.background.Add(1)
 		go func() {
@@ -218,7 +260,7 @@ func (s *Server) sweep() {
 // hc says the program ended, the agent's own report, its session record, and
 // last the screen, which only ever shows that something waits for the user.
 func (r *record) judge(now int64, t projects.Thread, o harness.Observation, screen func() string) rpc.Live {
-	v := rpc.Live{Thread: t.ID, Step: o.Turn.Step, Reply: o.Turn.Reply, Queue: t.Queue, Todos: o.Todos, Size: o.Size}
+	v := rpc.Live{Thread: t.ID, Step: o.Turn.Step, Reply: shorten(o.Turn.Reply, 600), Todos: o.Todos, Size: o.Size}
 	if o.Size != r.size {
 		r.size, r.sizeAt = o.Size, now
 	}
@@ -238,6 +280,7 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 		}
 		return v
 	}
+	r.turnEnd, r.settling = 0, false
 	if o.Ended {
 		return set("ended", 0)
 	}
@@ -309,13 +352,15 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 		}
 		return set("working", at)
 	case "error":
-		r.ready = true
+		r.ready, r.turnEnd = true, at
 		return set("error", at)
 	case "done":
 		r.ready = true
 		if now-at < settleMS {
+			r.settling = true
 			return set("working", 0)
 		}
+		r.turnEnd = at
 		if at <= t.Seen {
 			return set("idle", at)
 		}
@@ -382,13 +427,6 @@ func (s *Server) setQueued(thread, item, state string) error {
 	})
 }
 
-func (s *Server) enqueue(thread, text string) error {
-	return s.store.ChangeThread(thread, func(t *projects.Thread) error {
-		t.Queue = append(t.Queue, projects.Outgoing{ID: rand.Text(), Text: text, State: "queued"})
-		return nil
-	})
-}
-
 // deliver types the first queued message once. Only a refusal before typing
 // puts it back. Everything else that fails waits for the user.
 func (s *Server) deliver(t projects.Thread) {
@@ -406,10 +444,12 @@ func (s *Server) deliver(t projects.Thread) {
 	if s.setQueued(t.ID, m.ID, "sending") != nil {
 		return
 	}
+	began := time.Now().UnixMilli()
 	err := s.run.Send(t.Pane, m.Text)
 	switch {
 	case err == nil:
 		s.markSent(t.ID)
+		s.store.ChangeThread(t.ID, func(t *projects.Thread) error { t.Busy, t.BusyAt = true, began; return nil })
 		s.setQueued(t.ID, m.ID, "")
 	case errors.Is(err, harness.ErrNotSent):
 		s.live.mu.Lock()
@@ -437,28 +477,67 @@ func (s *Server) view(thread string) rpc.Live {
 	return rpc.Live{}
 }
 
-// send types into a thread now, or queues the text while its CLI starts. A
-// thread that shows a choice takes no text, because it would answer that.
-func (s *Server) send(t projects.Thread, text string) rpc.Response {
+// send delivers what the user wrote. A word to the main chat ends a pause for
+// too many reports in a row, and a word to a thread goes into its next report.
+func (s *Server) send(p projects.Project, t projects.Thread, text string) rpc.Response {
+	out := s.deliverText(p, t, text)
+	if out.Error != "" && out.Delivery == "" {
+		return out
+	}
+	s.store.Change(p.ID, func(p *projects.Project) error {
+		if t.ID == p.PrimaryID {
+			p.Loops = 0
+			if p.Held == "loop" {
+				p.Held = ""
+			}
+			return nil
+		}
+		return p.ChangeThread(t.ID, func(t *projects.Thread) {
+			if len(t.Said) < 20 {
+				t.Said = append(t.Said, shorten(text, 1000))
+			}
+		})
+	})
+	return out
+}
+
+// deliverText types into a thread now, or queues the text while its CLI
+// starts. A thread that shows a choice takes no text, because it would answer.
+func (s *Server) deliverText(p projects.Project, t projects.Thread, text string) rpc.Response {
+	if strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\x1b") {
+		return rpc.Response{Error: "invalid prompt"}
+	}
 	lock := s.live.thread(t.ID)
 	lock.Lock()
 	defer lock.Unlock()
 	state := s.view(t.ID).State
-	if state == "needs_you" {
+	switch {
+	case state == "needs_you":
 		return rpc.Response{Error: "thread waits for a choice"}
+	case state == "ended" || t.Pane == "" && !s.live.isStarting(t.ID):
+		return rpc.Response{Error: "thread ended"}
 	}
-	if current := s.thread(t.ID); state == "starting" || len(current.Queue) > 0 {
-		if err := s.enqueue(t.ID, text); err != nil {
+	if current := s.thread(t.ID); state == "starting" || len(current.Queue) > 0 || t.Pane == "" {
+		if err := s.enqueue(p.ID, t.ID, text); err != nil {
 			return rpc.Response{Error: err.Error()}
 		}
 		s.live.bump()
 		s.live.poke()
 		return rpc.Response{Delivery: "queued"}
 	}
+	if fresh := s.project(p.ID); fresh.ID != "" {
+		p = fresh
+	}
+	text, brief := s.attach(p, t, text)
+	began := time.Now().UnixMilli()
 	err := s.run.Send(t.Pane, text)
 	if errors.Is(err, harness.ErrNotSent) {
 		return rpc.Response{Error: "message not sent"}
 	}
+	s.store.Change(p.ID, func(p *projects.Project) error {
+		briefed(p, t.ID, brief)
+		return p.ChangeThread(t.ID, func(t *projects.Thread) { t.Busy, t.BusyAt = true, began })
+	})
 	if err != nil {
 		return rpc.Response{Error: "send failed", Delivery: "uncertain"}
 	}

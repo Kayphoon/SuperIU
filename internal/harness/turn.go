@@ -398,19 +398,24 @@ func fileTurn(agent, file string) (Turn, int64, error) {
 }
 
 // HookSettings is passed to one Claude session only. It changes no user file.
-// Every hook reports to superiud and prints nothing, so it decides nothing.
-func HookSettings(command string) string {
+// "hook" reports to superiud and prints nothing, so it decides nothing. "guard"
+// keeps the shell of a lead to reading and to dispatching.
+func HookSettings(command string, lead bool) string {
 	type hook struct {
 		Type    string `json:"type"`
 		Command string `json:"command"`
 		Timeout int    `json:"timeout"`
 	}
 	type group struct {
-		Hooks []hook `json:"hooks"`
+		Matcher string `json:"matcher,omitempty"`
+		Hooks   []hook `json:"hooks"`
 	}
 	events := map[string][]group{}
 	for _, name := range []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "SessionEnd"} {
-		events[name] = []group{{[]hook{{"command", command, 5}}}}
+		events[name] = []group{{"", []hook{{"command", command + " hook", 5}}}}
+	}
+	if lead {
+		events["PreToolUse"] = []group{{"Bash", []hook{{"command", command + " guard", 5}}}}
 	}
 	b, _ := json.Marshal(map[string]any{"hooks": events})
 	return string(b)

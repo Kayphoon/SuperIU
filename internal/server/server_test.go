@@ -43,9 +43,12 @@ func TestOperations(t *testing.T) {
 			}
 			return nil
 		},
-		Key:    func(h, k string) error { calls = append(calls, h+":"+k); return nil },
+		Key:    func(h string, k ...string) error { calls = append(calls, h+":"+k[0]); return nil },
 		Screen: func(h string) (string, error) { calls = append(calls, h); return "screen", nil },
-		Messages: func(r, a, h, _ string) (harness.Page, error) {
+		Messages: func(r, a, h, _, _ string) (harness.Page, error) {
+			if a == "codex" { // read for the hand-over to the next main chat
+				return harness.Page{}, errors.New(h)
+			}
 			if r != root || a != "pi" || h != "secret-pi" {
 				t.Fatal(r, a, h)
 			}
@@ -53,41 +56,29 @@ func TestOperations(t *testing.T) {
 			return harness.Page{}, errors.New(h)
 		},
 	})
-	rev := s.call(rpc.Request{Op: "snapshot"}).Revision
-	if rev == "" {
-		t.Fatal("missing revision")
-	}
 	call := func(q rpc.Request, fail bool) rpc.Response {
 		t.Helper()
-		if q.Op != "send" && q.Op != "key" {
-			q.Revision = rev
-		}
 		out := s.call(q)
 		data, _ := json.Marshal(out)
 		if strings.Contains(string(data), "secret-") || (out.Error != "") != fail {
 			t.Fatalf("%s: %s", q.Op, data)
 		}
-		if out.State != nil {
-			rev = out.Revision
-		}
 		return out
 	}
 	p := call(rpc.Request{Op: "create", Name: "A", Root: root}, false).ID
 	other := call(rpc.Request{Op: "create", Name: "B", Root: t.TempDir()}, false).ID
-	before := rev
-	if out := call(rpc.Request{Op: "select", Project: p}, false); out.State.Active != other || rev != before {
-		t.Fatal("global selection changed")
-	}
 	call(rpc.Request{Op: "update", Project: p, Name: "renamed", Instructions: "i", Memory: "m"}, false)
 	f := call(rpc.Request{Op: "addFeature", Project: p, Title: "feature"}, false).ID
-	call(rpc.Request{Op: "updateFeature", Project: p, Feature: f, Title: "F", Status: "doing"}, false)
+	call(rpc.Request{Op: "updateFeature", Project: p, Feature: f, Title: "F"}, false)
+	call(rpc.Request{Op: "updateFeature", Project: p, Feature: f, Title: "late"}, true)
+	call(rpc.Request{Op: "setStatus", Project: p, Feature: f, Status: "doing"}, false)
 	call(rpc.Request{Op: "start", Project: other, Feature: f, Agent: "pi"}, true)
 	call(rpc.Request{Op: "start", Project: p, Agent: "sh"}, true)
 	primary := call(rpc.Request{Op: "start", Project: p, Agent: "codex"}, false).ID
 	out := call(rpc.Request{Op: "start", Project: p, Feature: f, Agent: "pi", Text: "first"}, false)
 	thread := out.ID
 	proj := out.State.Projects[0]
-	if primary == "" || thread == "" || proj.ProjectThreads[0].Pane != primary || proj.Features[0].Threads[0].Pane != thread || proj.PrimaryID != primary || proj.Memory != "m" || proj.Features[0].Status != "doing" {
+	if out.Protocol == 0 || primary == "" || thread == "" || proj.ProjectThreads[0].Pane != primary || proj.Features[0].Threads[0].Pane != thread || proj.PrimaryID != primary || proj.Memory != "m" || proj.Features[0].Status != "doing" {
 		t.Fatal(proj)
 	}
 	queue := out.Live[thread].Queue
@@ -111,19 +102,23 @@ func TestOperations(t *testing.T) {
 		call(rpc.Request{Op: op, Project: p, Thread: primary, Feature: f}, true)
 	}
 	call(rpc.Request{Op: "archive", Project: p, Archived: true}, false)
-	for _, op := range []string{"update", "start", "addFeature", "updateFeature", "setPrimary", "send", "key"} {
+	for _, op := range []string{"update", "start", "addFeature", "updateFeature", "setStatus", "setPrimary", "send", "key", "answer", "hold", "remember"} {
 		call(rpc.Request{Op: op, Project: p, Thread: thread, Feature: f, Agent: "pi", Name: "C", Title: "x", Status: "done"}, true)
 	}
 	call(rpc.Request{Op: "screen", Project: p, Thread: primary}, false)
 	call(rpc.Request{Op: "archive", Project: p}, false)
+	for i, c := range calls {
+		calls[i], _, _ = strings.Cut(c, "\n")
+	}
 	if strings.Join(calls, ",") != "codex,pi,secret-pi:next,secret-codex:enter,secret-pi,secret-pi,secret-codex" {
 		t.Fatal(calls)
 	}
 }
 
+// Starting one thread blocks nothing else, and the same request starts once.
 func TestConcurrentStart(t *testing.T) {
-	var starts, sends atomic.Int32
-	entered := make(chan struct{}, 2)
+	var starts atomic.Int32
+	entered := make(chan struct{}, 4)
 	release := make(chan struct{})
 	s := setup(t, Runner{
 		Start: func(harness.Spec) (string, error) {
@@ -132,44 +127,44 @@ func TestConcurrentStart(t *testing.T) {
 			<-release
 			return "private", nil
 		},
-		Send: func(_, _ string) error { sends.Add(1); return nil },
 	})
 	p, err := s.store.Create("p", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := rpc.Request{Op: "start", Project: p, Agent: "pi", Text: "once"}
-	conflict := s.call(q)
-	if conflict.Error == "" || conflict.Revision == "" || conflict.State == nil {
-		t.Fatal(conflict)
-	}
-	q.Revision = conflict.Revision
+	q := rpc.Request{Op: "start", Project: p, Agent: "pi", Text: "once", RequestID: "r"}
 	results := make(chan rpc.Response, 2)
 	for range 2 {
-		go func() { results <- s.call(q) }()
+		go func() { results <- s.once(q) }()
 	}
-	select {
-	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("start stalled")
-	}
+	<-entered
 	read := make(chan rpc.Response, 1)
-	go func() { read <- s.call(rpc.Request{Op: "snapshot"}) }()
+	go func() { read <- s.once(rpc.Request{Op: "addFeature", Project: p, Title: "meanwhile", RequestID: "f"}) }()
 	select {
 	case out := <-read:
-		if out.Revision != q.Revision {
-			t.Error("uncommitted state visible")
+		id := out.State.Projects[0].ProjectThreads[0].ID
+		if out.Error != "" || out.Live[id].State != "starting" {
+			t.Fatal(out)
 		}
-	case <-time.After(time.Second):
-		t.Error("snapshot blocked by start")
+	case <-time.After(2 * time.Second):
+		t.Fatal("a start blocks other writes")
 	}
 	close(release)
 	a, b := <-results, <-results
-	if a.Error != "" {
-		a, b = b, a
-	}
-	if a.ID == "" || a.Error != "" || b.Error == "" || b.Revision != a.Revision || b.Revision == q.Revision || b.State.Projects[0].ProjectThreads[0].Pane != a.ID || starts.Load() != 1 || sends.Load() != 0 || len(a.Live[a.ID].Queue) != 1 {
+	if a.ID == "" || a.Error != "" || a.ID != b.ID || starts.Load() != 1 || len(a.Live[a.ID].Queue) != 1 {
 		t.Fatal(a, b)
+	}
+	// After a restart the thread is known from disk. Other writes are not.
+	again := New(s.store, s.run)
+	q.Retry, q.Cursor = true, a.Cursor
+	if out := again.once(q); out.ID != a.ID || starts.Load() != 1 {
+		t.Fatal(out)
+	}
+	if out := again.once(rpc.Request{Op: "send", Project: p, Thread: a.ID, Text: "x", RequestID: "s", Retry: true, Cursor: a.Cursor}); out.Error != "result unknown" {
+		t.Fatal(out)
+	}
+	if out := again.once(rpc.Request{Op: "setStatus", Project: p, Feature: "f", RequestID: "t", Retry: true, Cursor: again.snapshot().Cursor}); out.Error == "result unknown" {
+		t.Fatal("a request that never arrived was not carried out")
 	}
 }
 

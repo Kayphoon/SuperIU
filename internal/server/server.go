@@ -21,26 +21,38 @@ import (
 )
 
 type Runner struct {
-	Start    func(harness.Spec) (string, error)
-	Send     func(handle, text string) error
-	Key      func(handle, key string) error
+	Start func(harness.Spec) (string, error)
+	Send  func(handle, text string) error
+	// Write types into a dialog that is open. Key presses keys in order.
+	Write    func(handle, text string) error
+	Key      func(handle string, keys ...string) error
 	Screen   func(handle string) (string, error)
-	Messages func(root, agent, handle, after string) (harness.Page, error)
-	// Observe looks at many threads at once. Session is the provider's ID.
-	Observe func(handles []string) ([]harness.Observation, error)
-	Session func(handle string) string
+	Messages func(root, agent, handle, session, after string) (harness.Page, error)
+	// Interrupt stops the current turn. End closes the program.
+	Interrupt func(handle string) error
+	End       func(handle string) error
+	// Observe looks at many threads at once. Session is the provider's ID,
+	// Terminal the ID that programs in the terminal see.
+	Observe  func(handles []string) ([]harness.Observation, error)
+	Session  func(handle string) string
+	Terminal func(handle string) string
 }
 
 type Server struct {
-	mu         sync.Mutex
+	// Dir holds the worktrees. Without it every thread uses the project folder.
+	Dir string
+	// Command starts superiud in a shell, for the main chat to dispatch with.
+	Command string
+
 	store      *projects.Store
 	run        Runner
 	live       liveState
+	calls      calls
 	background sync.WaitGroup
 }
 
 func New(store *projects.Store, run Runner) *Server {
-	return &Server{store: store, run: run, live: newLive()}
+	return &Server{store: store, run: run, live: newLive(), calls: calls{known: map[string]*call{}}}
 }
 
 // Wait returns once every message being delivered has ended.
@@ -73,7 +85,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Once accepted, execution belongs to the daemon even if SSH disconnects.
-	resp := s.call(*req)
+	resp := s.once(*req)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(resp)
@@ -93,21 +105,37 @@ func (s *Server) snapshot() rpc.Response {
 	s.live.mu.Unlock()
 	state := s.store.Snapshot()
 	for i := range state.Projects {
-		state.Projects[i].EachThread(func(t *projects.Thread) {
-			if len(t.Queue) > 0 {
-				// The queue on disk is newer than the last look.
-				v := view[t.ID]
-				if v.Thread == "" {
-					v.Thread, v.State = t.ID, "starting"
+		p := &state.Projects[i]
+		p.EachThread(func(t *projects.Thread) {
+			v, ok := view[t.ID]
+			if t.Pane == "" {
+				// Its program is being started, or superiud stopped before that.
+				v, ok = rpc.Live{Thread: t.ID, State: "ended", Since: t.CreatedAt}, true
+				if s.live.isStarting(t.ID) {
+					v.State = "starting"
 				}
-				v.Queue = t.Queue
-				view[t.ID] = v
-			} else if v, ok := view[t.ID]; ok {
-				v.Queue = nil
+			}
+			// The queue on disk is newer than the last look.
+			if len(t.Queue) > 0 && !ok {
+				v, ok = rpc.Live{Thread: t.ID, State: "starting"}, true
+			}
+			for i := range t.Queue {
+				t.Queue[i].Text = unbrief(*t, t.Queue[i].Text)
+			}
+			if v.Queue = t.Queue; ok {
 				view[t.ID] = v
 			}
-			t.Pane, t.Queue, t.Seen = t.ID, nil, 0
+			// These stay on this machine, or travel in the live view.
+			t.Pane, t.Queue, t.Seen, t.Record, t.Request, t.Said, t.Busy, t.BusyAt = t.ID, nil, 0, "", "", nil, false, 0
 		})
+		for j := range p.Features {
+			p.Features[j].Request = ""
+		}
+		for j := range p.Reports {
+			for k := range p.Reports[j].Items {
+				p.Reports[j].Items[k].Text, p.Reports[j].Items[k].Said = "", nil
+			}
+		}
 	}
 	data, _ := json.Marshal(state)
 	sum := sha256.Sum256(data)
@@ -124,20 +152,8 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		return s.watch(q)
 	case "hook":
 		return s.hook(q)
-	case "select", "screen", "messages", "seen", "send", "key", "resend", "discard":
-		// Read the last committed state even while an agent is starting. Input
-		// takes its own thread's lock only.
-	case "create", "archive", "update", "addFeature", "updateFeature", "setPrimary", "start":
-		// Serialize revision check through persistence and optional first send.
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		current := s.snapshot()
-		if q.Revision != current.Revision {
-			current.Error = "revision conflict"
-			return current
-		}
-	default:
-		return rpc.Response{Error: "unknown operation"}
+	case "lead":
+		return s.lead(q)
 	}
 	state := s.store.Snapshot()
 	var p projects.Project
@@ -147,38 +163,72 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 			break
 		}
 	}
+	if q.Op != "create" && p.ID == "" {
+		if q.Project == "" {
+			return rpc.Response{Error: "unknown operation or project"}
+		}
+		return s.changed("", errors.New("unknown project"))
+	}
+	if p.Archived && !q.Reads() && !(q.Op == "archive" && !q.Archived) {
+		return s.changed("", errors.New("project archived"))
+	}
+	// Each case locks no more than its own thread. The store checks versions.
 	var id string
 	var err error
-	switch {
-	case q.Op == "create":
+	switch q.Op {
+	case "create":
 		id, err = s.store.Create(q.Name, q.Root)
-	case p.ID == "":
-		err = errors.New("unknown project")
-	case p.Archived && q.Op != "screen" && q.Op != "messages" && !(q.Op == "archive" && !q.Archived):
-		err = errors.New("project archived")
-	case q.Op == "select":
-		// The UI owns selection.
-	case q.Op == "archive":
+	case "archive":
 		err = s.store.Archive(p.ID, q.Archived)
-	case q.Op == "update":
-		err = s.store.Update(p.ID, q.Name, q.Instructions, q.Memory)
-	case q.Op == "addFeature":
-		id, err = s.store.AddFeature(p.ID, q.Title, q.Notes)
-	case q.Op == "updateFeature":
-		err = s.store.UpdateFeature(p.ID, q.Feature, q.Title, q.Notes, q.Status)
-	case q.Op == "start":
+	case "update":
+		err = s.store.Update(p.ID, q.Rev, q.Name, q.Instructions, q.Memory, q.Dispatch)
+	case "addFeature":
+		id, err = s.store.AddFeature(p.ID, q.Title, q.Notes, q.RequestID)
+	case "updateFeature":
+		err = s.store.UpdateFeature(p.ID, q.Feature, q.Rev, q.Title, q.Notes)
+	case "setStatus":
+		err = s.store.SetStatus(p.ID, q.Feature, q.Status)
+	case "archiveFeature":
+		err = s.archiveFeature(p, q.Feature, q.Archived)
+	case "start":
 		id, err = s.start(p, q)
-	default:
+	case "switchLead":
+		id, err = s.switchLead(p, q)
+	case "cancelSwitch":
+		err = s.cancelSwitch(p)
+	case "hold":
+		err = s.hold(p, "user")
+	case "resume":
+		err = s.resume(p)
+	case "remember":
+		err = s.store.Change(p.ID, func(p *projects.Project) error { _, err := p.Remember(q.Text); return err })
+	case "forget":
+		err = s.store.Change(p.ID, func(p *projects.Project) error { return p.Forget(q.Item) })
+	case "task":
+		return s.task(p, q)
+	case "setPrimary", "revive", "output", "screen", "messages", "seen", "send", "key", "answer", "stop", "resend", "discard":
 		t, ok := p.Thread(q.Thread)
-		if !ok || t.Pane == "" || (q.Feature != "" && !inFeature(p, q.Feature, t.ID)) {
-			err = errors.New("unknown thread in project")
-		} else if q.Op == "setPrimary" {
-			err = s.store.SetPrimary(p.ID, t.ID)
-		} else {
+		if !ok || q.Feature != "" && !inFeature(p, q.Feature, t.ID) {
+			return s.changed("", errors.New("unknown thread in project"))
+		}
+		switch q.Op {
+		case "setPrimary":
+			err = s.store.Change(p.ID, func(p *projects.Project) error { return p.SetLead(t.ID, soft(t)) })
+		case "revive":
+			err = s.revive(p, t, q)
+		default:
 			return s.execute(p, t, q)
 		}
+	default:
+		return rpc.Response{Error: "unknown operation"}
 	}
+	return s.changed(id, err)
+}
+
+// changed answers a write with the state after it.
+func (s *Server) changed(id string, err error) rpc.Response {
 	s.live.bump()
+	s.live.poke()
 	out := s.snapshot()
 	out.ID = id
 	if err != nil {
@@ -187,67 +237,35 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 	return out
 }
 
-func inFeature(p projects.Project, feature, thread string) bool {
-	for _, f := range p.Features {
-		if f.ID == feature {
-			if thread == "" {
-				return true
-			}
-			for _, t := range f.Threads {
-				if t.ID == thread {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-func (s *Server) start(p projects.Project, q rpc.Request) (string, error) {
-	if q.Feature != "" && !inFeature(p, q.Feature, "") {
-		return "", errors.New("unknown feature in project")
-	}
-	switch q.Agent {
-	case "codex", "claude", "agy", "pi":
-	default:
-		return "", errors.New("invalid agent")
-	}
-	handle, err := s.run.Start(harness.Spec{Root: p.Root, Agent: q.Agent})
-	if err != nil || strings.TrimSpace(handle) == "" {
-		return "", errors.New("thread start failed")
-	}
-	var id string
-	if q.Feature == "" {
-		id, err = s.store.AddPrimary(p.ID, q.Agent, handle)
-	} else {
-		id, err = s.store.AddThread(p.ID, q.Feature, q.Agent, handle)
-	}
-	if err != nil {
-		return "", err
-	}
-	// The CLI may still ask about signing in or trusting the folder, and would
-	// take this text as the answer. It is typed once the input box is there.
-	if q.Text != "" {
-		if err := s.enqueue(id, q.Text); err != nil {
-			return id, errors.New("thread saved, first message delivery uncertain")
-		}
-	}
-	s.live.poke()
-	return id, nil
-}
-
 func (s *Server) execute(p projects.Project, t projects.Thread, q rpc.Request) rpc.Response {
 	var out rpc.Response
 	var err error
 	switch q.Op {
-	case "send":
-		return s.send(t, q.Text)
+	case "output":
+		return output(p, t, q.Path)
+	case "messages":
+		page, err := s.run.Messages(folder(p, t), t.Agent, t.Pane, t.Record, q.After)
+		if err != nil {
+			return rpc.Response{Error: "no unambiguous current session record"}
+		}
+		return rpc.Response{Messages: fold(p, t, page.Messages), Next: page.Next, Reset: page.Reset, More: page.More}
 	case "seen":
 		now := time.Now().UnixMilli()
 		err = s.store.ChangeThread(t.ID, func(t *projects.Thread) error { t.Seen = now; return nil })
 		s.live.poke()
 	case "resend", "discard":
 		err = s.queued(t, q)
+	case "send":
+		return s.send(p, t, q.Text)
+	case "answer":
+		return s.answer(t, q)
+	}
+	if t.Pane == "" && (q.Op == "screen" || q.Op == "key" || q.Op == "stop") {
+		return rpc.Response{Error: q.Op + " failed"}
+	}
+	switch q.Op {
+	case "stop":
+		err = s.stop(t)
 	case "key":
 		lock := s.live.thread(t.ID)
 		lock.Lock()
@@ -256,12 +274,6 @@ func (s *Server) execute(p projects.Project, t projects.Thread, q rpc.Request) r
 		s.live.poke()
 	case "screen":
 		out.Text, err = s.run.Screen(t.Pane)
-	case "messages":
-		page, err := s.run.Messages(p.Root, t.Agent, t.Pane, q.After)
-		if err != nil {
-			return rpc.Response{Error: "no unambiguous current session record"}
-		}
-		return rpc.Response{Messages: page.Messages, Next: page.Next, Reset: page.Reset, More: page.More}
 	}
 	// Runner diagnostics and partial output can contain private handles.
 	if err != nil {

@@ -67,3 +67,46 @@ func TestReadScreen(t *testing.T) {
 		t.Fatalf("%+v %+v %+v", ask, moved, other)
 	}
 }
+
+func TestArguments(t *testing.T) {
+	SetHookCommand("superiud")
+	defer SetHookCommand("")
+	const id = "018cc251-f400-7000-8000-000000000001"
+	join := func(s Spec) (string, string) {
+		args, record := s.arguments("/missing")
+		for i, a := range args {
+			if a == "--settings" {
+				args = append(args[:i:i], args[i+2:]...)
+				break
+			}
+		}
+		return strings.Join(args, " "), record
+	}
+	for _, tc := range []struct {
+		spec Spec
+		want string
+	}{
+		{Spec{Agent: "codex", Model: "m", Effort: "high"}, "--no-daemon -m m -c model_reasoning_effort=high"},
+		{Spec{Agent: "codex", Resume: id}, "--no-daemon resume " + id},
+		{Spec{Agent: "agy", Model: "m", Effort: "low", Resume: id}, "--model m --effort low --conversation " + id},
+		{Spec{Agent: "pi", Model: "m", Effort: "low", Lead: true}, "--model m --thinking low --tools read,bash,grep,find,ls"},
+		{Spec{Agent: "claude", Resume: id, Model: "m", Lead: true}, "--resume " + id + " --model m --allowedTools TaskCreate,TaskGet,TaskList,TaskUpdate --disallowedTools Edit,Write,NotebookEdit,Agent,Task"},
+	} {
+		if got, _ := join(tc.spec); got != tc.want {
+			t.Errorf("%+v: %s", tc.spec, got)
+		}
+	}
+	if args, record := join(Spec{Agent: "claude"}); !sessionID.MatchString(record) || !strings.HasPrefix(args, "--session-id "+record) || strings.Contains(args, "disallowed") {
+		t.Error(args, record)
+	}
+	for lead, want := range map[bool]bool{true: true, false: false} {
+		if got := strings.Contains(HookSettings("superiud", lead), `"matcher":"Bash","hooks":[{"type":"command","command":"superiud guard"`); got != want {
+			t.Error(lead, HookSettings("superiud", lead))
+		}
+	}
+	for _, s := range []Spec{{Agent: "sh"}, {Agent: "pi", Model: "--x"}, {Agent: "pi", Model: "a b"}, {Agent: "pi", Effort: "most"}, {Agent: "pi", Resume: "../x"}} {
+		if s.Check() == nil {
+			t.Errorf("accepted %+v", s)
+		}
+	}
+}

@@ -1,58 +1,135 @@
 package projects
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 )
 
-func TestPrimaryHistory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "projects.json")
-	check(t, os.WriteFile(path, []byte(`{"Active":"old","Projects":[{"ID":"old","Root":"/old","Name":"Old","Features":[]}]}`), 0600))
-	s := openStore(t, path)
-	first, err := s.AddPrimary("old", "claude", "one")
+func (s *Store) lead(t *testing.T, project, agent string) string {
+	t.Helper()
+	th, _, err := s.AddThread(project, NewThread{Thread: Thread{Agent: agent, Pane: "pane-" + agent}})
 	check(t, err)
-	p := s.Snapshot().Projects[0]
-	if p.PrimaryID != first || len(p.Features) != 0 || len(p.ProjectThreads) != 1 {
-		t.Fatal(p)
+	check(t, s.setLead(project, th.ID))
+	return th.ID
+}
+
+func (s *Store) setLead(project, id string) error {
+	return s.Change(project, func(p *Project) error { return p.SetLead(id, true) })
+}
+
+func TestLeads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects.json")
+	const old = `{"Active":"old","Projects":[{"ID":"old","Root":"/old","Name":"Old","PrimaryID":"p","ProjectThreads":[{"ID":"p","Agent":"pi","Pane":"x"}],"Features":[{"ID":"f","Title":"旧需求","Status":"doing","Threads":[{"ID":"a","Agent":"pi","Pane":"y"},{"ID":"b","Agent":"pi","Pane":"z"}]}]}]}`
+	check(t, os.WriteFile(path, []byte(old), 0600))
+	s := openStore(t, path)
+	if b, err := os.ReadFile(path + ".v1.bak"); err != nil || string(b) != old {
+		t.Fatal("no backup of the old file", err)
 	}
-	p.ProjectThreads[0].Pane = "modified"
-	if s.Snapshot().Projects[0].ProjectThreads[0].Pane != "one" {
+	p := s.Snapshot().Projects[0]
+	if l := p.Lead(); l == nil || l.Thread != "p" || !l.Soft || p.Count != 2 || p.Features[0].Threads[1].N != 2 {
+		t.Fatalf("%+v", p)
+	}
+	first := s.lead(t, "old", "claude")
+	p = s.Snapshot().Projects[0]
+	p.ProjectThreads[1].Pane = "modified"
+	if s.Snapshot().Projects[0].ProjectThreads[1].Pane != "pane-claude" {
 		t.Fatal("shared snapshot")
 	}
-	second, err := s.AddPrimary("old", "agy", "two")
-	check(t, err)
-	fid, err := s.AddFeature("old", "需求", "")
-	check(t, err)
-	task, err := s.AddThread("old", fid, "codex", "three")
-	check(t, err)
+	// A report that waits goes on to the next main chat. What the user wrote
+	// to the old one, or what is being typed, stays there.
+	check(t, s.Change("old", func(p *Project) error {
+		p.AddResult(Result{Thread: "a"})
+		p.Reports[0].Sent = true
+		return p.ChangeThread(first, func(t *Thread) {
+			t.Queue = []Outgoing{{p.Reports[0].ID, "report", "queued"}, {"mine", "text", "queued"}, {p.Reports[0].ID, "report", "uncertain"}}
+		})
+	}))
+	second := s.lead(t, "old", "agy")
+	p = s.Snapshot().Projects[0]
+	a, _ := p.Thread(first)
+	b, _ := p.Thread(second)
+	if len(a.Queue) != 2 || len(b.Queue) != 1 || b.Queue[0].Text != "report" || p.PrimaryID != second || len(p.Leads) != 3 {
+		t.Fatal(a.Queue, b.Queue, p.Leads)
+	}
 	other, err := s.Create("Other", t.TempDir())
 	check(t, err)
-	if s.SetPrimary(other, first) == nil || s.SetPrimary(other, task) == nil || s.SetPrimary("old", "") == nil {
+	if s.setLead(other, first) == nil || s.setLead("old", "") == nil {
 		t.Fatal("accepted unrelated thread")
 	}
-	for _, bad := range [][2]string{{"unknown", "pane"}, {"pi", " "}} {
-		if _, err := s.AddPrimary("old", bad[0], bad[1]); err == nil {
-			t.Fatal(bad)
-		}
-	}
-	if s.Snapshot().Projects[0].PrimaryID != second {
-		t.Fatal("primary changed")
-	}
-	check(t, s.SetPrimary("old", task))
-	check(t, s.Archive("old", true))
-	check(t, s.Archive("old", false))
-	state := openStore(t, path).Snapshot()
-	p = state.Projects[0]
-	if state.Active != "old" || p.PrimaryID != task || len(p.ProjectThreads) != 2 || len(p.Features[0].Threads) != 1 || state.Projects[1].PrimaryID != "" {
-		t.Fatal(state)
-	}
-	if got, ok := p.Thread(task); !ok || !reflect.DeepEqual(got, p.Features[0].Threads[0]) {
-		t.Fatal(got)
-	}
-	check(t, s.SetPrimary("old", first))
-	if openStore(t, path).Snapshot().Projects[0].PrimaryID != first {
+	check(t, s.setLead("old", "a"))
+	check(t, s.setLead("old", first))
+	got, _ := json.Marshal(openStore(t, path).Snapshot())
+	want, _ := json.Marshal(s.Snapshot())
+	if string(got) != string(want) || s.Snapshot().Projects[0].PrimaryID != first {
 		t.Fatal("lost history")
+	}
+}
+
+func TestThreads(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "projects.json"))
+	p, err := s.Create("P", t.TempDir())
+	check(t, err)
+	n := NewThread{Title: "登录", Notes: "限流", Thread: Thread{Agent: "codex", Request: "r1"}}
+	one, existed, err := s.AddThread(p, n)
+	check(t, err)
+	again, twice, err := s.AddThread(p, n)
+	check(t, err)
+	if existed || !twice || again.ID != one.ID || one.N != 1 {
+		t.Fatal(one, again, twice)
+	}
+	if _, _, err := s.AddThread(p, NewThread{Title: " 登录 "}); err == nil {
+		t.Fatal("duplicate title")
+	}
+	two, _, err := s.AddThread(p, NewThread{Feature: s.Snapshot().Projects[0].Features[0].ID, Thread: Thread{Agent: "pi", Request: "r2"}})
+	check(t, err)
+	check(t, s.DropThread(p, two.ID))
+	if f := s.Snapshot().Projects[0].Features; len(f) != 1 || len(f[0].Threads) != 1 {
+		t.Fatal("dropped more than the thread", f)
+	}
+	check(t, s.DropThread(p, one.ID))
+	if f := s.Snapshot().Projects[0].Features; len(f) != 0 {
+		t.Fatal("task of a thread that never started stayed", f)
+	}
+	three, _, err := s.AddThread(p, n)
+	check(t, err)
+	if three.N != 3 {
+		t.Fatal("number given out twice", three.N)
+	}
+}
+
+func TestMemory(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "projects.json"))
+	id, err := s.Create("P", t.TempDir())
+	check(t, err)
+	check(t, s.Update(id, 0, "P", "", "手写的\n", ""))
+	var a, b Note
+	check(t, s.Change(id, func(p *Project) error {
+		a, _ = p.Remember("  接口超时\n一律 5 秒 ")
+		b, _ = p.Remember("用 pnpm")
+		if n, err := p.Remember("用 pnpm"); err != nil || n.ID != "" {
+			t.Error("remembered twice")
+		}
+		if _, err := p.Remember(" "); err == nil {
+			t.Error("empty note")
+		}
+		return nil
+	}))
+	p := s.Snapshot().Projects[0]
+	if p.Memory != "手写的\n- 接口超时 一律 5 秒\n- 用 pnpm" || p.Rev != 3 {
+		t.Fatalf("%q %d", p.Memory, p.Rev)
+	}
+	if err := s.Update(id, 1, "P", "", "表单里的旧内容", ""); err != ErrConflict {
+		t.Fatal("overwrote a new note", err)
+	}
+	check(t, s.Change(id, func(p *Project) error { return p.Forget(a.ID) }))
+	check(t, s.Update(id, 4, "P", "", "手写的", DefaultDispatch))
+	p = s.Snapshot().Projects[0]
+	if p.Memory != "手写的" || len(p.Notes) != 0 || p.Dispatch != "" || p.Rules() != DefaultDispatch {
+		t.Fatalf("%+v", p)
+	}
+	if s.Change(id, func(p *Project) error { return p.Forget(b.ID) }) == nil {
+		t.Fatal("took back a line that is gone")
 	}
 }
