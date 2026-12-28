@@ -356,7 +356,7 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 
 				// Verify header buttons sit cleanly inside window bounds without overlapping.
 				buttons := []string{"终端", "换 agent", "全部停止"}
-				if w < narrowAt {
+				if w < wideAt {
 					buttons = append(buttons, "任务 ●")
 				}
 				var boxes []ui.Rect
@@ -378,7 +378,7 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 				saveShot(t, tt, fmt.Sprintf("%d-%s-main", int(w), mode))
 
 				// Open task page and verify ask card & layout at this width too.
-				if w < narrowAt {
+				if w < wideAt {
 					mustClick(t, tt, "任务 ●")
 					waitText(t, tt, "登录限流")
 				}

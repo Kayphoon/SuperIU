@@ -7,9 +7,16 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const narrowAt = wideAt
+type widthClass int
+
+const (
+	widthCompact widthClass = iota // < 820
+	widthMedium                    // 820..1139
+	widthWide                      // >= 1140
+)
 
 var (
+	// Legacy aliases kept until all panes are migrated to token bundles.
 	small   = typeUI
 	muted   = typeCaption
 	mono    = typeMonoUI
@@ -17,19 +24,39 @@ var (
 	label   = typeUIStrong
 	side    = colorSidebar
 	picked  = colorSelected
-	stages  = []struct{ key, title string }{{"todo", "待开始"}, {"doing", "进行中"}, {"review", "待验收"}, {"done", "已完成"}}
-	agents  = []string{"claude", "codex", "agy", "pi"}
+
+	stages = []struct{ key, title string }{{"todo", "待开始"}, {"doing", "进行中"}, {"review", "待验收"}, {"done", "已完成"}}
+	agents = []string{"claude", "codex", "agy", "pi"}
 )
 
-func nav(text string, selected bool, action func()) {
-	b := ui.Button(text).OnClick(action)
-	b.Style(s.Justify(s.Start), s.Padding(8, 10), s.BorderWidth(0), s.MinWidth(0), s.Background(s.Transparent))
-	if selected {
-		b.Style(s.Background(picked), s.FontWeight(s.Bold))
+func (w *window) widthClass() widthClass {
+	width := w.ctx.Size().Get().Width
+	switch {
+	case width >= wideAt:
+		return widthWide
+	case width >= mediumAt:
+		return widthMedium
+	default:
+		return widthCompact
 	}
 }
 
-func (w *window) narrow() bool { return w.ctx.Size().Get().Width < narrowAt }
+func (w *window) widthClassPeek() widthClass {
+	if w.ctx == nil {
+		return widthWide
+	}
+	width := w.ctx.Size().Peek().Width
+	switch {
+	case width >= wideAt:
+		return widthWide
+	case width >= mediumAt:
+		return widthMedium
+	default:
+		return widthCompact
+	}
+}
+
+func (w *window) narrow() bool { return w.widthClass() != widthWide }
 
 func (w *window) layout() {
 	switch w.kind {
@@ -45,23 +72,99 @@ func (w *window) layout() {
 }
 
 func (w *window) mainLayout() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+	taskWidth := ui.NewSignal[float32](taskPaneDefaultW)
+	canTasks := func() bool { return w.app.ready.Get() && w.page.Get() == mainChat && w.selected.Get() != "" }
+	dockTasks := func() bool { return w.widthClass() == widthWide && canTasks() }
+
+	ui.Watch(w.widthClass, func(cur, _ widthClass) {
+		if cur == widthWide {
+			w.tasksOpen.Set(false)
+		}
+		if cur != widthCompact {
+			w.sidebarOpen.Set(false)
+		}
+	})
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorBg)).Children(func() {
 		w.banners()
-		width := ui.NewSignal[float32](380)
 		ui.Row().Style(flex, s.Align(s.Stretch)).Children(func() {
-			ui.Column().Style(s.Width(206), s.NoShrink(true), s.Padding(18, 12), s.Gap(12), s.Background(side)).Children(w.sidebar)
-			ui.Show(w.app.ready, func() {
-				// The middle and the right column are separate, so opening a
-				// task never touches the conversation next to it.
-				right := func() bool { return w.page.Get() == mainChat && w.selected.Get() != "" }
-				ui.DynamicOn(func() bool { return w.narrow() || !right() }, func(one bool) {
-					if one {
-						ui.Column().Style(flex).Children(func() {
-							ui.Show(func() bool { return right() && (w.tasksOpen.Get() || w.pane.Get().task != "") }, w.tasks, w.middle)
-						})
-						return
+			ui.Show(func() bool { return w.widthClass() != widthCompact }, func() {
+				ui.Column().Style(
+					s.Width(sidebarW), s.NoShrink(true),
+					s.Background(colorSidebar),
+					s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorBorder),
+				).Children(func() { w.sidebar(false) })
+			})
+			// Keep Split mounted across all three width tiers so w.middle is
+			// never rebuilt and chat scroll/draft/focus survive resizing.
+			ui.Split(taskWidth, func() {
+				ui.Show(w.app.ready, w.middle, func() {
+					ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text("dev · 连接中").Style(typeCaption)
+					})
+				})
+			}, func() {
+				ui.Show(dockTasks, w.tasks)
+			}).Second().Reset(taskPaneDefaultW).Limits(ui.SplitLimits{
+				SecondMin: taskPaneMinW, SecondMax: taskPaneMaxW,
+			}).Collapsed(func() bool { return !dockTasks() }).Style(flex)
+		})
+	})
+
+	// Compact (<820) left sidebar overlay drawer.
+	ui.Show(func() bool { return w.widthClass() == widthCompact && w.sidebarOpen.Get() }, func() {
+		ui.Overlay(func() {
+			ui.Row().Modal().Style(
+				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+				s.Background(colorScrim),
+				motion(drawerTransition),
+				s.Enter(s.Opacity(0)),
+				s.Exit(s.Opacity(0)),
+			).Children(func() {
+				ui.Column().Style(
+					s.Width(sidebarW), s.Height(s.Fill),
+					s.Background(colorSidebar),
+					s.BorderWidth(0, 1, 0, 0), s.BorderColor(colorBorder),
+					motion(drawerTransition),
+					s.Enter(s.X(-sidebarW)),
+					s.Exit(s.X(-sidebarW)),
+				).OnPressOutside(func() { w.sidebarOpen.Set(false) }).
+					OverlayShortcut(0, ui.KeyEscape, func() { w.sidebarOpen.Set(false) }).
+					Children(func() { w.sidebar(true) })
+			})
+		})
+	})
+
+	// Medium (820..1139, 420px from right) and compact (<820, full window) tasks drawer.
+	ui.Show(func() bool { return w.widthClass() != widthWide && canTasks() && w.tasksOpen.Get() }, func() {
+		ui.Overlay(func() {
+			full := func() bool { return w.widthClass() == widthCompact }
+			ui.Row().Modal().Style(
+				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+				s.Justify(s.End),
+				s.Background(colorScrim),
+				motion(drawerTransition),
+				s.Enter(s.Opacity(0)),
+				s.Exit(s.Opacity(0)),
+			).Children(func() {
+				panel := ui.Column().Style(
+					s.Dynamic(func() s.Attr {
+						if full() {
+							return s.Of(s.Width(s.Fill), s.BorderWidth(0))
+						}
+						return s.Of(s.Width(taskPaneDefaultW), s.BorderWidth(0, 0, 0, 1), s.BorderColor(colorBorder))
+					}),
+					s.Height(s.Fill),
+					s.Background(colorSurface),
+					motion(drawerTransition),
+					s.Enter(s.X(taskPaneDefaultW)),
+					s.Exit(s.X(taskPaneDefaultW)),
+				).OverlayShortcut(0, ui.KeyEscape, func() { w.back() }).
+					Children(w.tasks)
+				panel.OnPressOutside(func() {
+					if !full() {
+						w.tasksOpen.Set(false)
 					}
-					ui.Split(width, w.middle, w.tasks).Second().Reset(380).Style(flex)
 				})
 			})
 		})
@@ -70,7 +173,7 @@ func (w *window) mainLayout() {
 
 func (w *window) taskWindowLayout() {
 	project, taskID := w.fixedProject, w.fixedTask
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorSurface)).Children(func() {
 		w.banners()
 		ui.Show(w.app.ready, func() {
 			type viewState struct {
@@ -114,9 +217,9 @@ func (w *window) taskWindowLayout() {
 					f, _ := taskOf(p, taskID)
 					w.archivedTaskNotice(project, f)
 				default:
-					ui.Column().Style(flex, s.Background(s.Palette.Surface), s.MinWidth(0)).Children(func() {
+					ui.Column().Style(flex, s.Background(colorSurface), s.MinWidth(0)).Children(func() {
 						ui.DynamicOn(w.pane.Get, func(p pane) {
-							ui.Column().Style(flex, s.Padding(14, 16), s.Gap(12), s.MinWidth(0)).Children(func() {
+							ui.Column().Style(flex, s.MinWidth(0)).Children(func() {
 								switch {
 								case p.output != "":
 									w.outputView(project, p)
@@ -132,7 +235,7 @@ func (w *window) taskWindowLayout() {
 			})
 		}, func() {
 			ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text("dev · 连接中").Style(muted)
+				ui.Text("dev · 连接中").Style(typeCaption)
 			})
 		})
 	})
@@ -155,7 +258,7 @@ func (w *window) taskWindowLayout() {
 
 func (w *window) taskListWindowLayout() {
 	project := w.fixedProject
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(colorSurface)).Children(func() {
 		w.banners()
 		ui.Show(w.app.ready, func() {
 			type viewState struct {
@@ -191,7 +294,7 @@ func (w *window) taskListWindowLayout() {
 			})
 		}, func() {
 			ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text("dev · 连接中").Style(muted)
+				ui.Text("dev · 连接中").Style(typeCaption)
 			})
 		})
 	})
@@ -209,8 +312,8 @@ func (w *window) taskListWindowLayout() {
 }
 
 func (w *window) goneNotice(message, action string, do func()) {
-	ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(12), s.Background(s.Palette.Surface)).Children(func() {
-		ui.Text(message).Selectable().Style(label)
+	ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(sp24), s.Gap(sp12), s.Background(colorSurface)).Children(func() {
+		ui.Text(message).Selectable().Style(typeUIStrong)
 		if action != "" && do != nil {
 			ui.Button(action).Disabled(w.app.locked).OnClick(do)
 		}
@@ -218,11 +321,11 @@ func (w *window) goneNotice(message, action string, do func()) {
 }
 
 func (w *window) archivedTaskNotice(project string, f projects.Feature) {
-	ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(10), s.Background(s.Palette.Surface)).Children(func() {
+	ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(sp24), s.Gap(sp12), s.Background(colorSurface)).Children(func() {
 		if f.Title != "" {
-			ui.Text(f.Title).Selectable().Style(heading)
+			ui.Text(f.Title).Selectable().Style(typeHeading)
 		}
-		ui.Text("这条任务已归档，会话已关闭。").Selectable().Style(muted)
+		ui.Text("这条任务已归档，会话已关闭。").Selectable().Style(typeCaption)
 		ui.Button("取消归档").Disabled(w.app.locked).OnClick(func() {
 			w.write("取消归档", rpc.Request{Op: "archiveFeature", Project: project, Feature: f.ID}, nil)
 		})
@@ -232,18 +335,22 @@ func (w *window) archivedTaskNotice(project string, f projects.Feature) {
 func (w *window) banners() {
 	bar := func(on func() bool, body func()) {
 		ui.Show(on, func() {
-			ui.Row().Style(s.Padding(8, 16), s.Gap(12), s.Align(s.Center), s.Background(side)).Children(body)
+			ui.Row().Style(
+				s.Padding(sp8, sp16), s.Gap(sp12), s.Align(s.Center),
+				s.Background(colorSidebar),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorBorder),
+			).Children(body)
 		})
 	}
 	bar(func() bool { return w.problem.Get() != "" }, func() {
-		ui.Text(w.problem).Selectable().Style(flex, s.TextColor(s.Palette.Danger))
-		ui.Button("关闭提示").OnClick(func() { w.problem.Set("") })
+		ui.Text(w.problem).Selectable().Style(flex, typeUI, s.TextColor(colorBad))
+		iconBtn(icoClose, "关闭提示", "关闭提示", func() { w.problem.Set("") })
 	})
 	bar(func() bool { return w.app.problem.Get() != "" }, func() {
-		ui.Text(w.app.problem).Selectable().Style(flex, s.TextColor(s.Palette.Danger))
-		ui.Button("关闭提示").OnClick(func() { w.app.problem.Set("") })
+		ui.Text(w.app.problem).Selectable().Style(flex, typeUI, s.TextColor(colorBad))
+		iconBtn(icoClose, "关闭提示", "关闭提示", func() { w.app.problem.Set("") })
 	})
-	bar(w.app.outdated.Get, func() { ui.Text(outdated).Style(muted) })
+	bar(w.app.outdated.Get, func() { ui.Text(outdated).Style(typeCaption) })
 	bar(w.app.offline.Get, func() {
 		ui.Text(func() string {
 			at := w.app.lastSeen.Get()
@@ -251,62 +358,163 @@ func (w *window) banners() {
 				return "连不上 dev，正在重试。"
 			}
 			return "和 dev 断开了，正在重连。下面是 " + at.Format("15:04") + " 的内容。"
-		}).Style(muted)
+		}).Style(typeCaption, tabular)
 	})
-	bar(w.app.locked, func() { ui.Text(w.app.busy).Style(muted) })
+	bar(w.app.locked, func() { ui.Text(w.app.busy).Style(typeCaption) })
 }
 
-func (w *window) sidebar() {
-	ui.Text(appName).Style(s.FontSize(16), s.FontWeight(s.Bold))
-	ui.Show(w.app.ready, func() {
-		ui.ScrollView().Style(flex, s.Gap(4)).Children(func() {
-			type item struct {
-				id, name           string
-				archived, selected bool
-				waits              bool
-			}
-			ui.For(func() []item {
-				var out []item
-				live := w.app.live.Get()
-				for _, archived := range []bool{false, true} {
-					for _, p := range w.app.state.Get().Projects {
-						if p.Archived != archived {
-							continue
+func (w *window) navRow(name string, selected, waits, archived bool, action func()) {
+	b := ui.Button("").Label(name).OnClick(action).Style(
+		motion(hoverTransition),
+		s.Width(s.Fill),
+		s.Height(navRowH),
+		s.Padding(0, sp12),
+		s.Gap(sp8),
+		s.Align(s.Center),
+		s.Justify(s.Start),
+		s.Radius(rad8),
+		s.BorderWidth(0),
+		s.MinWidth(0),
+	)
+	if selected {
+		b.Style(
+			s.Background(colorSelected),
+			s.Hover(s.Background(hoverOn(colorSelected))),
+			s.Pressed(s.Background(pressOn(colorSelected))),
+		)
+	} else {
+		b.Style(
+			s.Background(s.Transparent),
+			s.Hover(s.Background(colorHoverOverlay)),
+			s.Pressed(s.Background(colorPressOverlay)),
+		)
+	}
+	if archived {
+		b.Tooltip("点击恢复项目")
+	}
+	b.Children(func() {
+		st := typeUI
+		if selected {
+			st = typeUIStrong
+		} else if archived {
+			st = s.Of(typeUI, s.TextColor(colorMuted))
+		}
+		ui.Text(name).Style(st, flex, s.NoWrap(true), s.MaxLines(1)).TooltipTruncated()
+		if waits {
+			urgentDot()
+		}
+	})
+}
+
+func (w *window) sidebar(drawer bool) {
+	a := w.app
+	// Top bar (height 52).
+	ui.Row().Style(
+		s.Height(topBarH), s.NoShrink(true),
+		s.Padding(0, sp12, 0, sp16), s.Gap(sp8), s.Align(s.Center),
+	).Children(func() {
+		ui.Text(appName).Style(typeHeading, flex, s.NoWrap(true))
+		if drawer {
+			iconBtn(icoClose, "关闭侧栏", "关闭侧栏", func() { w.sidebarOpen.Set(false) })
+		}
+	})
+
+	// Scrollable navigation list with 8px side inset, 4px row gap.
+	ui.Show(a.ready, func() {
+		type navEntry struct {
+			id, name           string
+			head               bool
+			archived, selected bool
+			waits              bool
+		}
+		ui.ScrollView().Style(flex, s.Padding(sp4, sp8, sp12, sp8), s.Gap(sp4)).Children(func() {
+			ui.For(func() []navEntry {
+				var active, archived []navEntry
+				live := a.live.Get()
+				for _, p := range a.state.Get().Projects {
+					e := navEntry{id: p.ID, name: p.Name, archived: p.Archived, selected: p.ID == w.selected.Get()}
+					if !p.Archived {
+						e.waits = live[p.PrimaryID].State == "needs_you"
+						for _, f := range p.Features {
+							e.waits = e.waits || !f.Archived && urgent(f, live)
 						}
-						i := item{id: p.ID, name: p.Name, archived: archived, selected: p.ID == w.selected.Get()}
-						if !archived {
-							i.waits = live[p.PrimaryID].State == "needs_you"
-							for _, f := range p.Features {
-								i.waits = i.waits || !f.Archived && urgent(f, live)
-							}
-						}
-						out = append(out, i)
+						active = append(active, e)
+					} else {
+						archived = append(archived, e)
 					}
 				}
-				return out
-			}, func(i item) string { return i.id }, func(i item) {
-				name := i.name
-				if i.archived {
-					name += "（已归档，点击恢复）"
-				} else if i.waits {
-					name += " ●"
+				var out []navEntry
+				if len(active) > 0 {
+					out = append(out, navEntry{id: "head:active", name: "项目", head: true})
+					out = append(out, active...)
 				}
-				nav(name, i.selected, func() {
-					if i.archived {
+				if len(archived) > 0 {
+					out = append(out, navEntry{id: "head:archived", name: "已归档", head: true, archived: true})
+					out = append(out, archived...)
+				}
+				return out
+			}, func(e navEntry) string { return e.id }, func(e navEntry) {
+				if e.head {
+					top := sp4
+					if e.archived {
+						top = sp12
+					}
+					ui.Text(e.name).Style(typeMicro, s.Padding(top, sp12, sp4, sp12))
+					return
+				}
+				w.navRow(e.name, e.selected, e.waits, e.archived, func() {
+					if e.archived {
 						if w.leave() {
-							w.write("恢复项目", rpc.Request{Op: "archive", Project: i.id}, func(rpc.Response) { w.selectProject(i.id) })
+							w.write("恢复项目", rpc.Request{Op: "archive", Project: e.id}, func(rpc.Response) { w.selectProject(e.id) })
 						}
 						return
 					}
-					w.selectProject(i.id)
+					w.selectProject(e.id)
 				})
 			})
 		})
-		ui.Button("＋ 新增项目").Disabled(w.app.locked).OnClick(func() { w.show(createProject, "") })
-		ui.Show(func() bool { return w.project().ID != "" }, func() {
-			ui.Button("项目设置").Disabled(w.app.locked).OnClick(func() { w.show(settings, "") })
+	}, func() {
+		ui.Column().Style(flex, s.Padding(sp12, sp16)).Children(func() {
+			ui.Text("dev · 连接中").Style(typeCaption)
 		})
-	}, func() { ui.Text("dev · 连接中").Style(muted) })
+	})
+
+	// Fixed bottom bar: dev connection status, add project, project settings.
+	ui.Row().Style(
+		s.NoShrink(true),
+		s.Padding(sp8, sp12), s.Gap(sp8), s.Align(s.Center),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(colorBorder),
+	).Children(func() {
+		ui.Box().Style(
+			s.Width(dotSize), s.Height(dotSize), s.Radius(radFull), s.NoShrink(true),
+			s.Dynamic(func() s.Attr {
+				switch {
+				case a.offline.Get():
+					return s.Background(colorBad)
+				case a.ready.Get():
+					return s.Background(colorOk)
+				default:
+					return s.Background(colorMuted)
+				}
+			}),
+		)
+		ui.Text(func() string {
+			switch {
+			case a.offline.Get():
+				return "dev · 已断开"
+			case a.ready.Get():
+				return "dev · 已连接"
+			default:
+				return "dev · 连接中"
+			}
+		}).Style(typeCaption, flex, s.NoWrap(true))
+		ui.Show(a.ready, func() {
+			iconBtn(icoPlus, "新增项目", "新增项目", func() { w.show(createProject, "") }).Disabled(a.locked)
+			ui.Show(func() bool { return w.project().ID != "" }, func() {
+				iconBtn(icoSettings, "项目设置", "项目设置", func() { w.show(settings, "") }).Disabled(a.locked)
+			})
+		})
+	})
 }
 
 func (w *window) middle() {
@@ -326,7 +534,7 @@ func (w *window) middle() {
 			w.editor()
 			return
 		}
-		ui.Column().Style(flex, s.Padding(16, 20), s.Gap(12)).Children(func() { w.mainView(k.project) })
+		ui.Column().Style(flex, s.MinWidth(0)).Children(func() { w.mainView(k.project) })
 	})
 }
 
@@ -334,9 +542,9 @@ func (w *window) middle() {
 // keeps its place while a task is open.
 func (w *window) tasks() {
 	ui.DynamicOn(func() string { return w.selected.Get() }, func(project string) {
-		ui.Column().Style(flex, s.Background(s.Palette.Surface), s.MinWidth(0)).Children(func() {
+		ui.Column().Style(flex, s.Background(colorSurface), s.MinWidth(0)).Children(func() {
 			ui.DynamicOn(w.pane.Get, func(p pane) {
-				ui.Column().Style(flex, s.Padding(14, 16), s.Gap(12), s.MinWidth(0)).Children(func() {
+				ui.Column().Style(flex, s.MinWidth(0)).Children(func() {
 					switch {
 					case p.task == "":
 						w.taskList(project)
@@ -355,24 +563,26 @@ func (w *window) tasks() {
 
 func (w *window) openTask(id string) {
 	w.pane.Set(pane{task: id})
-	if w.kind == winMain && w.ctx != nil && w.ctx.Size().Peek().Width < narrowAt {
+	if w.kind == winMain && w.widthClassPeek() != widthWide {
+		w.sidebarOpen.Set(false)
 		w.tasksOpen.Set(true)
 	}
 }
 
-// back goes up one level within this window: an output or a conversation to
-// its task, a task to the list (except in a single-task window), and in a
-// narrow main window the list to the main chat. It never closes a window.
+// back goes up one level within this window: compact sidebar closes first,
+// then output/conversation to its task, task to the list (except in a
+// single-task window), and list drawer back to main chat. Never closes a window.
 func (w *window) back() {
+	if w.kind == winMain && w.sidebarOpen.Peek() {
+		w.sidebarOpen.Set(false)
+		return
+	}
 	p := w.pane.Peek()
 	switch {
 	case w.page.Peek() != mainChat:
 	case p.output != "" || p.talking:
 		w.pane.Set(pane{task: p.task})
 	case p.task != "" && w.kind != winTask:
-		if w.kind == winMain && w.ctx != nil && w.ctx.Size().Peek().Width < narrowAt {
-			w.tasksOpen.Set(true)
-		}
 		w.pane.Set(pane{})
 	case w.kind == winMain && w.tasksOpen.Peek():
 		w.tasksOpen.Set(false)
