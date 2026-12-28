@@ -390,7 +390,7 @@ func (w *window) navRow(name string, selected, waits, archived bool, action func
 		} else if archived {
 			st = s.Of(typeUI, s.TextColor(colorMuted))
 		}
-		ui.Text(name).Style(st, flex, s.NoWrap(true), s.MaxLines(1)).TooltipTruncated()
+		ui.Text(name).Style(st, flex, s.MaxLines(1), s.Ellipsis("…")).TooltipTruncated()
 		if waits {
 			urgentDot()
 		}

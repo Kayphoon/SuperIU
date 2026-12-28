@@ -277,11 +277,12 @@ func TestLongTaskTitleNeverSqueezesTime(t *testing.T) {
 	tt := openTestUI(t, s, 1200, 860, ui.TesterOptions{Now: now})
 	waitText(t, tt, "5 分钟前")
 
-	titleBox, okT := tt.Find(longTitle)
+	titleNode, okT := tt.AccessByRole(ui.RoleText, longTitle)
 	timeBox, okM := tt.Find("5 分钟前")
 	if !okT || !okM {
-		t.Fatalf("missing title (%v) or time (%v)", okT, okM)
+		t.Fatalf("missing title text (%v) or time (%v)", okT, okM)
 	}
+	titleBox := titleNode.Bounds
 	if timeBox.W < 30 || timeBox.X+timeBox.W > 1200.5 {
 		t.Errorf("time label squeezed or out of bounds: %+v", timeBox)
 	}

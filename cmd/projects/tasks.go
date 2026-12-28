@@ -371,7 +371,7 @@ func (w *window) taskRow(project string, i item, open func()) {
 			// Right column: title + full time, colored state + status line, review preview.
 			ui.Column().Style(flex, s.Gap(sp4), s.MinWidth(0)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(sp8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-					ui.Text(i.title).Style(typeUIStrong, flex, s.NoWrap(true), s.MaxLines(1)).TooltipTruncated()
+					ui.Text(i.title).Style(typeUIStrong, flex, s.MaxLines(1), s.Ellipsis("…")).TooltipTruncated()
 					if i.time != "" {
 						ui.Text(i.time).Style(typeCaption, tabular, s.NoShrink(true), s.NoWrap(true))
 					}

@@ -66,7 +66,7 @@ func (w *window) mainView(project string) {
 			}).KeepFocus()
 		})
 		ui.Column().Style(flex, s.MinWidth(0), s.Justify(s.Center)).Children(func() {
-			ui.Text(func() string { return w.project().Name }).Style(typeHeading, s.NoWrap(true), s.MaxLines(1))
+			ui.Text(func() string { return w.project().Name }).Style(typeHeading, s.MaxLines(1), s.Ellipsis("…"))
 			ui.Show(func() bool { return lead.Get() != "" }, func() {
 				ui.Text(func() string {
 					p := w.project()
@@ -78,7 +78,7 @@ func (w *window) mainView(project string) {
 						text += " · 只靠说明约束"
 					}
 					return text
-				}).Style(typeCaption, s.NoWrap(true), s.MaxLines(1), s.MinWidth(0))
+				}).Style(typeCaption, s.MaxLines(1), s.Ellipsis("…"), s.MinWidth(0))
 			})
 		})
 		ui.DynamicOn(lead.Get, func(id string) {
