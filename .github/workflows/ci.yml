@@ -65,6 +65,15 @@ jobs:
           app="$RUNNER_TEMP/SuperIU Projects.app"
           test -x "$app/Contents/MacOS/superiu-projects"
           codesign --verify --strict "$app"
+      - name: Capture responsive screenshots
+        run: |
+          mkdir -p screenshots
+          SIU_SCREENSHOTS=screenshots go test -count=1 -v -run '^TestResponsiveWidthsLightAndDark$' ./cmd/projects
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chat-ui-screenshots
+          path: screenshots/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: SuperIU-Projects-mac-arm64
