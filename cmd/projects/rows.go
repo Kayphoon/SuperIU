@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,11 +52,16 @@ func countText(messages []harness.Message, text string) int {
 // text wait for two messages.
 func settle(bubbles []bubble, messages []harness.Message) []bubble {
 	var kept []bubble
-	used := map[string]int{}
+	need := map[string]int{}
 	for _, b := range bubbles {
+		if b.state == "failed" {
+			kept = append(kept, b)
+			continue
+		}
 		key := strings.Join(strings.Fields(b.text), " ")
-		if b.state != "failed" && countText(messages, b.text)-b.had-used[key] > 0 {
-			used[key]++
+		want := max(b.had+1, need[key]+1)
+		need[key] = want
+		if countText(messages, b.text) >= want {
 			continue
 		}
 		kept = append(kept, b)
@@ -91,17 +97,16 @@ func foldTitle(calls []harness.Message) string {
 			parts = append(parts, fmt.Sprintf(f.text, n))
 		}
 	}
-	if len(parts) == 0 && thought {
-		return "想了想"
-	}
-	title := strings.Join(parts, "，")
 	if failed > 0 {
-		title += fmt.Sprintf("，%d 次没成功", failed)
+		parts = append(parts, fmt.Sprintf("%d 次没成功", failed))
 	}
-	if title == "" {
-		title = "工具输出"
+	if len(parts) == 0 {
+		if thought {
+			return "想了想"
+		}
+		return "工具输出"
 	}
-	return title
+	return strings.Join(parts, "，")
 }
 
 // messageRows folds each run of tool calls and thoughts into one row. marks
@@ -139,7 +144,7 @@ func messageRows(thread string, messages []harness.Message, marks []row) []row {
 // without a time belongs where the one before it does.
 func between(messages []harness.Message, from, to int64) []harness.Message {
 	var out []harness.Message
-	at := from
+	var at int64
 	for _, m := range messages {
 		if m.At != 0 {
 			at = m.At
@@ -166,7 +171,7 @@ func marks(p projects.Project, from, to int64) []row {
 			out = append(out, row{key: "note:" + n.ID, kind: "note", item: n.ID, text: n.Text, at: n.At})
 		}
 	}
-	slices.SortStableFunc(out, func(a, b row) int { return int(a.at - b.at) })
+	slices.SortStableFunc(out, func(a, b row) int { return cmp.Compare(a.at, b.at) })
 	return out
 }
 

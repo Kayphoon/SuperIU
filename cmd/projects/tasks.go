@@ -42,7 +42,7 @@ func groupOf(f projects.Feature, live map[string]rpc.Live) string {
 func describe(f projects.Feature, live map[string]rpc.Live) (state, line string) {
 	t := lastThread(f)
 	for _, other := range f.Threads {
-		if v := live[other.ID]; v.State == "needs_you" || v.State == "error" {
+		if threadUrgent(live[other.ID]) {
 			t = other
 			break
 		}
@@ -90,9 +90,9 @@ func listItems(p projects.Project, live map[string]rpc.Live, query, filter strin
 
 func (w *workspace) taskList(project string) {
 	searching := ui.NewSignal(w.search.Peek() != "")
-	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 		ui.Text("任务").Style(heading, flex)
-		ui.Show(w.narrow, func() { ui.Button("主对话").OnClick(func() { w.tasksUp.Set(false) }).Style(quiet) })
+		ui.Show(w.narrow, func() { ui.Button("主对话").OnClick(func() { w.tasksUp.Set(false) }).Style(quiet, s.Padding(5, 8)) })
 		ui.Button(func() string {
 			for _, g := range groups {
 				if g.key == w.filter.Get() {
@@ -105,14 +105,14 @@ func (w *workspace) taskList(project string) {
 			for _, g := range groups {
 				m.Item(g.title).Checked(w.filter.Peek() == g.key).OnClick(func() { w.filter.Set(g.key) })
 			}
-		}).Style(quiet)
+		}).Style(quiet, s.Padding(5, 8))
 		ui.Button("搜索").OnClick(func() {
 			if searching.Peek() {
 				w.search.Set("")
 			}
 			searching.Set(!searching.Peek())
-		}).Style(quiet)
-		ui.Button("手动新建").OnClick(func() { w.show(editTask, "") }).Style(quiet)
+		}).Style(quiet, s.Padding(5, 8))
+		ui.Button("手动新建").OnClick(func() { w.show(editTask, "") }).Style(quiet, s.Padding(5, 8))
 	})
 	ui.Show(searching, func() { ui.SearchField(w.search).Placeholder("搜标题和内容").Label("搜索任务").Focus() })
 
@@ -155,12 +155,12 @@ func (w *workspace) taskList(project string) {
 			ui.Text(fmt.Sprintf("%s  %d", i.title, i.count)).Style(muted, s.Padding(12, 2, 4, 2))
 			return
 		}
-		w.taskRow(i, func() { w.openTask(i.id) })
+		w.taskRow(project, i, func() { w.openTask(i.id) })
 	}).EstimatedRowHeight(64).TrackScroll(w.lists[project]).Style(flex)
 }
 
-func (w *workspace) taskRow(i item, open func()) {
-	ui.Button("").Label(i.title).OnClick(open).Style(quiet, s.Width(s.Fill), s.Padding(9, 10), s.Radius(10), s.MinWidth(0)).Children(func() {
+func (w *workspace) taskRow(project string, i item, open func()) {
+	ui.Button("").Label(i.title).OnClick(open).Style(quiet, s.Width(s.Fill), s.Justify(s.Start), s.Padding(9, 10), s.Radius(10), s.MinWidth(0)).Children(func() {
 		ui.Column().Style(flex, s.Gap(3)).Children(func() {
 			ui.Row().Style(s.Gap(8), s.MinWidth(0)).Children(func() {
 				ui.Text(i.title).Style(label, flex, s.NoWrap(true))
@@ -176,15 +176,15 @@ func (w *workspace) taskRow(i item, open func()) {
 			}
 			ui.Text(line).Style(small, color, s.MaxLines(2))
 			if i.group == "review" {
-				w.smallPreview(i)
+				w.smallPreview(project, i)
 			}
 		})
 	})
 }
 
 // smallPreview is the first thing that a finished round made.
-func (w *workspace) smallPreview(i item) {
-	page := w.taskData(w.selected.Peek(), i.id)
+func (w *workspace) smallPreview(project string, i item) {
+	page := w.taskData(project, i.id)
 	ui.Show(func() bool { t := page.Get(); return t != nil && len(t.Outputs) > 0 }, func() {
 		ui.Column().Style(s.Margin(4, 0, 0, 0), s.Padding(8, 10), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(3), s.MinWidth(0)).Children(func() {
 			ui.Text(func() string {
@@ -197,6 +197,18 @@ func (w *workspace) smallPreview(i item) {
 				}
 				return outputName(t.Outputs[0])
 			}).Style(muted, s.NoWrap(true))
+			ui.Show(func() bool {
+				t := page.Get()
+				return t != nil && len(t.Outputs) > 0 && t.Outputs[0].Preview != ""
+			}, func() {
+				ui.Text(func() string {
+					t := page.Get()
+					if t == nil || len(t.Outputs) == 0 {
+						return ""
+					}
+					return t.Outputs[0].Preview
+				}).Style(mono, s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
+			})
 		})
 	})
 }
@@ -285,11 +297,16 @@ func (w *workspace) taskPage(project, id string) {
 				return t.ID
 			}
 		}
+		for _, t := range f.Threads {
+			if threadUrgent(live[t.ID]) {
+				return t.ID
+			}
+		}
 		return lastThread(f).ID
 	})
 	data := w.taskData(project, id)
 	ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-		ui.Button("‹ 任务").OnClick(w.back).Style(quiet)
+		ui.Button("‹ 任务").OnClick(w.back).Style(quiet, s.Padding(5, 8))
 		ui.Spacer()
 		for _, b := range []struct {
 			text string
@@ -299,9 +316,9 @@ func (w *workspace) taskPage(project, id string) {
 				if next := w.neighbour(id, b.step); next != "" {
 					w.openTask(next)
 				}
-			}).Style(quiet)
+			}).Style(quiet, s.Padding(5, 8))
 		}
-		ui.MenuButton("更多", func(m *ui.Menu) { w.taskMenu(m, project, id) }).Style(quiet)
+		ui.MenuButton("更多", func(m *ui.Menu) { w.taskMenu(m, project, id) }).Style(quiet, s.Padding(5, 8))
 	})
 	ui.ScrollView().Style(flex, s.Gap(14), s.MinWidth(0)).Children(func() {
 		ui.Text(func() string { return feature().Title }).Selectable().Style(heading)
@@ -412,7 +429,7 @@ func (w *workspace) assign(project, id string) {
 func (w *workspace) threadPart(project, id, thread string, data *ui.Signal[*rpc.Task]) {
 	t := threadOf(w.peek(), thread)
 	ui.Column().Style(s.Gap(4)).Children(func() {
-		ui.Text(func() string { return stateText(w.status(thread)) }).Style(small, s.FontWeight(s.Bold))
+		ui.Text(func() string { return pageStateText(w.status(thread)) }).Style(small, s.FontWeight(s.Bold))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 			ui.Text(fmt.Sprintf("#%d · %s", t.N, engineText(t))).Style(muted, flex, s.NoWrap(true))
 			ui.Button("打开对话").OnClick(func() { w.pane.Set(pane{task: id, thread: thread, talking: true}) })
@@ -524,7 +541,7 @@ func (w *workspace) outputCard(id string, o rpc.Output) {
 	if o.Kind == "binary" || o.Status == "deleted" && o.Kind != "code" {
 		b.Disabled(true)
 	}
-	b.Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(10), s.MinWidth(0)).Children(func() {
+	b.Style(s.Width(s.Fill), s.Justify(s.Start), s.Padding(10, 12), s.Radius(10), s.MinWidth(0)).Children(func() {
 		ui.Column().Style(flex, s.Gap(5)).Children(func() {
 			ui.Row().Style(s.Gap(8), s.MinWidth(0)).Children(func() {
 				ui.Text(outputName(o)).Style(small, s.FontWeight(s.Bold), flex, s.NoWrap(true))
@@ -621,7 +638,7 @@ func (w *workspace) threadView(project string, p pane) {
 		ui.Button("终端").Disabled(t.terminal).OnClick(func() { t.terminal.Set(true); t.fetchScreen() }).Style(quiet)
 	})
 	ui.Column().Style(s.Gap(2), s.MinWidth(0)).Children(func() {
-		ui.Text(func() string { return engineText(th) + " · " + stateText(w.status(p.thread)) }).Style(muted, s.NoWrap(true))
+		ui.Text(func() string { return engineText(th) + " · " + pageStateText(w.status(p.thread)) }).Style(muted, s.NoWrap(true))
 		where := "项目目录"
 		if th.Dir != "" {
 			where = th.Dir
@@ -682,7 +699,7 @@ func (w *workspace) taskCard(project, id string) {
 			return
 		}
 		ui.Column().Style(s.MaxWidth(520), s.Width(s.Fill), s.Radius(12), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface)).Children(func() {
-			w.taskRow(i, func() { w.openTask(id) })
+			w.taskRow(project, i, func() { w.openTask(id) })
 		})
 	})
 }

@@ -32,6 +32,14 @@ func stateText(v rpc.Live) string {
 	return text
 }
 
+// pageStateText omits the question when an ask card sits right below it.
+func pageStateText(v rpc.Live) string {
+	if v.State == "needs_you" {
+		return stateNames[v.State]
+	}
+	return stateText(v)
+}
+
 // status reads one thread's live view and follows it.
 func (w *workspace) status(thread string) rpc.Live { return w.live.Get()[thread] }
 
@@ -46,7 +54,11 @@ func (w *workspace) watch(cursor string) {
 	next = func(cursor string) {
 		w.call(rpc.Request{Op: "watch", Cursor: cursor}, func(res rpc.Response, err error) {
 			if err != nil || res.Cursor == "" {
-				w.ctx.After(3*time.Second, func() { next("") })
+				w.ctx.After(3*time.Second, func() {
+					if !w.closed {
+						next("")
+					}
+				})
 				return
 			}
 			w.install(res)
@@ -79,7 +91,13 @@ func (w *workspace) announce(old, now projects.State, before, after map[string]r
 			w.notify("ask:"+thread, title+" 需要你", body, func() { w.reveal(p.ID, thread) })
 		}
 		tell(p.PrimaryID, p.Name+" 的主对话")
+		if p.NextID != "" && p.NextID != p.PrimaryID {
+			tell(p.NextID, p.Name+" 的主对话")
+		}
 		for _, f := range p.Features {
+			if f.Archived {
+				continue
+			}
 			for _, t := range f.Threads {
 				if t.ID != p.PrimaryID {
 					tell(t.ID, f.Title)
@@ -139,10 +157,11 @@ func ago(now time.Time, ms int64) string {
 	return fmt.Sprintf("%d 天前", int(d.Hours()/24))
 }
 
+func threadUrgent(v rpc.Live) bool {
+	return v.State == "needs_you" || v.State == "error" || slices.ContainsFunc(v.Queue, func(m projects.Outgoing) bool { return m.State == "uncertain" })
+}
+
 // urgent reports whether a task waits for the user.
 func urgent(f projects.Feature, live map[string]rpc.Live) bool {
-	return slices.ContainsFunc(f.Threads, func(t projects.Thread) bool {
-		v := live[t.ID]
-		return v.State == "needs_you" || v.State == "error" || slices.ContainsFunc(v.Queue, func(m projects.Outgoing) bool { return m.State == "uncertain" })
-	})
+	return slices.ContainsFunc(f.Threads, func(t projects.Thread) bool { return threadUrgent(live[t.ID]) })
 }

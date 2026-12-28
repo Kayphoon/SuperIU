@@ -43,47 +43,62 @@ func (w *workspace) mainView(project string) {
 		return
 	}
 	lead := ui.NewMemo(func() string { return w.project().PrimaryID })
-	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-		ui.Text(func() string { return w.project().Name }).Style(heading, s.NoWrap(true), s.MinWidth(0))
-		ui.Text(func() string {
-			p := w.project()
-			if p.PrimaryID == "" {
-				return ""
-			}
-			text := engineText(threadOf(p, p.PrimaryID)) + " · " + stateText(w.status(p.PrimaryID))
-			if l := p.Lead(); l != nil && l.Soft {
-				text += " · 只靠说明约束"
-			}
-			return text
-		}).Style(muted, flex, s.NoWrap(true))
-		ui.DynamicOn(lead.Get, func(id string) {
-			if id == "" {
-				return
-			}
-			t := w.talk(project, id)
-			ui.Button(func() string {
-				if t.terminal.Get() {
-					return "对话"
+	ui.Column().Style(s.Gap(4), s.MinWidth(0)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+			ui.Text(func() string { return w.project().Name }).Style(heading, flex, s.NoWrap(true))
+			ui.DynamicOn(lead.Get, func(id string) {
+				if id == "" {
+					return
 				}
-				return "终端"
-			}).OnClick(func() { t.terminal.Set(!t.terminal.Peek()); t.fetchScreen() }).Style(quiet)
-			ui.Button("换 agent").Disabled(w.locked).OnClick(func() { p := w.pick(project); p.open.Set(!p.open.Peek()) }).Style(quiet)
-		})
-		w.holdButton(project)
-		ui.Show(w.narrow, func() {
-			ui.Button(func() string {
-				n := 0
-				live := w.live.Get()
-				for _, f := range w.project().Features {
-					if groupOf(f, live) == "needs" {
-						n++
+				t := w.talk(project, id)
+				ui.Button(func() string {
+					if t.terminal.Get() {
+						return "对话"
 					}
+					return "终端"
+				}).OnClick(func() { t.terminal.Set(!t.terminal.Peek()); t.fetchScreen() }).Style(quiet, s.Padding(5, 9))
+				ui.Button("换 agent").Disabled(w.locked).OnClick(func() {
+					p := w.pick(project)
+					if !p.open.Peek() {
+						now := threadOf(w.peek(), id)
+						if now.Agent != "" {
+							p.agent.Set(now.Agent)
+						}
+						p.model.Set(now.Model)
+						p.effort.Set(now.Effort)
+					}
+					p.open.Set(!p.open.Peek())
+				}).Style(quiet, s.Padding(5, 9))
+			})
+			w.holdButton(project)
+			ui.Show(w.narrow, func() {
+				ui.Button(func() string {
+					n := 0
+					live := w.live.Get()
+					for _, f := range w.project().Features {
+						if groupOf(f, live) == "needs" {
+							n++
+						}
+					}
+					if n > 0 {
+						return "任务 ●"
+					}
+					return "任务"
+				}).OnClick(func() { w.tasksUp.Set(true) }).Style(s.Padding(5, 10))
+			})
+		})
+		ui.Show(func() bool { return lead.Get() != "" }, func() {
+			ui.Text(func() string {
+				p := w.project()
+				if p.PrimaryID == "" {
+					return ""
 				}
-				if n > 0 {
-					return "任务 ●"
+				text := engineText(threadOf(p, p.PrimaryID)) + " · " + pageStateText(w.status(p.PrimaryID))
+				if l := p.Lead(); l != nil && l.Soft {
+					text += " · 只靠说明约束"
 				}
-				return "任务"
-			}).OnClick(func() { w.tasksUp.Set(true) })
+				return text
+			}).Style(muted, s.NoWrap(true), s.MinWidth(0))
 		})
 	})
 	w.notices(project)
@@ -108,7 +123,7 @@ func (w *workspace) holdButton(project string) {
 	ui.Show(busy, func() {
 		ui.Button("全部停止").Disabled(w.locked).OnClick(func() {
 			w.write("全部停止", rpc.Request{Op: "hold", Project: project}, nil)
-		}).Style(quiet)
+		}).Style(quiet, s.Padding(5, 9))
 	})
 }
 
@@ -161,9 +176,6 @@ func (w *workspace) switcher(project string) {
 	p := w.pick(project)
 	ui.Show(p.open, func() {
 		now := threadOf(w.peek(), w.peek().PrimaryID)
-		p.agent.Set(now.Agent)
-		p.model.Set(now.Model)
-		p.effort.Set(now.Effort)
 		ui.Column().Style(s.Padding(14), s.Gap(10), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 			ui.Text("换主对话的 agent").Style(label)
 			p.fields()

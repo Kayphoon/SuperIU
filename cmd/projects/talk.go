@@ -123,11 +123,15 @@ func (t *talk) follow() {
 		v := w.status(t.thread)
 		return key{v.Size, v.Since, v.State, len(v.Queue)}
 	}, func(key, key) { t.fetch() })
-	w.ctx.Post(t.fetch)
-	// A record can be found some time after its thread began, and a terminal
-	// changes without a record.
 	var cancel func()
 	alive := true
+	w.ctx.Post(func() {
+		if alive {
+			t.fetch()
+		}
+	})
+	// A record can be found some time after its thread began, and a terminal
+	// changes without a record.
 	var tick func()
 	tick = func() {
 		cancel = w.ctx.After(3*time.Second, func() {
@@ -154,14 +158,39 @@ func (t *talk) setBubble(id string, change func(*bubble)) {
 	list := slices.Clone(t.bubbles.Peek())
 	for i := range list {
 		if list[i].id == id {
+			wasFailed := list[i].state == "failed"
+			oldHad, text := list[i].had, list[i].text
 			change(&list[i])
+			if !wasFailed && list[i].state == "failed" {
+				for j := i + 1; j < len(list); j++ {
+					if sameText(list[j].text, text) && list[j].had > oldHad {
+						list[j].had--
+					}
+				}
+			}
+			break
 		}
 	}
 	t.bubbles.Set(list)
 }
 
 func (t *talk) dropBubble(id string) {
-	t.bubbles.Set(slices.DeleteFunc(slices.Clone(t.bubbles.Peek()), func(b bubble) bool { return b.id == id }))
+	list := slices.Clone(t.bubbles.Peek())
+	for i := range list {
+		if list[i].id == id {
+			if list[i].state != "failed" {
+				oldHad, text := list[i].had, list[i].text
+				for j := i + 1; j < len(list); j++ {
+					if sameText(list[j].text, text) && list[j].had > oldHad {
+						list[j].had--
+					}
+				}
+			}
+			list = slices.Delete(list, i, i+1)
+			break
+		}
+	}
+	t.bubbles.Set(list)
 }
 
 // send shows the words at once and types them on dev. If the outcome is
@@ -203,18 +232,23 @@ var bubbleNotes = map[string]string{
 
 const longText = 3000
 
-func (t *talk) row(r row, list func() bool) {
+func (t *talk) row(r row, hold func()) {
 	w := t.w
 	fold := func(title string, body func()) {
 		open := t.opened(r.key)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Button("").Label(title).OnClick(func() { open.Set(!open.Peek()) }).Style(quiet, s.Padding(4, 8), s.Gap(6), s.MinWidth(0)).Children(func() {
+			ui.Button("").Label(title).OnClick(func() {
+				if hold != nil {
+					hold()
+				}
+				open.Set(!open.Peek())
+			}).Style(quiet, s.Justify(s.Start), s.Padding(4, 8), s.Gap(6), s.MinWidth(0)).Children(func() {
 				ui.Text(func() string {
 					if open.Get() {
 						return "▾"
 					}
 					return "▸"
-				}).Style(muted)
+				}).Style(muted, s.NoShrink(true))
 				ui.Text(title).Style(muted, s.NoWrap(true), s.MinWidth(0))
 			})
 			ui.Show(open, func() {
@@ -225,7 +259,7 @@ func (t *talk) row(r row, list func() bool) {
 	mine := func(text string, note func()) {
 		ui.Column().Style(s.Grow(1), s.Align(s.End), s.Gap(4), s.MinWidth(0)).Children(func() {
 			ui.Column().Style(s.MaxWidth(560), s.Padding(10, 14), s.Radius(14), s.Background(picked), s.MinWidth(0), s.Gap(6)).Children(func() {
-				t.long(r.key, text, func(text string) { ui.Text(text).Selectable() })
+				t.long(r.key, text, hold, func(text string) { ui.Text(text).Selectable() })
 			})
 			if note != nil {
 				note()
@@ -252,7 +286,11 @@ func (t *talk) row(r row, list func() bool) {
 			}
 		})
 	case "report":
-		fold("线程回报："+r.title, func() { ui.Text(r.text).Selectable().Style(small) })
+		title := "线程回报"
+		if r.title != "" {
+			title += "：" + r.title
+		}
+		fold(title, func() { ui.Text(r.text).Selectable().Style(small) })
 	case "brief":
 		fold("自动附上的说明，里面有项目指令和记忆", func() { ui.Text(r.text).Selectable().Style(small) })
 	case "earlier":
@@ -324,12 +362,17 @@ func (t *talk) restore(text string) {
 }
 
 // long shows the start of a very long text until the user asks for the rest.
-func (t *talk) long(key, text string, show func(string)) {
+func (t *talk) long(key, text string, hold func(), show func(string)) {
 	if r := []rune(text); len(r) > longText {
 		open := t.opened(key + ":long")
 		ui.Show(open, func() { show(text) }, func() {
 			show(string(r[:longText]) + "…")
-			ui.Button("展开全文").OnClick(func() { open.Set(true) }).Style(quiet)
+			ui.Button("展开全文").OnClick(func() {
+				if hold != nil {
+					hold()
+				}
+				open.Set(true)
+			}).Style(quiet, s.AlignSelf(s.Start))
 		})
 		return
 	}
@@ -380,8 +423,13 @@ func (t *talk) history(rows func() []row, empty string) {
 			})
 		})
 		var shown *ui.ListElement[row, string]
+		hold := func() {
+			if shown != nil {
+				shown.HoldPlace()
+			}
+		}
 		shown = ui.List(list, func(r row) string { return r.key }, func(r row, _ ui.ListRow) {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 4), s.MinWidth(0)).Children(func() { t.row(r, nil) })
+			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 4), s.MinWidth(0)).Children(func() { t.row(r, hold) })
 		}).FollowEnd().EstimatedRowHeight(60)
 		shown.Element.TrackScroll(t.scroll)
 		shown.Style(flex)
@@ -444,7 +492,10 @@ func (t *talk) composer(hint func() string, blocked func() string, send func(str
 			if k.Key != ui.KeyEnter || k.Mods != 0 || area.Composing() {
 				return false
 			}
-			submit()
+			if text := strings.TrimSpace(k.Text()); text != "" && blocked() == "" {
+				k.SetText("")
+				send(text)
+			}
 			return true
 		})
 		area.Label("消息草稿")
@@ -470,6 +521,9 @@ func (w *workspace) whyNot(thread string) string {
 	case v.State == "ended":
 		return "这条会话已退出，先点「恢复」。"
 	case v.State == "needs_you" && v.Ask != nil && canWrite(v.Ask):
+		if c := w.choices[thread+"/"+v.Ask.ID]; c != nil && (c.sending.Get() || c.answered.Get()) {
+			return "正在送出答案…"
+		}
 		return ""
 	case v.State == "needs_you" && v.Ask != nil:
 		return "它在等你选，先回答上面的问题。"

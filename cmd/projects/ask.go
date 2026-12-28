@@ -23,14 +23,16 @@ func (w *workspace) choice(thread string, a harness.Ask) *choice {
 	key := thread + "/" + a.ID
 	c := w.choices[key]
 	if c == nil {
-		c = &choice{ui.NewSignal(-1), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal("")}
 		// Only what the agent itself recommends is preselected, and never a
 		// permission.
+		initial := -1
 		for i, o := range a.Options {
 			if o.Recommended && !a.Approval && !o.Write {
-				c.pick.Set(i)
+				initial = i
+				break
 			}
 		}
+		c = &choice{ui.NewSignal(initial), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal("")}
 		w.choices[key] = c
 	}
 	return c
@@ -38,7 +40,7 @@ func (w *workspace) choice(thread string, a harness.Ask) *choice {
 
 func (w *workspace) answer(project, thread string, a harness.Ask, pick, text string, done func(error)) {
 	c := w.choice(thread, a)
-	if c.sending.Peek() {
+	if c.sending.Peek() || c.answered.Peek() {
 		return
 	}
 	c.sending.Set(true)
@@ -50,7 +52,11 @@ func (w *workspace) answer(project, thread string, a harness.Ask, pick, text str
 		} else {
 			c.answered.Set(true)
 			// The same question may come again later.
-			w.ctx.After(answeredFor, func() { delete(w.choices, thread+"/"+a.ID) })
+			w.ctx.After(answeredFor, func() {
+				if !w.closed {
+					delete(w.choices, thread+"/"+a.ID)
+				}
+			})
 		}
 		if done != nil {
 			done(err)
@@ -80,7 +86,7 @@ func (w *workspace) askCard(project, thread string, terminal func()) {
 		ui.Column().Style(s.Padding(14), s.Gap(10), s.Radius(12), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Surface)).Label("要你定的事").Children(func() {
 			if k.by {
 				ui.Text("它在终端里等你处理，例如登录或勾选多项。").Style(label)
-				ui.PrimaryButton("打开终端").OnClick(terminal)
+				ui.PrimaryButton("打开终端").OnClick(terminal).Style(s.AlignSelf(s.Start))
 				return
 			}
 			a := *w.live.Peek()[thread].Ask
@@ -106,12 +112,12 @@ func (w *workspace) askCard(project, thread string, terminal func()) {
 					if name == "" {
 						name = fmt.Sprintf("第 %d 项", i+1)
 					}
-					ui.RadioBase(c.pick, i).Label(name).Style(s.Direction(s.Vertical), s.Padding(9, 12), s.Gap(3), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.MinWidth(0),
+					ui.RadioBase(c.pick, i).Label(name).Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Padding(9, 12), s.Gap(3), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.MinWidth(0),
 						s.Checked(s.BorderColor(s.Palette.Accent), s.Background(picked))).Children(func() {
 						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 							ui.Text(name).Style(s.MinWidth(0))
 							if o.Recommended {
-								ui.Text("推荐").Style(muted, s.TextColor(s.Palette.Accent))
+								ui.Text("推荐").Style(muted, s.TextColor(s.Palette.Accent), s.NoShrink(true))
 							}
 						})
 						if o.Detail != "" {

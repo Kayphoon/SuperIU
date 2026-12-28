@@ -51,7 +51,7 @@ func (w *workspace) layout() {
 				ui.DynamicOn(func() bool { return w.narrow() || !right() }, func(one bool) {
 					if one {
 						ui.Column().Style(flex).Children(func() {
-							ui.Show(func() bool { return right() && w.tasksUp.Get() }, w.tasks, w.middle)
+							ui.Show(func() bool { return right() && (w.tasksUp.Get() || w.pane.Get().task != "") }, w.tasks, w.middle)
 						})
 						return
 					}
@@ -198,6 +198,9 @@ func (w *workspace) back() {
 	case p.output != "" || p.talking:
 		w.pane.Set(pane{task: p.task})
 	case p.task != "":
+		if w.ctx.Size().Peek().Width < narrowAt {
+			w.tasksUp.Set(true)
+		}
 		w.pane.Set(pane{})
 	case w.tasksUp.Peek():
 		w.tasksUp.Set(false)
