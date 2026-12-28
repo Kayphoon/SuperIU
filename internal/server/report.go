@@ -11,10 +11,7 @@ import (
 
 const (
 	maxLoops = 10   // reports in a row before the user is asked
-	stopMS   = 8000 // a stopped thread may still look busy this long
-	// An agent without a readable record that stays idle this long after a
-	// message has nothing more to say.
-	quietTurnMS = 30000
+	stopMS   = 8000 // allow a normal result to arrive after a stop
 )
 
 // news is what one look at a thread means for the project.
@@ -22,24 +19,26 @@ type news struct {
 	prev, state, reply, session string
 	// since is when this state began, turnEnd when the last turn is known to
 	// have ended. A bare "idle" says nothing about a turn.
-	since, turnEnd int64
-	settling       bool
+	since, turnEnd        int64
+	settling, interrupted bool
 }
 
 func newsOf(prev string, v rpc.Live, o harness.Observation, r record) news {
-	return news{prev: prev, state: v.State, reply: o.Turn.Reply, session: o.Session, since: v.Since, turnEnd: r.turnEnd, settling: r.settling}
+	return news{prev: prev, state: v.State, reply: o.Turn.Reply, session: o.Session, since: v.Since, turnEnd: r.turnEnd, settling: r.settling, interrupted: o.Turn.State == "interrupted" && v.State == "idle"}
 }
 
 // over tells whether the turn that t is busy with has ended. Right after a
 // message was typed, the thread still shows the end of the turn before.
-func (n news) over(t *projects.Thread, now int64) bool {
-	switch {
-	case n.state == "ended" || n.turnEnd >= t.BusyAt && n.turnEnd != 0:
+func (n news) over(t *projects.Thread) bool {
+	return n.state == "ended" || n.turnEnd >= t.BusyAt && n.turnEnd != 0
+}
+
+// A stop request alone says nothing about how the turn actually ended.
+func (n news) stopped(t *projects.Thread, now int64) bool {
+	if n.interrupted && n.over(t) {
 		return true
-	case n.state == "idle" && n.turnEnd == 0:
-		return n.prev == "working" || now-max(n.since, t.BusyAt) > quietTurnMS
 	}
-	return false
+	return t.StoppedAt != 0 && t.StoppedAt >= t.BusyAt && n.state == "idle" && !n.over(t) && now-max(n.since, t.StoppedAt) >= stopMS
 }
 
 func active(state string) bool {
@@ -74,6 +73,12 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 	changed := false
 	p.EachThread(func(t *projects.Thread) {
 		n, ok := all[t.ID]
+		if ok && t.Busy && n.stopped(t, now) {
+			t.Busy, t.Said, t.StoppedAt, changed = false, nil, now, true
+			if f := p.Owner(t.ID); f != nil && !f.Archived && t.ID != p.PrimaryID && t.ID != p.NextID && f.Status != "done" {
+				f.Status, f.UpdatedAt = "doing", now
+			}
+		}
 		if ok && n.session != "" && t.Record != n.session {
 			t.Record, changed = n.session, true
 		}
@@ -107,7 +112,8 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 			}
 			switch n.state {
 			case "working":
-				if !t.Busy && !n.settling && now-t.StoppedAt > stopMS {
+				if !t.Busy && !n.settling && (t.StoppedAt == 0 || n.since > t.StoppedAt) {
+					t.StoppedAt = 0
 					t.Busy, t.BusyAt, f.UpdatedAt, changed = true, min(n.since, now), now, true
 				}
 				// After a restart of superiud, a task that the user closed
@@ -120,10 +126,10 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 					move("doing")
 				}
 			case "done", "error", "ended", "idle":
-				if !t.Busy || len(t.Queue) > 0 || !n.over(t, now) {
+				if !t.Busy || len(t.Queue) > 0 || !n.over(t) {
 					continue
 				}
-				t.Busy, f.UpdatedAt, changed = false, now, true
+				t.Busy, t.StoppedAt, f.UpdatedAt, changed = false, 0, now, true
 				if n.state == "idle" {
 					n.state = "done"
 				}
@@ -137,7 +143,7 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 			}
 		}
 		if finished && (f.Status == "doing" || f.Status == "todo") && !slices.ContainsFunc(f.Threads, func(t projects.Thread) bool {
-			return t.Busy || active(all[t.ID].state)
+			return t.Busy || t.StoppedAt != 0 || active(all[t.ID].state)
 		}) {
 			f.Status, f.UpdatedAt, changed = "review", now, true
 		}
@@ -159,7 +165,7 @@ func (s *Server) flush(p projects.Project, all map[string]news, now int64) {
 	text, brief := s.attach(p, lead, reportText(p.Reports[n-1]))
 	s.store.Change(p.ID, func(p *projects.Project) error {
 		n := len(p.Reports)
-		if n == 0 || p.Reports[n-1].ID != id || p.Reports[n-1].Sent || p.PrimaryID != lead.ID || p.Held != "" {
+		if n == 0 || p.Reports[n-1].ID != id || p.Reports[n-1].Sent || p.PrimaryID != lead.ID || p.Held != "" || p.NextID != "" {
 			return nil
 		}
 		if p.Loops >= maxLoops {
@@ -178,10 +184,22 @@ func (s *Server) flush(p projects.Project, all map[string]news, now int64) {
 }
 
 func (s *Server) stop(t projects.Thread) error {
+	when := time.Now().UnixMilli()
+	// Interrupt can block while the next sweep already sees an idle CLI.
+	if err := s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
+		if current.Busy && current.BusyAt == t.BusyAt && current.Pane == t.Pane {
+			current.StoppedAt = when
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	err := s.run.Interrupt(t.Pane)
-	if err == nil {
-		err = s.store.ChangeThread(t.ID, func(t *projects.Thread) error {
-			t.Busy, t.StoppedAt = false, time.Now().UnixMilli()
+	if err != nil {
+		s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
+			if current.Busy && current.StoppedAt == when {
+				current.StoppedAt = t.StoppedAt
+			}
 			return nil
 		})
 	}

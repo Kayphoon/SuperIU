@@ -62,12 +62,15 @@ func (s *Server) task(p projects.Project, q rpc.Request) rpc.Response {
 	out := rpc.Task{Summary: summary(f.Notes)}
 	seen := map[string]bool{}
 	for _, t := range slices.Backward(f.Threads) {
-		reply := s.view(t.ID).Reply
-		if page, err := s.run.Messages(folder(p, t), t.Agent, t.Pane, t.Record, ""); err == nil {
-			for _, m := range slices.Backward(page.Messages) {
-				if m.Role == "assistant" {
-					reply = m.Text
-					break
+		var reply string
+		if t.StoppedAt == 0 {
+			reply = s.view(t.ID).Reply
+			if page, err := s.run.Messages(folder(p, t), t.Agent, t.Pane, t.Record, ""); err == nil {
+				for _, m := range slices.Backward(page.Messages) {
+					if m.Role == "assistant" {
+						reply = m.Text
+						break
+					}
 				}
 			}
 		}

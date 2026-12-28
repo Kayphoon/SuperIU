@@ -13,7 +13,7 @@ import (
 // Turn is what the end of a session record says about the current turn.
 // State is empty when the record says nothing of one.
 type Turn struct {
-	State string // working, done, error
+	State string // working, done, interrupted, error
 	// Pending: a tool was called and its result has not come.
 	Pending bool
 	// Asks: the pending call is a question for the user.
@@ -96,6 +96,9 @@ func readTurn(agent string, rows []object) Turn {
 	case "agy":
 		t = agyTurn(rows)
 	}
+	if t.State == "interrupted" {
+		return t // The text above the interruption can be an unfinished answer.
+	}
 	for i := len(rows) - 1; i >= 0 && (t.Step == "" || t.Reply == ""); i-- {
 		step, reply := said(agent, rows[i])
 		if t.Step == "" {
@@ -109,6 +112,7 @@ func readTurn(agent string, rows []object) Turn {
 }
 
 func claudeTurn(rows []object) Turn {
+	var summary Turn
 	for i := len(rows) - 1; i >= 0; i-- {
 		row := rows[i]
 		if row["isSidechain"] == true {
@@ -120,12 +124,18 @@ func claudeTurn(rows []object) Turn {
 		case "system":
 			switch row.str("subtype") {
 			case "turn_duration", "stop_hook_summary":
-				return Turn{State: "done", At: at}
+				// A summary can follow a user interruption in the same turn.
+				if summary.State == "" {
+					summary = Turn{State: "done", At: at}
+				}
 			}
 		case "user":
 			text := joinText(msg["content"])
 			if strings.HasPrefix(text, "[Request interrupted by user") {
-				return Turn{State: "done", At: at}
+				return Turn{State: "interrupted", At: at}
+			}
+			if summary.State != "" {
+				return summary
 			}
 			// Local commands and compaction summaries start no turn.
 			if row["isMeta"] == true || row["isCompactSummary"] == true || strings.HasPrefix(text, "<local-command-") || strings.HasPrefix(text, "<command-name>") || strings.HasPrefix(text, "<bash-") {
@@ -133,6 +143,9 @@ func claudeTurn(rows []object) Turn {
 			}
 			return Turn{State: "working", At: at}
 		case "assistant":
+			if summary.State != "" {
+				return summary
+			}
 			if row["isApiErrorMessage"] == true {
 				return Turn{State: "error", At: at}
 			}
@@ -149,7 +162,7 @@ func claudeTurn(rows []object) Turn {
 			return t
 		}
 	}
-	return Turn{}
+	return summary
 }
 
 func codexTurn(rows []object) Turn {
@@ -159,7 +172,9 @@ func codexTurn(rows []object) Turn {
 		switch rows[i].str("type") {
 		case "event_msg":
 			switch typ {
-			case "task_complete", "turn_aborted":
+			case "turn_aborted":
+				return Turn{State: "interrupted", At: stamp(rows[i])}
+			case "task_complete":
 				return Turn{State: "done", At: stamp(rows[i])}
 			case "task_started":
 				return Turn{State: "working", Pending: strings.HasSuffix(newest, "_call"), At: stamp(rows[i])}
@@ -193,7 +208,9 @@ func piTurn(rows []object) Turn {
 				return t
 			case "error":
 				return Turn{State: "error", At: at}
-			case "stop", "aborted", "length":
+			case "aborted":
+				return Turn{State: "interrupted", At: at}
+			case "stop", "length":
 				return Turn{State: "done", At: at}
 			}
 			return Turn{State: "working", At: at}
@@ -215,6 +232,13 @@ func agyTurn(rows []object) Turn {
 		}
 		floor = step
 		at := stamp(row)
+		// Canceling a single tool does not necessarily end the turn.
+		if row.str("type") == "PLANNER_RESPONSE" || row.str("type") == "ERROR_MESSAGE" {
+			switch row.str("status") {
+			case "CANCELED", "INTERRUPTED":
+				return Turn{State: "interrupted", At: at}
+			}
+		}
 		switch row.str("type") {
 		case "GENERIC":
 			results++

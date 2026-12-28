@@ -75,11 +75,11 @@ func (s *Server) launch(p projects.Project, n projects.NewThread, as role) (proj
 			name = "project"
 		}
 		tree, err = worktree.Add(p.Root, filepath.Join(s.Dir, "worktrees", name+"-"+strings.ToLower(p.ID[:min(6, len(p.ID))])), t.N, title(n, p))
-		if errors.Is(err, worktree.ErrNoRepository) {
-			err = nil // Work in the project folder, as before.
-		}
 		if err != nil {
 			s.store.DropThread(p.ID, t.ID)
+			if errors.Is(err, worktree.ErrNoRepository) {
+				return projects.Thread{}, err
+			}
 			return projects.Thread{}, errors.New("worktree failed")
 		}
 		t.Dir, t.Branch, t.Base = tree.Dir, tree.Branch, tree.Base
@@ -154,13 +154,27 @@ func (s *Server) switchLead(p projects.Project, q rpc.Request) (string, error) {
 		return "", errors.New("switch already under way")
 	}
 	if old, ok := p.Thread(p.PrimaryID); ok {
-		if v := s.view(old.ID); v.State == "working" || len(old.Queue) > 0 {
+		for _, m := range old.Queue {
+			if m.State != "queued" || p.Report(m.ID) == nil {
+				return "", errors.New("main chat is busy")
+			}
+		}
+		if v := s.view(old.ID); v.State == "working" {
 			return "", errors.New("main chat is busy")
 		}
 		// The same Claude session can go on with another model.
 		if q.Thread == "" && !q.ReadOnly && q.Agent == "claude" && old.Agent == "claude" && p.Owner(old.ID) == nil && old.Record != "" && (q.Model != old.Model || q.Effort != old.Effort) {
 			return old.ID, s.revive(p, old, q)
 		}
+	}
+	// Don't let a queued report leave for the old terminal while Start
+	// is still obtaining the new one and NextID is not on disk yet.
+	if p.PrimaryID != "" {
+		lock := s.live.thread(p.PrimaryID)
+		if !lock.TryLock() {
+			return "", errors.New("main chat is busy")
+		}
+		defer lock.Unlock()
 	}
 	if q.Thread != "" { // Back to a session that led before.
 		t, ok := p.Thread(q.Thread)
@@ -344,8 +358,6 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 		where := "项目目录，只读"
 		if t.Branch != "" {
 			where = "分支 " + t.Branch
-		} else if !t.ReadOnly {
-			where = "项目目录，因为这里没有可用的 git 提交"
 		}
 		return done(fmt.Sprintf("#%d 已开工：%s（%s，%s）。停下后会发回报给你，不用等。", t.N, strings.TrimSpace(q.Title), engine(t), where))
 	case "send":
@@ -431,6 +443,8 @@ func explain(err error, p projects.Project, title string) string {
 		return "这条线程正在等用户决定，由用户在任务页回答"
 	case "thread ended":
 		return "这条线程已退出，要用户在任务页点恢复"
+	case worktree.ErrNoRepository.Error():
+		return "没有可用的 Git 提交，无法创建独立的 worktree。只查不改时可以用 --read-only"
 	case "worktree failed":
 		return "没能建 worktree，请用户看看 dev 上的仓库"
 	case errStart.Error():

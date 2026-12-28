@@ -36,9 +36,8 @@ func (s *Server) once(q rpc.Request) rpc.Response {
 	// A retry that is unknown here never arrived, unless superiud restarted
 	// since. New threads and tasks are also known on disk.
 	if q.Retry && !s.live.sameRun(q.Cursor) {
-		switch q.Op {
-		case "start", "addFeature", "lead":
-		default:
+		safeLead := q.Op == "lead" && (q.Event == "start" || q.Event == "status" || q.Event == "read")
+		if q.Op != "start" && q.Op != "addFeature" && !safeLead {
 			s.calls.mu.Unlock()
 			return rpc.Response{Error: "result unknown"}
 		}

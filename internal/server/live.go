@@ -180,10 +180,10 @@ func (s *Server) sweep() {
 	}
 	state := s.store.Snapshot()
 	all := threads(state)
-	held := map[string]bool{}
+	byThread := map[string]*projects.Project{}
 	for i := range state.Projects {
 		p := &state.Projects[i]
-		p.EachThread(func(t *projects.Thread) { held[t.ID] = p.Held == "user" && t.ID != p.PrimaryID })
+		p.EachThread(func(t *projects.Thread) { byThread[t.ID] = p })
 	}
 	handles := make([]string, len(all))
 	for i, t := range all {
@@ -228,7 +228,7 @@ func (s *Server) sweep() {
 		}
 		switch view.State {
 		case "idle", "done", "working", "error":
-			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && !held[t.ID] {
+			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && canDeliver(byThread[t.ID], t, view.State) {
 				kept.delivering = true
 				deliver = append(deliver, t)
 			}
@@ -251,7 +251,7 @@ func (s *Server) sweep() {
 		s.background.Add(1)
 		go func() {
 			defer s.background.Done()
-			s.deliver(t)
+			s.deliver(byThread[t.ID].ID, t)
 		}()
 	}
 }
@@ -308,6 +308,13 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 	}
 
 	turn := o.Turn
+	// A generic stop hook or terminal "done" cannot turn an explicit
+	// interruption into a result. A later prompt belongs to a new turn.
+	if turn.State == "interrupted" && turn.At >= t.BusyAt &&
+		!(r.hook == "prompt" && r.hookAt > turn.At) && !(o.Program == "working" && o.ProgramAt > turn.At) && o.Program != "blocked" {
+		r.ready, r.turnEnd, v.Reply = true, turn.At, ""
+		return set("idle", turn.At)
+	}
 	word, at := turn.State, turn.At
 	if o.Program != "" {
 		switch o.Program {
@@ -320,7 +327,7 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 		case "idle":
 			r.ready = true
 			// Idle is said both before the first turn and after the last.
-			if word == "working" && turn.At <= o.ProgramAt {
+			if t.StoppedAt == 0 && word == "working" && turn.At <= o.ProgramAt {
 				word, at = "done", o.ProgramAt
 			}
 		}
@@ -337,6 +344,26 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 	case "stop":
 		if r.hookAt > at {
 			word, at = "done", r.hookAt
+		}
+	}
+	// After a stop the record can still end with the old start event.
+	// Only a return to idle or an empty prompt counts as a stopped CLI.
+	if t.StoppedAt != 0 && (word == "" || at < t.BusyAt || word == "working" && at <= t.StoppedAt) && o.Program != "working" {
+		if o.Program == "idle" {
+			v.Reply = ""
+			return set("idle", 0)
+		}
+		if ask, terminal := look(); ask != nil || terminal {
+			return waits()
+		}
+		lines := strings.Split(strings.TrimSpace(r.screen), "\n")
+		switch strings.TrimSpace(lines[len(lines)-1]) {
+		case ">", "❯", "›":
+			v.Reply = ""
+			return set("idle", r.stillSince)
+		}
+		if word == "" {
+			return set("unknown", 0)
 		}
 	}
 	if turn.Asks {
@@ -427,9 +454,16 @@ func (s *Server) setQueued(thread, item, state string) error {
 	})
 }
 
+func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
+	if p.Report(t.Queue[0].ID) != nil {
+		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)
+	}
+	return p.Held != "user" || t.ID == p.PrimaryID
+}
+
 // deliver types the first queued message once. Only a refusal before typing
 // puts it back. Everything else that fails waits for the user.
-func (s *Server) deliver(t projects.Thread) {
+func (s *Server) deliver(project string, t projects.Thread) {
 	m := t.Queue[0]
 	lock := s.live.thread(t.ID)
 	lock.Lock()
@@ -441,7 +475,25 @@ func (s *Server) deliver(t projects.Thread) {
 		s.live.mu.Unlock()
 		s.live.poke()
 	}()
-	if s.setQueued(t.ID, m.ID, "sending") != nil {
+	// The user can stop or replace the main chat between a sweep and
+	// delivery. A transferred report needs the new chat's own hand-over.
+	p := s.project(project)
+	var brief string
+	if report := p.Report(m.ID); report != nil && p.Lead() != nil && !p.Lead().Briefed && t.ID == p.PrimaryID {
+		m.Text, brief = s.attach(p, t, reportText(*report))
+	}
+	state := s.view(t.ID).State
+	if err := s.store.Change(project, func(p *projects.Project) error {
+		current, ok := p.Thread(t.ID)
+		if !ok || p.Archived || current.Pane != t.Pane || len(current.Queue) == 0 ||
+			current.Queue[0] != t.Queue[0] || !canDeliver(p, current, state) {
+			return errors.New("queue changed")
+		}
+		briefed(p, t.ID, brief)
+		return p.ChangeThread(t.ID, func(t *projects.Thread) {
+			t.Queue[0].State, t.Queue[0].Text = "sending", m.Text
+		})
+	}); err != nil {
 		return
 	}
 	began := time.Now().UnixMilli()
@@ -449,7 +501,7 @@ func (s *Server) deliver(t projects.Thread) {
 	switch {
 	case err == nil:
 		s.markSent(t.ID)
-		s.store.ChangeThread(t.ID, func(t *projects.Thread) error { t.Busy, t.BusyAt = true, began; return nil })
+		s.store.ChangeThread(t.ID, func(t *projects.Thread) error { t.Busy, t.BusyAt, t.StoppedAt = true, began, 0; return nil })
 		s.setQueued(t.ID, m.ID, "")
 	case errors.Is(err, harness.ErrNotSent):
 		s.live.mu.Lock()
@@ -536,7 +588,7 @@ func (s *Server) deliverText(p projects.Project, t projects.Thread, text string)
 	}
 	s.store.Change(p.ID, func(p *projects.Project) error {
 		briefed(p, t.ID, brief)
-		return p.ChangeThread(t.ID, func(t *projects.Thread) { t.Busy, t.BusyAt = true, began })
+		return p.ChangeThread(t.ID, func(t *projects.Thread) { t.Busy, t.BusyAt, t.StoppedAt = true, began, 0 })
 	})
 	if err != nil {
 		return rpc.Response{Error: "send failed", Delivery: "uncertain"}

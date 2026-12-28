@@ -364,3 +364,37 @@ func TestStateFileBackup(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+func TestJudgeAfterStop(t *testing.T) {
+	const stopped = 100000
+	th := projects.Thread{Busy: true, BusyAt: stopped - 5000, StoppedAt: stopped}
+	started := harness.Turn{State: "working", At: th.BusyAt, Reply: "半截回复"}
+	aborted := harness.Turn{State: "interrupted", At: stopped + 1}
+	for _, tc := range []struct {
+		name         string
+		o            harness.Observation
+		screen, want string
+		hook         string
+	}{
+		{"empty prompt", harness.Observation{}, "output\n❯ ", "idle", ""},
+		{"nothing visible", harness.Observation{}, "", "unknown", ""},
+		{"static output", harness.Observation{}, "running", "unknown", ""},
+		{"still working", harness.Observation{Program: "working", ProgramAt: th.BusyAt}, ">", "working", ""},
+		{"choice", harness.Observation{}, choice, "needs_you", ""},
+		{"no final event", harness.Observation{Program: "idle", ProgramAt: stopped + 1, Turn: started}, ">", "idle", ""},
+		{"stop hook after interrupt", harness.Observation{Turn: aborted}, ">", "idle", "stop"},
+		{"later prompt", harness.Observation{Turn: aborted}, ">", "working", "prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := record{ready: true, sent: true, hook: tc.hook, hookAt: stopped + 2}
+			screen := func() string { return tc.screen }
+			r.view = r.judge(stopped+10, th, tc.o, screen)
+			now := int64(stopped + stopMS + 100)
+			v := r.judge(now, th, tc.o, screen)
+			n := newsOf(r.view.State, v, tc.o, r)
+			if v.State != tc.want || n.stopped(&th, now) != (tc.want == "idle") || v.State == "idle" && v.Reply != "" {
+				t.Fatal(v, n)
+			}
+		})
+	}
+}

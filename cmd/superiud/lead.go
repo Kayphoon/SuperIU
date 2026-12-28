@@ -86,7 +86,9 @@ func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
 			if len(b) > 1<<20 {
 				return usage("说明太长")
 			}
-			q.Text, fromFile = strings.TrimSpace(string(b)), true
+			// A here-document contributes the newline before its end mark.
+			// Keep indentation and any blank lines that belong to the task.
+			q.Text, fromFile = strings.TrimSuffix(string(b), "\n"), true
 		}
 	}
 	need := map[string]int{"start": 2, "send": 2, "status": 0, "read": 1, "stop": 1, "remember": 1}[q.Event]

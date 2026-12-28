@@ -61,16 +61,12 @@ func (s *Server) answer(t projects.Thread, q rpc.Request) rpc.Response {
 	if err != nil || want < 0 || want >= len(ask.Options) || ask.Options[want].Write && own == "" {
 		return fail("invalid choice")
 	}
-	if steps := want - ask.Cursor; steps != 0 {
-		key := "down"
-		if steps < 0 {
-			key, steps = "up", -steps
+	for ask.Cursor != want {
+		key, next := "down", ask.Cursor+1
+		if want < ask.Cursor {
+			key, next = "up", ask.Cursor-1
 		}
-		keys := make([]string, steps)
-		for i := range keys {
-			keys[i] = key
-		}
-		if s.run.Key(t.Pane, keys...) != nil {
+		if s.run.Key(t.Pane, key) != nil {
 			return fail("answer failed")
 		}
 		deadline := time.Now().Add(answerWait)
@@ -78,7 +74,7 @@ func (s *Server) answer(t projects.Thread, q rpc.Request) rpc.Response {
 			if ask = read(); ask == nil {
 				return fail("question changed")
 			}
-			if ask.Cursor == want {
+			if ask.Cursor == next {
 				break
 			}
 			if time.Now().After(deadline) {

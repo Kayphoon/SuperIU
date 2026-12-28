@@ -554,3 +554,231 @@ func TestTaskPage(t *testing.T) {
 		t.Fatal(err, d.f.ended)
 	}
 }
+
+// The report is already on disk, but the next sweep has not typed it yet.
+func TestSwitchWithQueuedReport(t *testing.T) {
+	d := newDesk(t)
+	old := d.state().PrimaryID
+	if err := d.s.store.Change(d.project, func(p *projects.Project) error {
+		p.AddResult(projects.Result{Thread: "w", N: 1, Title: "查入口", State: "done", Text: "在这里"})
+		p.Reports[0].At -= mergeMS
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d.s.sweep()
+	d.s.Wait()
+	before := len(d.f.sent)
+	thread := d.s.thread(old)
+	if len(thread.Queue) != 1 || thread.Queue[0].State != "queued" {
+		t.Fatal(thread.Queue)
+	}
+
+	d.call(rpc.Request{Op: "hold"})
+	// Even a goroutine scheduled before the stop must check again.
+	d.s.deliver(d.project, thread)
+	d.s.settle()
+	if len(d.f.sent) != before {
+		t.Fatal(d.f.history())
+	}
+	d.call(rpc.Request{Op: "resume"})
+	next := d.call(rpc.Request{Op: "switchLead", Agent: "agy"}).ID
+	d.s.settle()
+	if d.state().PrimaryID != old || len(d.f.sent) != before {
+		t.Fatal(d.f.history())
+	}
+	d.show("pane-agy", idle)
+	d.s.settle()
+	d.s.settle()
+	if d.state().PrimaryID != next || len(d.s.thread(old).Queue) != 0 || len(d.s.thread(next).Queue) != 0 ||
+		len(d.f.sent) != before+1 || !strings.HasPrefix(d.f.sent[before], "pane-agy:"+reportHead+thread.Queue[0].ID) ||
+		!strings.Contains(d.last(), "在这里") || strings.Count(d.last(), briefHead) != 1 || !d.state().Leads[1].Briefed {
+		t.Fatal(d.f.history(), d.state())
+	}
+}
+
+func TestLateResultDuringHold(t *testing.T) {
+	d := newDesk(t)
+	start := rpc.Request{Event: "start", Agent: "codex", Title: "查入口", ReadOnly: true, Text: "找"}
+	if out := d.lead("pane-claude", start); out.Error != "" {
+		t.Fatal(out.Error)
+	}
+	d.show("pane-codex", idle)
+	d.show("pane-codex", working)
+	d.call(rpc.Request{Op: "hold"})
+	n := len(d.f.sent)
+	d.show("pane-codex", finished("晚到的结果"))
+	if p := d.state(); len(p.Reports) != 1 || p.Reports[0].Sent || p.Reports[0].Items[0].Text != "晚到的结果" {
+		t.Fatal(p)
+	}
+	d.later()
+	start.Title = "不该启动"
+	if out := d.lead("pane-claude", start); out.Error == "" || len(d.state().Features) != 1 || len(d.f.sent) != n {
+		t.Fatal(out, d.f.history())
+	}
+	d.call(rpc.Request{Op: "resume"})
+	d.s.settle()
+	d.s.settle()
+	if len(d.f.sent) != n+1 || !strings.Contains(d.last(), "晚到的结果") {
+		t.Fatal(d.f.history())
+	}
+}
+
+func TestIdleIsNotAResult(t *testing.T) {
+	for _, prev := range []string{"working", "idle", ""} {
+		p := projects.Project{Features: []projects.Feature{{Status: "doing", Threads: []projects.Thread{{ID: "worker", Busy: true, BusyAt: 1}}}}}
+		step(&p, map[string]news{"worker": {state: "idle", prev: prev, since: 2}}, 60000)
+		if len(p.Reports) != 0 || p.Features[0].Status != "doing" || !p.Features[0].Threads[0].Busy {
+			t.Fatal(prev, p)
+		}
+	}
+}
+
+func TestLeadRetryAfterRestart(t *testing.T) {
+	d := newDesk(t)
+	start := rpc.Request{Event: "start", Agent: "codex", ReadOnly: true, Title: "查记录", Text: "找", RequestID: "start"}
+	if out := d.lead("pane-claude", start); out.Error != "" {
+		t.Fatal(out.Error)
+	}
+	d.show("pane-codex", idle)
+	send := rpc.Request{Event: "send", Item: "1", Text: "补充", RequestID: "follow-up"}
+	if out := d.lead("pane-claude", send); out.Error != "" {
+		t.Fatal(out.Error)
+	}
+	before := d.f.history()
+	d.s = New(d.s.store, d.f.runner())
+	d.s.settle()
+	start.Retry, send.Retry = true, true
+	if out := d.lead("pane-claude", start); out.Error != "" || len(d.f.specs) != 2 {
+		t.Fatal(out, d.f.specs)
+	}
+	if out := d.lead("pane-claude", send); out.Error != "result unknown" || d.f.history() != before {
+		t.Fatal(out, d.f.history())
+	}
+}
+
+func TestCodingNeedsAWorktree(t *testing.T) {
+	d := newDesk(t)
+	id, err := d.s.store.Create("空目录", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.project = id
+	d.call(rpc.Request{Op: "start", Agent: "pi"})
+	d.show("pane-pi", idle)
+	q := rpc.Request{Event: "start", Agent: "codex", Title: "查入口", Text: "找"}
+	if out := d.lead("pane-pi", q); !strings.Contains(out.Error, "Git") || len(d.state().Features) > 0 || len(d.f.specs) != 2 {
+		t.Fatal(out, d.state())
+	}
+	q.ReadOnly = true
+	if out := d.lead("pane-pi", q); out.Error != "" || d.f.specs[2].Root != d.state().Root {
+		t.Fatal(out, d.f.specs)
+	}
+}
+
+func TestStopOutcomes(t *testing.T) {
+	for _, op := range []string{"stop", "hold"} {
+		for _, outcome := range []string{"interrupted", "finished", "no record"} {
+			t.Run(op+"/"+outcome, func(t *testing.T) {
+				d := newDesk(t)
+				id := d.call(rpc.Request{Op: "start", Agent: "codex", ReadOnly: true, Title: "查入口", Text: "找"}).ID
+				d.show("pane-codex", idle)
+				d.show("pane-codex", working)
+				before := len(d.f.whole)
+				// The final record can already exist when the user clicks,
+				// even though the last sweep still showed a busy thread.
+				result := finished("完整结果")
+				if outcome == "finished" {
+					d.f.set("pane-codex", result, ">")
+				}
+				d.call(rpc.Request{Op: op, Thread: id})
+				th := d.s.thread(id)
+				if !th.Busy || th.StoppedAt == 0 || strings.Join(d.f.keys, ",") != "interrupt pane-codex" {
+					t.Fatal(th, d.f.keys)
+				}
+				switch outcome {
+				case "interrupted":
+					d.show("pane-codex", harness.Observation{
+						Program: "done", ProgramAt: th.StoppedAt + 1,
+						Turn: harness.Turn{State: "interrupted", At: th.StoppedAt, Reply: "半截回复"},
+					})
+				case "finished":
+					d.show("pane-codex", result)
+				case "no record":
+					d.show("pane-codex", idle)
+					view := d.s.view(id)
+					deadline := max(th.StoppedAt, view.Since) + stopMS
+					for _, now := range []int64{deadline - 1, deadline} {
+						d.s.advance(d.s.store.Snapshot(), map[string]news{id: {state: view.State, since: view.Since}}, now)
+						if d.s.thread(id).Busy != (now < deadline) {
+							t.Fatal("wrong idle grace period", now, deadline, d.s.thread(id))
+						}
+					}
+				}
+				p := d.state()
+				if d.s.thread(id).Busy {
+					t.Fatal("still busy", p)
+				}
+				if outcome == "finished" {
+					if p.Features[0].Status != "review" || len(p.Reports) != 1 || len(p.Reports[0].Items) != 1 || p.Reports[0].Items[0].Text != "完整结果" {
+						t.Fatal(p)
+					}
+				} else if len(p.Reports) != 0 || p.Features[0].Status != "doing" || d.s.view(id).State != "idle" || d.s.view(id).Reply != "" {
+					t.Fatal(p, d.s.view(id))
+				}
+				mergeMS = 0
+				d.s.settle()
+				d.s.settle()
+				if op == "hold" {
+					if len(d.f.whole) != before {
+						t.Fatal("sent before resume", d.f.history())
+					}
+					d.call(rpc.Request{Op: "resume"})
+				}
+				d.s.settle()
+				d.s.settle()
+				if outcome == "finished" {
+					if len(d.f.whole) != before+1 || !strings.Contains(d.last(), "完整结果") {
+						t.Fatal(d.f.history())
+					}
+				} else if len(d.f.whole) != before || len(d.state().Reports) != 0 {
+					t.Fatal("reported an interruption", d.f.history())
+				}
+			})
+		}
+	}
+}
+
+func TestTerminalInterruption(t *testing.T) {
+	d := newDesk(t)
+	id := d.call(rpc.Request{Op: "start", Agent: "codex", ReadOnly: true, Title: "查入口", Notes: "原说明", Text: "找"}).ID
+	d.show("pane-codex", idle)
+	d.show("pane-codex", working)
+	d.f.pages["pane-codex"] = []harness.Message{{Role: "assistant", Text: "半截回复"}}
+	at := time.Now().UnixMilli()
+	d.show("pane-codex", harness.Observation{Turn: harness.Turn{State: "interrupted", At: at, Reply: "半截回复"}})
+	p := d.state()
+	if d.s.thread(id).Busy || p.Features[0].Status != "doing" || len(p.Reports) != 0 || d.s.view(id).State != "idle" || d.s.view(id).Reply != "" {
+		t.Fatal(p, d.s.view(id))
+	}
+	if out := d.call(rpc.Request{Op: "task", Feature: p.Features[0].ID}); out.Task.Summary != "原说明" {
+		t.Fatal(out.Task)
+	}
+
+	// The old interruption can still be the last record when the user
+	// sends another message.
+	for time.Now().UnixMilli() <= at {
+		time.Sleep(time.Millisecond)
+	}
+	d.call(rpc.Request{Op: "send", Thread: id, Text: "再试"})
+	d.s.settle()
+	if th := d.s.thread(id); !th.Busy || th.StoppedAt != 0 {
+		t.Fatal(th)
+	}
+	d.show("pane-codex", working)
+	d.show("pane-codex", finished("新结果"))
+	p = d.state()
+	if p.Features[0].Status != "review" || len(p.Reports) != 1 || p.Reports[0].Items[0].Text != "新结果" {
+		t.Fatal(p)
+	}
+}
