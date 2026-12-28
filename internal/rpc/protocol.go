@@ -22,6 +22,8 @@ type Request struct {
 
 	// Cursor makes watch return at once when it is not the newest.
 	Cursor string `json:",omitempty"`
+	// After asks messages for what follows the Next of an earlier answer.
+	After string `json:",omitempty"`
 	// Item names one queued message for resend and discard.
 	Item string `json:",omitempty"`
 	// Session and Event come from a CLI hook on the same machine.
@@ -42,6 +44,9 @@ type Live struct {
 	Ask      *harness.Ask        `json:",omitempty"`
 	Terminal bool                `json:",omitempty"`
 	Queue    []projects.Outgoing `json:",omitempty"`
+	Todos    []harness.Todo      `json:",omitempty"`
+	// Size grows with the session record: fetch messages again when it moves.
+	Size int64 `json:",omitempty"`
 }
 
 type Response struct {
@@ -54,6 +59,10 @@ type Response struct {
 	Protocol int             `json:",omitempty"`
 	Cursor   string          `json:",omitempty"`
 	Live     map[string]Live `json:",omitempty"`
+	// Next, Reset and More belong to Messages. See harness.Page.
+	Next  string `json:",omitempty"`
+	Reset bool   `json:",omitempty"`
+	More  bool   `json:",omitempty"`
 	// Delivery of a send: sent, queued or uncertain.
 	Delivery string `json:",omitempty"`
 }

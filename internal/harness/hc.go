@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,15 +50,7 @@ func (c hcClient) call(dst any, args ...string) error {
 func (c hcClient) callFor(limit time.Duration, dst any, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.binary, append([]string{"--json"}, args...)...)
-	cmd.WaitDelay = time.Second
-	cmd.Env = []string{"HC_SESSION=" + c.session}
-	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "HC_") {
-			cmd.Env = append(cmd.Env, v)
-		}
-	}
-	out, err := cmd.Output()
+	out, err := c.command(ctx, append([]string{"--json"}, args...)...).Output()
 	if err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -74,6 +67,54 @@ func (c hcClient) callFor(limit time.Duration, dst any, args ...string) error {
 		return fmt.Errorf("hc %s: invalid JSON", args[0])
 	}
 	return nil
+}
+
+// request asks one method of hc's JSON-RPC API through hc connect.
+func (c hcClient) request(dst any, method string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := c.command(ctx, "connect")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer func() { in.Close(); cancel(); cmd.Wait() }()
+	if _, err := fmt.Fprintf(in, `{"jsonrpc":"2.0","id":1,"method":%q,"params":{}}`+"\n", method); err != nil {
+		return fmt.Errorf("hc %s: %w", method, err)
+	}
+	var reply struct {
+		ID     int
+		Result json.RawMessage
+	}
+	dec := json.NewDecoder(io.LimitReader(out, 64<<20))
+	for reply.ID != 1 {
+		if err := dec.Decode(&reply); err != nil {
+			return fmt.Errorf("hc %s: %w", method, err)
+		}
+	}
+	if reply.Result == nil || json.Unmarshal(reply.Result, dst) != nil {
+		return fmt.Errorf("hc %s: invalid reply", method)
+	}
+	return nil
+}
+
+func (c hcClient) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, c.binary, args...)
+	cmd.WaitDelay = time.Second
+	cmd.Env = []string{"HC_SESSION=" + c.session}
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "HC_") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	return cmd
 }
 
 type hcHandle struct {
@@ -208,6 +249,13 @@ type Spec struct {
 
 var hookCommand string
 
+func newUUID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	id[6], id[8] = id[6]&15|64, id[8]&63|128
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+}
+
 // SetHookCommand sets the shell command that Claude's session hooks run.
 func SetHookCommand(command string) { hookCommand = command }
 
@@ -236,12 +284,16 @@ func HCStart(spec Spec) (string, error) {
 	switch agent {
 	case "codex":
 		h.Argv = append(h.Argv, "--no-daemon")
+	case "pi":
+		// Older versions of Pi would refuse to start. They keep the terminal view.
+		if hasFlag(path, "--session-id") {
+			h.Record = newUUID()
+			h.Argv = append(h.Argv, "--session-id", h.Record)
+		}
 	case "claude":
-		var id [16]byte
-		rand.Read(id[:])
-		id[6], id[8] = id[6]&15|64, id[8]&63|128
-		h.Record = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
-		h.Argv = append(h.Argv, "--session-id", h.Record)
+		h.Record = newUUID()
+		// Newer models get no checklist tools unless one of them is named here.
+		h.Argv = append(h.Argv, "--session-id", h.Record, "--allowedTools", "TaskCreate,TaskGet,TaskList,TaskUpdate")
 		if hookCommand != "" {
 			h.Argv = append(h.Argv, "--settings", HookSettings(hookCommand))
 		}
@@ -348,6 +400,8 @@ type Observation struct {
 	// Turn comes from the session record. Size is the record's length.
 	Turn Turn
 	Size int64
+	// Todos is the agent's own checklist. Nothing is made up without one.
+	Todos []Todo
 }
 
 // HCObserve looks at every handle with two hc calls in total. An error means
@@ -362,7 +416,8 @@ func HCObserve(handles []string) ([]Observation, error) {
 		return nil, err
 	}
 	var list struct{ Terminals []hcTerminal }
-	if err := c.call(&list, "ls"); err != nil {
+	// hc ls prints a short form without the identity fields.
+	if err := c.request(&list, "terminal.list"); err != nil {
 		return nil, err
 	}
 	live := make(map[string]hcTerminal, len(list.Terminals))
@@ -394,10 +449,11 @@ func HCObserve(handles []string) ([]Observation, error) {
 			}
 		}
 		out[i].Session = h.Record
-		if file, _, err := h.recordFile(); err == nil {
-			if turn, size, err := fileTurn(h.Agent, file); err == nil {
-				out[i].Turn, out[i].Size = turn, size
+		if s, err := h.record(); err == nil && !out[i].Ended {
+			if turn, size, err := fileTurn(h.Agent, s.file); err == nil {
+				out[i].Session, out[i].Turn, out[i].Size = s.id, turn, size
 			}
+			out[i].Todos = fileTodos(h.Agent, s.file)
 		}
 	}
 	return out, nil
@@ -439,24 +495,24 @@ func HCScreen(handle string) (string, error) {
 	return *r.Text, nil
 }
 
-// HCMessages never guesses by mtime or shared project directory. hc 0.1.23
-// exposes no provider session ID. Only Claude has an explicit ID bound here.
-func HCMessages(root, agent, handle string) ([]Message, error) {
+// HCMessages reads the conversation of one terminal, or only what follows the
+// mark in after. It returns errRecord rather than guess which session is shown.
+func HCMessages(root, agent, handle, after string) (Page, error) {
 	_, h, err := hcCheck(handle)
 	path, pathErr := filepath.EvalSymlinks(root)
-	if err != nil || pathErr != nil || path != h.Root || agent != h.Agent || h.Record == "" {
-		return nil, errRecord
+	if err != nil || pathErr != nil || path != h.Root || agent != h.Agent {
+		return Page{}, errRecord
 	}
-	messages, err := h.readMessages()
+	s, err := h.record()
 	if err != nil {
-		return nil, errRecord
+		return Page{}, errRecord
+	}
+	page, err := readPage(h.Agent, s, after)
+	if err != nil {
+		return Page{}, errRecord
 	}
 	if _, _, err := hcCheck(handle); err != nil {
-		return nil, errRecord
+		return Page{}, errRecord
 	}
-	return messages, nil
-}
-
-func (h hcHandle) readMessages() ([]Message, error) {
-	return readRecord(handle{Root: h.Root, Agent: h.Agent}, reference{Kind: "id", Value: h.Record})
+	return page, nil
 }

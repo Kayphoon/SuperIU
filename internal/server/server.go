@@ -25,7 +25,7 @@ type Runner struct {
 	Send     func(handle, text string) error
 	Key      func(handle, key string) error
 	Screen   func(handle string) (string, error)
-	Messages func(root, agent, handle string) ([]harness.Message, error)
+	Messages func(root, agent, handle, after string) (harness.Page, error)
 	// Observe looks at many threads at once. Session is the provider's ID.
 	Observe func(handles []string) ([]harness.Observation, error)
 	Session func(handle string) string
@@ -257,10 +257,11 @@ func (s *Server) execute(p projects.Project, t projects.Thread, q rpc.Request) r
 	case "screen":
 		out.Text, err = s.run.Screen(t.Pane)
 	case "messages":
-		out.Messages, err = s.run.Messages(p.Root, t.Agent, t.Pane)
+		page, err := s.run.Messages(p.Root, t.Agent, t.Pane, q.After)
 		if err != nil {
 			return rpc.Response{Error: "no unambiguous current session record"}
 		}
+		return rpc.Response{Messages: page.Messages, Next: page.Next, Reset: page.Reset, More: page.More}
 	}
 	// Runner diagnostics and partial output can contain private handles.
 	if err != nil {

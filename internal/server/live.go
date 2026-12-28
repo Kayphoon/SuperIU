@@ -218,7 +218,7 @@ func (s *Server) sweep() {
 // hc says the program ended, the agent's own report, its session record, and
 // last the screen, which only ever shows that something waits for the user.
 func (r *record) judge(now int64, t projects.Thread, o harness.Observation, screen func() string) rpc.Live {
-	v := rpc.Live{Thread: t.ID, Step: o.Turn.Step, Reply: o.Turn.Reply, Queue: t.Queue}
+	v := rpc.Live{Thread: t.ID, Step: o.Turn.Step, Reply: o.Turn.Reply, Queue: t.Queue, Todos: o.Todos, Size: o.Size}
 	if o.Size != r.size {
 		r.size, r.sizeAt = o.Size, now
 	}

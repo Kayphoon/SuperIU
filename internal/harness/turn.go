@@ -330,7 +330,7 @@ func stepText(name string, in object) string {
 		return strings.TrimSpace("改 " + file)
 	case "apply_patch":
 		return "改文件"
-	case "bash", "shell", "exec_command", "run_command", "local_shell_call", "shell_command":
+	case "bash", "shell", "exec", "exec_command", "run_command", "local_shell_call", "shell_command":
 		return strings.TrimSpace("运行 " + clip(cmd, 60))
 	case "grep", "glob", "find", "grep_search", "find_by_name", "websearch", "web_search", "search_web":
 		return strings.TrimSpace("搜索 " + clip(in.str("pattern", "query", "Query", "Pattern"), 40))

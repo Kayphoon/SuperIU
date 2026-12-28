@@ -83,6 +83,8 @@ for line in sys.stdin:
         for group in settings['hooks'][word[1]]:
             for h in group['hooks']:
                 subprocess.run(['/bin/sh', '-c', h['command']], input=json.dumps({'hook_event_name': word[1], 'terminal': os.environ.get('HC_TERMINAL_ID')}).encode())
+    if word[:1] == ['open']:
+        kept = open(word[1])
     if line.strip() == 'exit':
         sys.exit(0)
     if line.strip() == 'switch':
@@ -177,7 +179,7 @@ for line in sys.stdin:
 				t.Fatalf("%+v", o)
 			}
 		}
-		if _, err := HCMessages(dir, agent, token); !errors.Is(err, errRecord) {
+		if _, err := HCMessages(dir, agent, token, ""); !errors.Is(err, errRecord) {
 			t.Fatal(err)
 		}
 		_, h, err := hcCheck(token)
@@ -201,9 +203,30 @@ for line in sys.stdin:
 				t.Fatal("read replacement terminal")
 			}
 		}
+		if agent == "codex" || agent == "agy" {
+			// Both keep a file of their session open. Two in one folder differ.
+			id := newUUID()
+			held := filepath.Join(dir, ".codex/sessions/2026/12/28/rollout-x-"+id+".jsonl")
+			body := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q}}`+"\n"+`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"%s"}]}}`+"\n", id, dir, agent)
+			if agent == "agy" {
+				held = filepath.Join(dir, ".gemini/antigravity-cli/presence", id+".lock")
+				fixture(t, filepath.Join(dir, ".gemini/antigravity-cli/brain", id, ".system_generated/logs/transcript.jsonl"), `{"step_index":0,"type":"PLANNER_RESPONSE","content":"agy"}`+"\n")
+				body = ""
+			}
+			fixture(t, held, body)
+			if err := HCSend(token, "open "+held); err != nil {
+				t.Fatal(err)
+			}
+			if o := observe(token, func(o Observation) bool { return o.Session == id }); o.Turn.Reply != agent {
+				t.Fatalf("%+v", o)
+			}
+			if m, err := HCMessages(dir, agent, token, ""); err != nil || len(m.Messages) != 1 || m.Messages[0].Text != agent {
+				t.Fatal(m, err)
+			}
+		}
 		if agent == "claude" {
 			file := filepath.Join(dir, ".claude/projects", claudeEscape.ReplaceAllString(dir, "-"), h.Record+".jsonl")
-			fixture(t, file, fmt.Sprintf(`{"type":"user","sessionId":%q,"cwd":%q,"message":{"role":"user","content":"hello"}}`, h.Record, dir))
+			fixture(t, file, fmt.Sprintf(`{"type":"user","sessionId":%q,"cwd":%q,"message":{"role":"user","content":"hello"}}`+"\n", h.Record, dir))
 			if o := observe(token, func(o Observation) bool { return o.Size > 0 }); o.Turn.State != "working" || o.Session != h.Record || HCSession(token) != h.Record {
 				t.Fatalf("%+v", o)
 			}
@@ -217,7 +240,7 @@ for line in sys.stdin:
 					t.Fatalf("hook did not run with HC_TERMINAL_ID: %s", b)
 				}
 			}
-			if m, err := HCMessages(dir, agent, token); err != nil || len(m) != 1 || m[0].Text != "hello" {
+			if m, err := HCMessages(dir, agent, token, ""); err != nil || len(m.Messages) != 1 || m.Messages[0].Text != "hello" {
 				t.Fatal(m, err)
 			}
 			if err := HCSend(token, "switch"); err != nil {

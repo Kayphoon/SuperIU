@@ -45,12 +45,12 @@ func TestOperations(t *testing.T) {
 		},
 		Key:    func(h, k string) error { calls = append(calls, h+":"+k); return nil },
 		Screen: func(h string) (string, error) { calls = append(calls, h); return "screen", nil },
-		Messages: func(r, a, h string) ([]harness.Message, error) {
+		Messages: func(r, a, h, _ string) (harness.Page, error) {
 			if r != root || a != "pi" || h != "secret-pi" {
 				t.Fatal(r, a, h)
 			}
 			calls = append(calls, h)
-			return nil, errors.New(h)
+			return harness.Page{}, errors.New(h)
 		},
 	})
 	rev := s.call(rpc.Request{Op: "snapshot"}).Revision

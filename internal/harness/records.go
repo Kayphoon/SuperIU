@@ -13,7 +13,15 @@ import (
 	"time"
 )
 
-type Message struct{ ID, Role, Text string }
+// Message is one part of a conversation. Role is user, assistant, thinking,
+// tool or notice. A tool call has its Kind and a short Title. Its outcome has
+// the Kind "result".
+type Message struct {
+	ID, Role, Text string
+	Kind, Title    string `json:",omitempty"`
+	At             int64  `json:",omitempty"` // ms
+	Failed         bool   `json:",omitempty"`
+}
 
 var errRecord = errors.New("no unambiguous current session record, use terminal view")
 var sessionID = regexp.MustCompile(`^[a-zA-Z0-9_-]{8,128}$`)
