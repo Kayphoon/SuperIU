@@ -41,37 +41,46 @@ func pageStateText(v rpc.Live) string {
 }
 
 // status reads one thread's live view and follows it.
-func (w *workspace) status(thread string) rpc.Live { return w.live.Get()[thread] }
+func (a *app) status(thread string) rpc.Live { return a.live.Get()[thread] }
 
-// watch keeps one request open. superiud answers it as soon as something
-// changes, so nothing is polled while all threads are quiet.
-func (w *workspace) watch(cursor string) {
-	if w.watching {
+// watch keeps one request open for the whole app. superiud answers it as soon
+// as something changes, so nothing is polled while all threads are quiet.
+func (a *app) watch(cursor string) {
+	if a.watching {
 		return
 	}
-	w.watching = true
+	a.watching = true
 	var next func(string)
 	next = func(cursor string) {
-		w.call(rpc.Request{Op: "watch", Cursor: cursor}, func(res rpc.Response, err error) {
+		a.call(rpc.Request{Op: "watch", Cursor: cursor}, func(res rpc.Response, err error) {
 			if err != nil || res.Cursor == "" {
-				w.ctx.After(3*time.Second, func() {
-					if !w.closed {
+				a.after(3*time.Second, func() {
+					if !a.closed {
 						next("")
 					}
 				})
 				return
 			}
-			w.install(res)
+			a.install(res)
 			next(res.Cursor)
 		})
 	}
 	next(cursor)
 }
 
-// announce tells the user about what now waits for them, while they look at
-// something else. Nothing else makes a sound.
-func (w *workspace) announce(old, now projects.State, before, after map[string]rpc.Live) {
-	if w.notify == nil || w.ctx.WindowActive().Peek() {
+func (a *app) anyActive() bool {
+	for _, w := range a.windows {
+		if !w.closed && w.ctx != nil && w.ctx.WindowActive().Peek() {
+			return true
+		}
+	}
+	return false
+}
+
+// announce tells the user about what now waits for them, while no SuperIU
+// window is in the foreground. Nothing else makes a sound.
+func (a *app) announce(old, now projects.State, before, after map[string]rpc.Live) {
+	if a.notify == nil || a.anyActive() {
 		return
 	}
 	for _, p := range now.Projects {
@@ -88,7 +97,7 @@ func (w *workspace) announce(old, now projects.State, before, after map[string]r
 			if v.Ask != nil && v.Ask.Question != "" {
 				body = v.Ask.Question
 			}
-			w.notify("ask:"+thread, title+" 需要你", body, func() { w.reveal(p.ID, thread) })
+			a.notify("ask:"+thread, title+" 需要你", body, func() { a.reveal(p.ID, thread) })
 		}
 		tell(p.PrimaryID, p.Name+" 的主对话")
 		if p.NextID != "" && p.NextID != p.PrimaryID {
@@ -104,11 +113,11 @@ func (w *workspace) announce(old, now projects.State, before, after map[string]r
 				}
 			}
 			if o, ok := taskOf(was, f.ID); ok && f.Status == "review" && o.Status != "review" && len(f.Threads) > 0 {
-				w.notify("review:"+f.ID, f.Title+" 做完了一轮", "等你验收", func() { w.reveal(p.ID, f.Threads[len(f.Threads)-1].ID) })
+				a.notify("review:"+f.ID, f.Title+" 做完了一轮", "等你验收", func() { a.reveal(p.ID, f.Threads[len(f.Threads)-1].ID) })
 			}
 		}
 		if p.Held == "loop" && was.Held != "loop" {
-			w.notify("held:"+p.ID, p.Name+" 暂停了", "连续多次都是线程回报在推动，等你说一句", func() { w.reveal(p.ID, p.PrimaryID) })
+			a.notify("held:"+p.ID, p.Name+" 暂停了", "连续多次都是线程回报在推动，等你说一句", func() { a.reveal(p.ID, p.PrimaryID) })
 		}
 	}
 }
@@ -117,19 +126,32 @@ func sameAsk(a, b rpc.Live) bool {
 	return a.Ask == nil && b.Ask == nil || a.Ask != nil && b.Ask != nil && a.Ask.ID == b.Ask.ID
 }
 
-// reveal opens the place where a thread can be dealt with.
-func (w *workspace) reveal(project, thread string) {
-	if w.selected.Peek() != project {
-		w.selectProject(project)
-		if w.selected.Peek() != project {
-			return
+// reveal brings the task's own window to front if open; otherwise it focuses
+// (or reopens) the main window and expands the task there.
+func (a *app) reveal(project, thread string) {
+	p, ok := find(a.state.Peek(), project)
+	if !ok {
+		return
+	}
+	taskID := ""
+	if p.PrimaryID != thread {
+		if owner := p.Owner(thread); owner != nil {
+			taskID = owner.ID
+			if w := a.taskWins[project+"/"+taskID]; w != nil && !w.closed {
+				w.focus()
+				return
+			}
 		}
 	}
-	if f := w.peek(); f.PrimaryID != thread {
-		if owner := f.Owner(thread); owner != nil {
-			w.openTask(owner.ID)
-		}
+	m := a.mainWin
+	if m == nil || m.closed {
+		m = a.openMainWindow()
 	}
+	if m == nil {
+		return
+	}
+	m.focus()
+	m.reveal(project, taskID)
 }
 
 func notify(id, title, body string, open func()) {

@@ -72,7 +72,7 @@ func TestAskCardPreselectConfirmDoubleClickChanged(t *testing.T) {
 	mustClick(t, tt, "确认")
 	waitText(t, tt, "正在送出…")
 	_ = tt.Click("正在送出…")
-	tt.Frame()
+	waitCond(t, tt, "answer call recorded", func() bool { return len(s.callsOf("answer")) == 1 })
 	if got := s.callsOf("answer"); len(got) != 1 || got[0].Item != "q1" || got[0].Choice != "0" {
 		t.Fatalf("expected 1 answer call for q1 choice 0, got %+v", got)
 	}
@@ -237,7 +237,7 @@ func TestNotificationsBackgroundOnlyNoDuplicates(t *testing.T) {
 	s.push(func() {
 		s.live["lead"] = rpc.Live{Thread: "lead", State: "working", Size: 1}
 	})
-	tt.Advance(100 * time.Millisecond)
+	waitText(t, tt, "正在做")
 	if got := s.notifications(); len(got) != 0 {
 		t.Fatalf("unchanged question notified: %+v", got)
 	}
@@ -251,7 +251,7 @@ func TestNotificationsBackgroundOnlyNoDuplicates(t *testing.T) {
 	s.push(func() {
 		s.live["lead"] = rpc.Live{Thread: "lead", State: "idle", Size: 1}
 	})
-	tt.Advance(100 * time.Millisecond)
+	waitText(t, tt, "空闲")
 	if got := s.notifications(); len(got) != 1 {
 		t.Fatalf("duplicate notification for same ask: %+v", got)
 	}
@@ -267,7 +267,7 @@ func TestNotificationsBackgroundOnlyNoDuplicates(t *testing.T) {
 	s.push(func() {
 		s.live["lead"] = rpc.Live{Thread: "lead", State: "working", Size: 1}
 	})
-	tt.Advance(100 * time.Millisecond)
+	waitText(t, tt, "正在做")
 	if got := s.notifications(); len(got) != 2 {
 		t.Fatalf("duplicate review notification: %+v", got)
 	}
@@ -277,7 +277,7 @@ func TestNotificationsBackgroundOnlyNoDuplicates(t *testing.T) {
 		s.state.Projects[0].Held = "user"
 		s.version++
 	})
-	tt.Advance(100 * time.Millisecond)
+	waitText(t, tt, "已全部停止")
 	if got := s.notifications(); len(got) != 2 {
 		t.Fatalf("user hold should not notify: %+v", got)
 	}

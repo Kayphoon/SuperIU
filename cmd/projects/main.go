@@ -19,20 +19,49 @@ const appName = "SuperIU Projects"
 
 func main() {
 	mygo.App.SetName(appName)
+	a := newApp(appConfig{
+		api: rpc.NewClient(),
+		post: func(fn func()) {
+			mygo.RunOnMain(fn)
+		},
+		after: func(d time.Duration, fn func()) func() {
+			tm := time.AfterFunc(d, func() { mygo.RunOnMain(fn) })
+			return func() { tm.Stop() }
+		},
+		now:    time.Now,
+		notify: notify,
+		open:   desktopOpen,
+	})
 	mygo.App.WhenReady(func() {
-		var window *mygo.Window
-		window = mygo.NewWindow(mygo.WindowOptions{
-			Title: appName, Width: 1360, Height: 860, MinWidth: 740, MinHeight: 550,
-			Content: ui.View(func() {
-				render(rpc.NewClient(), func(id, title, body string, open func()) {
-					notify(id, title, body, func() { window.Focus(); open() })
-				})
-			}),
-		})
+		a.openMainWindow()
 	})
 	mygo.App.OnDidBecomeActive(func() { mygo.ClearNotifications() })
+	mygo.App.OnQuit(func() { a.shutdown() })
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func desktopOpen(spec windowSpec, view func(), onClosed func()) windowHandle {
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:     spec.title,
+		Width:     spec.width,
+		Height:    spec.height,
+		MinWidth:  spec.minWidth,
+		MinHeight: spec.minHeight,
+		StateKey:  spec.stateKey,
+		Content:   ui.View(view),
+	})
+	win.OnClosed(onClosed)
+	return windowHandle{
+		focus: func() {
+			if win.IsMinimized() {
+				win.Restore()
+			}
+			win.Focus()
+		},
+		close:    win.Close,
+		setTitle: win.SetTitle,
 	}
 }
 
@@ -50,8 +79,8 @@ const (
 	editTask
 )
 
-// pane is what the right column shows: the list, a task's page, one of its
-// outputs, or a thread's whole conversation.
+// pane is what the right column (or a task window) shows: the list, a task's
+// page, one of its outputs, or a thread's whole conversation.
 type pane struct {
 	task, thread, output string
 	talking              bool
@@ -65,11 +94,49 @@ func (f form) values() [4]string {
 	return [4]string{f.name.Peek(), f.notes.Peek(), f.memory.Peek(), f.dispatch.Peek()}
 }
 
-// All fields belong to the UI thread. Workers receive immutable targets and
-// submit one completion through Post, including on failure.
-type workspace struct {
-	ctx *ui.Context
-	api client
+type windowKind int
+
+const (
+	winMain windowKind = iota
+	winTaskList
+	winTask
+)
+
+type windowSpec struct {
+	kind                windowKind
+	project, task       string
+	title               string
+	width, height       int
+	minWidth, minHeight int
+	stateKey            string
+}
+
+type windowHandle struct {
+	focus    func()
+	close    func()
+	setTitle func(string)
+}
+
+type appConfig struct {
+	api    client
+	post   func(func())
+	after  func(time.Duration, func()) func()
+	now    func() time.Time
+	notify func(id, title, body string, open func())
+	open   func(spec windowSpec, view func(), onClosed func()) windowHandle
+}
+
+// app holds the live state shared by every window. All fields belong to the
+// UI thread; workers receive immutable targets and submit one completion
+// through post, including on failure.
+type app struct {
+	api    client
+	post   func(func())
+	after  func(time.Duration, func()) func()
+	now    func() time.Time
+	notify func(id, title, body string, open func())
+	open   func(spec windowSpec, view func(), onClosed func()) windowHandle
+
 	// state is replaced when dev says that it changed. The views read what
 	// they need from it, so a change elsewhere never rebuilds an open draft.
 	state    *ui.Signal[projects.State]
@@ -80,74 +147,378 @@ type workspace struct {
 	lastSeen *ui.Signal[time.Time]
 	outdated *ui.Signal[bool]
 	minute   *ui.Signal[int]
+	busy     *ui.Signal[string]
+	problem  *ui.Signal[string]
+
+	talks   map[string]*talk
+	pages   map[string]*taskCache
+	choices map[string]*choice
+
+	windows  []*window
+	mainWin  *window
+	taskWins map[string]*window
+	listWins map[string]*window
+
+	started, watching, closed bool
+	stopTick                  func()
+}
+
+// window holds view state local to one window: selection, navigation, scroll
+// positions, expanded rows, and in-progress forms.
+type window struct {
+	app                     *app
+	kind                    windowKind
+	fixedProject, fixedTask string
+	host                    windowHandle
+	ctx                     *ui.Context
 
 	selected *ui.Signal[string]
 	page     *ui.Signal[page]
 	pane     *ui.Signal[pane]
-	tasksUp  *ui.Signal[bool] // a narrow window shows the right column instead
+	tasksUp  *ui.Signal[bool] // a narrow main window shows the right column instead
 	editing  string           // the task in the form, empty for a new one
 	form     form
 	original [4]string
 	rev      int64
 	formOpen *ui.Signal[int]
+	problem  *ui.Signal[string]
 
-	busy, problem *ui.Signal[string]
-	talks         map[string]*talk
-	pages         map[string]*ui.Signal[*rpc.Task]
-	choices       map[string]*choice
-	picks         map[string]*pick
-	lists         map[string]*ui.ScrollState
-	search        *ui.Signal[string]
-	filter        *ui.Signal[string]
-	notify        func(id, title, body string, open func())
+	picks     map[string]*pick
+	lists     map[string]*ui.ScrollState
+	opened    map[string]*ui.Signal[bool]
+	terminals map[string]*ui.Signal[bool]
+	search    *ui.Signal[string]
+	filter    *ui.Signal[string]
 
-	watching, closed bool
+	closed bool
 }
 
-func render(api client, notify func(id, title, body string, open func())) {
-	c := ui.Current()
-	theme(c)
-	w := &workspace{
-		ctx: c, api: api, notify: notify,
+func newApp(cfg appConfig) *app {
+	if cfg.now == nil {
+		cfg.now = time.Now
+	}
+	return &app{
+		api: cfg.api, post: cfg.post, after: cfg.after, now: cfg.now, notify: cfg.notify, open: cfg.open,
 		state: ui.NewSignalFunc[projects.State](projects.State{}, nil), ready: ui.NewSignal(false), live: newLiveSignal(),
 		offline: ui.NewSignal(false), lastSeen: ui.NewSignal(time.Time{}), outdated: ui.NewSignal(false), minute: ui.NewSignal(0),
-		selected: ui.NewSignal(""), page: ui.NewSignal(mainChat), pane: ui.NewSignal(pane{}), tasksUp: ui.NewSignal(false),
-		form:     form{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
-		formOpen: ui.NewSignal(0),
-		busy:     ui.NewSignal(""), problem: ui.NewSignal(""), search: ui.NewSignal(""), filter: ui.NewSignal(""),
-		talks: map[string]*talk{}, pages: map[string]*ui.Signal[*rpc.Task]{}, choices: map[string]*choice{}, picks: map[string]*pick{}, lists: map[string]*ui.ScrollState{},
+		busy: ui.NewSignal(""), problem: ui.NewSignal(""),
+		talks: map[string]*talk{}, pages: map[string]*taskCache{}, choices: map[string]*choice{},
+		taskWins: map[string]*window{}, listWins: map[string]*window{},
 	}
-	ui.OnCleanup(func() { w.closed = true })
-	w.layout()
-	w.tick()
-	c.Post(w.open)
 }
 
-func (w *workspace) tick() {
-	w.ctx.After(time.Minute, func() {
-		if !w.closed {
-			w.minute.Set(w.minute.Peek() + 1)
-			w.tick()
+// render mounts a single main window inside the current view context.
+func render(api client, notify func(id, title, body string, open func())) {
+	c := ui.Current()
+	a := newApp(appConfig{
+		api:    api,
+		post:   c.Post,
+		after:  c.After,
+		now:    c.Now,
+		notify: notify,
+	})
+	w := a.newWindow(winMain, "", "")
+	a.register(w)
+	w.mount()
+	a.start()
+	ui.OnCleanup(func() { a.shutdown() })
+}
+
+func (a *app) newWindow(kind windowKind, project, task string) *window {
+	p := pane{}
+	if kind == winTask {
+		p = pane{task: task}
+	}
+	return &window{
+		app: a, kind: kind, fixedProject: project, fixedTask: task,
+		selected: ui.NewSignal(project), page: ui.NewSignal(mainChat), pane: ui.NewSignal(p), tasksUp: ui.NewSignal(false),
+		form:     form{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
+		formOpen: ui.NewSignal(0), problem: ui.NewSignal(""),
+		picks: map[string]*pick{}, lists: map[string]*ui.ScrollState{}, opened: map[string]*ui.Signal[bool]{}, terminals: map[string]*ui.Signal[bool]{},
+		search: ui.NewSignal(""), filter: ui.NewSignal(""),
+	}
+}
+
+func (a *app) register(w *window) {
+	a.windows = append(a.windows, w)
+	switch w.kind {
+	case winMain:
+		a.mainWin = w
+	case winTask:
+		a.taskWins[w.fixedProject+"/"+w.fixedTask] = w
+	case winTaskList:
+		a.listWins[w.fixedProject] = w
+	}
+}
+
+func (a *app) unregister(w *window) {
+	w.closed = true
+	a.windows = slices.DeleteFunc(a.windows, func(o *window) bool { return o == w })
+	switch w.kind {
+	case winMain:
+		if a.mainWin == w {
+			a.mainWin = nil
+		}
+	case winTask:
+		key := w.fixedProject + "/" + w.fixedTask
+		if a.taskWins[key] == w {
+			delete(a.taskWins, key)
+		}
+	case winTaskList:
+		if a.listWins[w.fixedProject] == w {
+			delete(a.listWins, w.fixedProject)
+		}
+	}
+}
+
+func (a *app) openMainWindow() *window {
+	if a.mainWin != nil && !a.mainWin.closed {
+		a.mainWin.focus()
+		return a.mainWin
+	}
+	if a.open == nil {
+		return nil
+	}
+	w := a.newWindow(winMain, "", "")
+	a.register(w)
+	if a.ready.Peek() {
+		w.reconcileMain(true)
+	}
+	spec := windowSpec{
+		kind: winMain, title: appName,
+		width: 1360, height: 860, minWidth: 740, minHeight: 550, stateKey: "main",
+	}
+	w.host = a.open(spec, w.mount, func() { a.unregister(w) })
+	a.start()
+	return w
+}
+
+func (a *app) openTaskListWindow(project string) *window {
+	if project == "" {
+		return nil
+	}
+	if w := a.listWins[project]; w != nil && !w.closed {
+		w.focus()
+		return w
+	}
+	if a.open == nil {
+		return nil
+	}
+	title := "任务"
+	if p, ok := findAny(a.state.Peek(), project); ok && p.Name != "" {
+		title = p.Name + " · 任务"
+	}
+	w := a.newWindow(winTaskList, project, "")
+	a.register(w)
+	spec := windowSpec{
+		kind: winTaskList, project: project, title: title,
+		width: 460, height: 780, minWidth: 380, minHeight: 480, stateKey: "tasks",
+	}
+	w.host = a.open(spec, w.mount, func() { a.unregister(w) })
+	a.start()
+	return w
+}
+
+func (a *app) openTaskWindow(project, id string) *window {
+	if project == "" || id == "" {
+		return nil
+	}
+	key := project + "/" + id
+	if w := a.taskWins[key]; w != nil && !w.closed {
+		w.focus()
+		return w
+	}
+	if a.open == nil {
+		return nil
+	}
+	title := appName
+	if p, ok := findAny(a.state.Peek(), project); ok {
+		if f, ok := taskOf(p, id); ok && f.Title != "" {
+			title = f.Title
+		}
+	}
+	w := a.newWindow(winTask, project, id)
+	a.register(w)
+	spec := windowSpec{
+		kind: winTask, project: project, task: id, title: title,
+		width: 560, height: 780, minWidth: 420, minHeight: 480, stateKey: "task",
+	}
+	w.host = a.open(spec, w.mount, func() { a.unregister(w) })
+	a.start()
+	return w
+}
+
+func (a *app) start() {
+	if a.started {
+		return
+	}
+	a.started = true
+	a.tick()
+	a.openSnapshot()
+}
+
+func (a *app) shutdown() {
+	a.closed = true
+	if a.stopTick != nil {
+		a.stopTick()
+		a.stopTick = nil
+	}
+}
+
+func (a *app) tick() {
+	a.stopTick = a.after(time.Minute, func() {
+		if !a.closed {
+			a.minute.Set(a.minute.Peek() + 1)
+			a.tick()
 		}
 	})
 }
 
-func (w *workspace) locked() bool { return w.busy.Get() != "" }
+func (a *app) locked() bool { return a.busy.Get() != "" }
+
+func (a *app) openSnapshot() {
+	a.call(rpc.Request{Op: "snapshot"}, func(res rpc.Response, err error) {
+		if err != nil {
+			a.problem.Set("读取 dev 的项目失败，正在重试。" + explain(err))
+			a.after(5*time.Second, func() {
+				if !a.closed && !a.ready.Peek() {
+					a.openSnapshot()
+				}
+			})
+			return
+		}
+		a.problem.Set("")
+		a.install(res)
+		a.outdated.Set(res.Protocol < rpc.Protocol)
+		if res.Protocol >= rpc.Protocol {
+			a.watch(res.Cursor)
+		}
+	})
+}
+
+// install takes a newer state. Every open window sees it; main keeps its
+// selection unless what is open has gone, while task windows stay put.
+func (a *app) install(res rpc.Response) {
+	if res.State == nil {
+		return
+	}
+	before := a.live.Peek()
+	if res.Protocol != 0 {
+		a.live.Set(res.Live)
+	}
+	first := !a.ready.Peek()
+	old := a.state.Peek()
+	if res.Revision != a.revision || first {
+		a.revision = res.Revision
+		a.state.Set(*res.State)
+	}
+	if a.mainWin != nil && !a.mainWin.closed {
+		a.mainWin.reconcileMain(first)
+	}
+	a.ready.Set(true)
+	if !first {
+		a.announce(old, *res.State, before, res.Live)
+	}
+}
+
+func (a *app) connected(err error) {
+	a.offline.Set(err != nil)
+	if err == nil {
+		a.lastSeen.Set(a.now())
+	}
+}
+
+// call runs one request on a goroutine. An answer that names an error arrives
+// with err set too.
+func (a *app) call(q rpc.Request, done func(rpc.Response, error)) {
+	go func() {
+		res, err := a.api.Call(q)
+		a.post(func() {
+			if a.closed {
+				return
+			}
+			a.connected(err)
+			if err == nil && res.Error != "" {
+				err = errors.New(res.Error)
+			}
+			done(res, err)
+		})
+	}()
+}
+
+func (w *window) mount() {
+	c := ui.Current()
+	w.ctx = c
+	theme(c)
+	ui.OnCleanup(func() {
+		w.app.unregister(w)
+	})
+	w.layout()
+}
+
+func (w *window) focus() {
+	if w.host.focus != nil {
+		w.host.focus()
+	}
+}
+
+func (w *window) close() {
+	if w.host.close != nil {
+		w.host.close()
+	}
+}
+
+func (w *window) setTitle(title string) {
+	if w.host.setTitle != nil {
+		w.host.setTitle(title)
+	}
+}
+
+func (w *window) scrollState(key string) *ui.ScrollState {
+	if w.lists[key] == nil {
+		w.lists[key] = ui.NewScrollState()
+	}
+	return w.lists[key]
+}
+
+func (w *window) isOpened(key string) *ui.Signal[bool] {
+	if w.opened[key] == nil {
+		w.opened[key] = ui.NewSignal(false)
+	}
+	return w.opened[key]
+}
+
+func (w *window) terminal(project, thread string) *ui.Signal[bool] {
+	key := project + "/" + thread
+	if w.terminals[key] == nil {
+		w.terminals[key] = ui.NewSignal(false)
+	}
+	return w.terminals[key]
+}
 
 // project follows the selected project.
-func (w *workspace) project() projects.Project {
-	p, _ := find(w.state.Get(), w.selected.Get())
+func (w *window) project() projects.Project {
+	p, _ := find(w.app.state.Get(), w.selected.Get())
 	return p
 }
 
-func (w *workspace) peek() projects.Project {
-	p, _ := find(w.state.Peek(), w.selected.Peek())
+func (w *window) peek() projects.Project {
+	p, _ := find(w.app.state.Peek(), w.selected.Peek())
 	return p
 }
 
 func find(state projects.State, id string) (projects.Project, bool) {
 	for _, p := range state.Projects {
 		if p.ID == id && !p.Archived {
+			return p, true
+		}
+	}
+	return projects.Project{}, false
+}
+
+func findAny(state projects.State, id string) (projects.Project, bool) {
+	for _, p := range state.Projects {
+		if p.ID == id {
 			return p, true
 		}
 	}
@@ -162,48 +533,14 @@ func taskOf(p projects.Project, id string) (projects.Feature, bool) {
 	return p.Features[i], true
 }
 
-func (w *workspace) open() {
-	w.call(rpc.Request{Op: "snapshot"}, func(res rpc.Response, err error) {
-		if err != nil {
-			w.problem.Set("读取 dev 的项目失败，正在重试。" + explain(err))
-			w.ctx.After(5*time.Second, func() {
-				if !w.closed && !w.ready.Peek() {
-					w.open()
-				}
-			})
-			return
-		}
-		w.problem.Set("")
-		w.install(res)
-		w.outdated.Set(res.Protocol < rpc.Protocol)
-		if res.Protocol >= rpc.Protocol {
-			w.watch(res.Cursor)
-		}
-	})
-}
-
-// install takes a newer state. It keeps the selection, and says so when what
-// is open has gone.
-func (w *workspace) install(res rpc.Response) {
-	if res.State == nil {
-		return
-	}
-	before := w.live.Peek()
-	if res.Protocol != 0 {
-		w.live.Set(res.Live)
-	}
-	first := !w.ready.Peek()
-	old := w.state.Peek()
-	if res.Revision != w.revision || first {
-		w.revision = res.Revision
-		w.state.Set(*res.State)
-	}
-	if _, ok := find(*res.State, w.selected.Peek()); !ok {
+func (w *window) reconcileMain(first bool) {
+	st := w.app.state.Peek()
+	if _, ok := find(st, w.selected.Peek()); !ok {
 		id := ""
-		if _, ok := find(*res.State, res.State.Active); ok {
-			id = res.State.Active
-		} else if i := slices.IndexFunc(res.State.Projects, func(p projects.Project) bool { return !p.Archived }); i >= 0 {
-			id = res.State.Projects[i].ID
+		if _, ok := find(st, st.Active); ok {
+			id = st.Active
+		} else if i := slices.IndexFunc(st.Projects, func(p projects.Project) bool { return !p.Archived }); i >= 0 {
+			id = st.Projects[i].ID
 		}
 		w.selected.Set(id)
 		w.pane.Set(pane{})
@@ -217,23 +554,19 @@ func (w *workspace) install(res rpc.Response) {
 	if _, ok := taskOf(w.peek(), w.pane.Peek().task); !ok && w.pane.Peek() != (pane{}) {
 		w.pane.Set(pane{})
 	}
-	w.ready.Set(true)
-	if !first {
-		w.announce(old, *res.State, before, res.Live)
-	}
 }
 
-func (w *workspace) dirty() bool { return w.page.Peek() != mainChat && w.form.values() != w.original }
+func (w *window) dirty() bool { return w.page.Peek() != mainChat && w.form.values() != w.original }
 
-func (w *workspace) resetForm(v [4]string, rev int64) {
+func (w *window) resetForm(v [4]string, rev int64) {
 	w.original, w.rev = v, rev
 	w.form = form{ui.NewSignal(v[0]), ui.NewSignal(v[1]), ui.NewSignal(v[2]), ui.NewSignal(v[3])}
 	w.formOpen.Set(w.formOpen.Peek() + 1)
 }
 
-// leave checks for an unsaved form before the middle changes.
-func (w *workspace) leave() bool {
-	if w.busy.Peek() != "" {
+// leave checks for an unsaved form before the view changes.
+func (w *window) leave() bool {
+	if w.app.busy.Peek() != "" {
 		return false
 	}
 	if w.dirty() {
@@ -243,7 +576,7 @@ func (w *workspace) leave() bool {
 	return true
 }
 
-func (w *workspace) show(p page, task string) {
+func (w *window) show(p page, task string) {
 	if !w.leave() {
 		return
 	}
@@ -264,7 +597,7 @@ func (w *workspace) show(p page, task string) {
 	w.tasksUp.Set(false)
 }
 
-func (w *workspace) selectProject(id string) {
+func (w *window) selectProject(id string) {
 	if !w.leave() {
 		return
 	}
@@ -275,43 +608,33 @@ func (w *workspace) selectProject(id string) {
 	w.tasksUp.Set(false)
 }
 
-func (w *workspace) connected(err error) {
-	w.offline.Set(err != nil)
-	if err == nil {
-		w.lastSeen.Set(w.ctx.Now())
+func (w *window) reveal(project, taskID string) {
+	if w.selected.Peek() != project {
+		w.selectProject(project)
+		if w.selected.Peek() != project {
+			return
+		}
 	}
-}
-
-// call runs one request on a goroutine. An answer that names an error arrives
-// with err set too.
-func (w *workspace) call(q rpc.Request, done func(rpc.Response, error)) {
-	go func() {
-		res, err := w.api.Call(q)
-		w.ctx.Post(func() {
-			if w.closed {
-				return
-			}
-			w.connected(err)
-			if err == nil && res.Error != "" {
-				err = errors.New(res.Error)
-			}
-			done(res, err)
-		})
-	}()
+	if taskID != "" {
+		w.openTask(taskID)
+	}
 }
 
 // write changes something on dev and shows a failure. One such change runs at
-// a time. Sending messages does not go through here.
-func (w *workspace) write(label string, q rpc.Request, done func(rpc.Response)) {
-	if w.busy.Peek() != "" {
+// a time across the app. Sending messages does not go through here.
+func (w *window) write(label string, q rpc.Request, done func(rpc.Response)) {
+	if w.app.busy.Peek() != "" {
 		return
 	}
 	w.problem.Set("")
-	w.busy.Set(label + "…")
-	w.call(q, func(res rpc.Response, err error) {
-		w.busy.Set("")
+	w.app.busy.Set(label + "…")
+	w.app.call(q, func(res rpc.Response, err error) {
+		w.app.busy.Set("")
 		if err == nil || res.State != nil {
-			w.install(res)
+			w.app.install(res)
+		}
+		if w.closed {
+			return
 		}
 		if err != nil {
 			w.problem.Set(label + "失败。" + explain(err))
@@ -325,17 +648,20 @@ func (w *workspace) write(label string, q rpc.Request, done func(rpc.Response)) 
 
 // save writes the open form. When someone else changed the same thing, the
 // draft stays, and saving again replaces their version knowingly.
-func (w *workspace) save(label string, q rpc.Request, rev func(projects.State) int64, done func(rpc.Response)) {
-	if w.busy.Peek() != "" {
+func (w *window) save(label string, q rpc.Request, rev func(projects.State) int64, done func(rpc.Response)) {
+	if w.app.busy.Peek() != "" {
 		return
 	}
 	q.Rev = w.rev
 	w.problem.Set("")
-	w.busy.Set(label + "…")
-	w.call(q, func(res rpc.Response, err error) {
-		w.busy.Set("")
+	w.app.busy.Set(label + "…")
+	w.app.call(q, func(res rpc.Response, err error) {
+		w.app.busy.Set("")
 		if res.State != nil {
-			w.install(res)
+			w.app.install(res)
+		}
+		if w.closed {
+			return
 		}
 		switch {
 		case err == nil:

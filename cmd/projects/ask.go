@@ -19,42 +19,42 @@ type choice struct {
 	problem  *ui.Signal[string]
 }
 
-func (w *workspace) choice(thread string, a harness.Ask) *choice {
-	key := thread + "/" + a.ID
-	c := w.choices[key]
+func (a *app) choice(thread string, ask harness.Ask) *choice {
+	key := thread + "/" + ask.ID
+	c := a.choices[key]
 	if c == nil {
 		// Only what the agent itself recommends is preselected, and never a
 		// permission.
 		initial := -1
-		for i, o := range a.Options {
-			if o.Recommended && !a.Approval && !o.Write {
+		for i, o := range ask.Options {
+			if o.Recommended && !ask.Approval && !o.Write {
 				initial = i
 				break
 			}
 		}
 		c = &choice{ui.NewSignal(initial), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal("")}
-		w.choices[key] = c
+		a.choices[key] = c
 	}
 	return c
 }
 
-func (w *workspace) answer(project, thread string, a harness.Ask, pick, text string, done func(error)) {
-	c := w.choice(thread, a)
+func (a *app) answer(project, thread string, ask harness.Ask, pick, text string, done func(error)) {
+	c := a.choice(thread, ask)
 	if c.sending.Peek() || c.answered.Peek() {
 		return
 	}
 	c.sending.Set(true)
 	c.problem.Set("")
-	w.call(rpc.Request{Op: "answer", Project: project, Thread: thread, Item: a.ID, Choice: pick, Text: text}, func(_ rpc.Response, err error) {
+	a.call(rpc.Request{Op: "answer", Project: project, Thread: thread, Item: ask.ID, Choice: pick, Text: text}, func(_ rpc.Response, err error) {
 		c.sending.Set(false)
 		if err != nil {
 			c.problem.Set(explain(err))
 		} else {
 			c.answered.Set(true)
 			// The same question may come again later.
-			w.ctx.After(answeredFor, func() {
-				if !w.closed {
-					delete(w.choices, thread+"/"+a.ID)
+			a.after(answeredFor, func() {
+				if !a.closed {
+					delete(a.choices, thread+"/"+ask.ID)
 				}
 			})
 		}
@@ -65,13 +65,14 @@ func (w *workspace) answer(project, thread string, a harness.Ask, pick, text str
 }
 
 // askCard shows what a thread waits for. Nothing is sent before 确认.
-func (w *workspace) askCard(project, thread string, terminal func()) {
+func (w *window) askCard(project, thread string, terminal func()) {
+	a := w.app
 	type key struct {
 		id     string
 		on, by bool
 	}
 	ui.DynamicOn(func() key {
-		v := w.status(thread)
+		v := a.status(thread)
 		if v.State != "needs_you" {
 			return key{}
 		}
@@ -89,21 +90,21 @@ func (w *workspace) askCard(project, thread string, terminal func()) {
 				ui.PrimaryButton("打开终端").OnClick(terminal).Style(s.AlignSelf(s.Start))
 				return
 			}
-			a := *w.live.Peek()[thread].Ask
-			c := w.choice(thread, a)
-			question := a.Question
+			ask := *a.live.Peek()[thread].Ask
+			c := a.choice(thread, ask)
+			question := ask.Question
 			if question == "" {
 				question = "它在等你选一项"
 			}
 			ui.Text(question).Selectable().Style(label)
-			if a.Detail != "" {
+			if ask.Detail != "" {
 				ui.ScrollView().Style(s.MaxHeight(160), s.Padding(8), s.Radius(8), s.Background(s.Palette.Background)).Children(func() {
-					ui.Text(a.Detail).Selectable().Style(mono)
+					ui.Text(ask.Detail).Selectable().Style(mono)
 				})
 			}
 			write := false
 			ui.RadioGroup(func() {
-				for i, o := range a.Options {
+				for i, o := range ask.Options {
 					if o.Write {
 						write = true
 						continue
@@ -142,8 +143,8 @@ func (w *workspace) askCard(project, thread string, terminal func()) {
 					}
 					return "确认"
 				}).Disabled(func() bool {
-					return c.pick.Get() < 0 || c.sending.Get() || c.answered.Get() || w.offline.Get()
-				}).OnClick(func() { w.answer(project, thread, a, strconv.Itoa(c.pick.Peek()), "", nil) })
+					return c.pick.Get() < 0 || c.sending.Get() || c.answered.Get() || a.offline.Get()
+				}).OnClick(func() { a.answer(project, thread, ask, strconv.Itoa(c.pick.Peek()), "", nil) })
 				ui.Button("打开终端").OnClick(terminal).Style(quiet)
 			})
 		})

@@ -26,20 +26,23 @@ type recordedNotif struct {
 }
 
 type fakeServer struct {
-	t        *testing.T
-	mu       sync.Mutex
-	state    projects.State
-	live     map[string]rpc.Live
-	messages map[string][]harness.Message
-	screens  map[string]string
-	tasks    map[string]*rpc.Task
-	outputs  map[string]rpc.Response
-	calls    []rpc.Request
-	notifs   []recordedNotif
-	version  int
-	cursor   int
-	offline  bool
-	hook     func(rpc.Request) (rpc.Response, error, bool)
+	t             *testing.T
+	mu            sync.Mutex
+	state         projects.State
+	live          map[string]rpc.Live
+	messages      map[string][]harness.Message
+	screens       map[string]string
+	tasks         map[string]*rpc.Task
+	outputs       map[string]rpc.Response
+	calls         []rpc.Request
+	notifs        []recordedNotif
+	activeWatches int
+	maxWatches    int
+	watchCalls    int
+	version       int
+	cursor        int
+	offline       bool
+	hook          func(rpc.Request) (rpc.Response, error, bool)
 
 	wake chan struct{}
 	done chan struct{}
@@ -156,17 +159,34 @@ func (s *fakeServer) recordNotif(id, title, body string, open func()) {
 	s.mu.Unlock()
 }
 
+func (s *fakeServer) watchStats() (active, maxActive, total int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeWatches, s.maxWatches, s.watchCalls
+}
+
 func (s *fakeServer) Call(q rpc.Request) (rpc.Response, error) {
 	if q.Op == "watch" {
 		s.mu.Lock()
+		s.watchCalls++
+		s.activeWatches++
+		if s.activeWatches > s.maxWatches {
+			s.maxWatches = s.activeWatches
+		}
 		off := s.offline
 		cur := fmt.Sprintf("c:%d", s.cursor)
 		if !off && q.Cursor != cur {
 			res := s.snapLocked()
+			s.activeWatches--
 			s.mu.Unlock()
 			return res, nil
 		}
 		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.activeWatches--
+			s.mu.Unlock()
+		}()
 		if off {
 			return rpc.Response{}, errors.New("无法读取 dev 的数据")
 		}
@@ -252,6 +272,28 @@ func (s *fakeServer) Call(q rpc.Request) (rpc.Response, error) {
 						s.cursor++
 					}
 				}
+			}
+		}
+		return s.snapLocked(), nil
+	case "archiveFeature":
+		for i := range s.state.Projects {
+			if s.state.Projects[i].ID == q.Project {
+				for j := range s.state.Projects[i].Features {
+					if s.state.Projects[i].Features[j].ID == q.Feature {
+						s.state.Projects[i].Features[j].Archived = q.Archived
+						s.version++
+						s.cursor++
+					}
+				}
+			}
+		}
+		return s.snapLocked(), nil
+	case "archive":
+		for i := range s.state.Projects {
+			if s.state.Projects[i].ID == q.Project {
+				s.state.Projects[i].Archived = q.Archived
+				s.version++
+				s.cursor++
 			}
 		}
 		return s.snapLocked(), nil
@@ -384,4 +426,240 @@ func saveShot(t *testing.T, tt *ui.Tester, name string) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+type testTimer struct {
+	at       time.Time
+	fn       func()
+	canceled bool
+}
+
+type testWindow struct {
+	ta         *testApp
+	spec       windowSpec
+	view       func()
+	onClosed   func()
+	title      string
+	tt         *ui.Tester
+	closed     bool
+	focusCount int
+	wantFocus  bool
+}
+
+type testApp struct {
+	t       *testing.T
+	app     *app
+	opts    ui.TesterOptions
+	now     time.Time
+	mu      sync.Mutex
+	posted  []func()
+	timers  []*testTimer
+	windows []*testWindow
+}
+
+func openTestApp(t *testing.T, s *fakeServer, opts ...ui.TesterOptions) (*testApp, *testWindow) {
+	t.Helper()
+	var opt ui.TesterOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	now := opt.Now
+	if now.IsZero() {
+		now = time.Unix(1_000_000, 0)
+	}
+	ta := &testApp{t: t, opts: opt, now: now}
+	ta.app = newApp(appConfig{
+		api:    s,
+		post:   ta.post,
+		after:  ta.after,
+		now:    func() time.Time { return ta.now },
+		notify: s.recordNotif,
+		open:   ta.open,
+	})
+	ta.app.openMainWindow()
+	main := ta.waitWindow(winMain, "", "")
+	t.Cleanup(func() {
+		ta.app.shutdown()
+		for _, w := range ta.windows {
+			if !w.closed {
+				w.closeNow()
+			}
+		}
+	})
+	return ta, main
+}
+
+func (ta *testApp) post(fn func()) {
+	ta.mu.Lock()
+	ta.posted = append(ta.posted, fn)
+	ta.mu.Unlock()
+}
+
+func (ta *testApp) takePosted() []func() {
+	ta.mu.Lock()
+	defer ta.mu.Unlock()
+	p := ta.posted
+	ta.posted = nil
+	return p
+}
+
+func (ta *testApp) after(d time.Duration, fn func()) func() {
+	tm := &testTimer{at: ta.now.Add(d), fn: fn}
+	ta.timers = append(ta.timers, tm)
+	return func() { tm.canceled = true }
+}
+
+func (ta *testApp) open(spec windowSpec, view func(), onClosed func()) windowHandle {
+	tw := &testWindow{
+		ta: ta, spec: spec, view: view, onClosed: onClosed,
+		title: spec.title, wantFocus: true,
+	}
+	ta.windows = append(ta.windows, tw)
+	ta.post(tw.mount)
+	return windowHandle{
+		focus:    tw.focus,
+		close:    func() { ta.post(tw.closeNow) },
+		setTitle: func(title string) { tw.title = title },
+	}
+}
+
+func (tw *testWindow) mount() {
+	if tw.closed || tw.tt != nil {
+		return
+	}
+	opt := tw.ta.opts
+	opt.Now = tw.ta.now
+	tw.tt = ui.NewTesterWith(tw.view, float32(tw.spec.width), float32(tw.spec.height), opt)
+	if tw.wantFocus {
+		tw.ta.setActive(tw)
+	}
+}
+
+func (tw *testWindow) focus() {
+	tw.focusCount++
+	if tw.tt == nil {
+		tw.wantFocus = true
+		return
+	}
+	tw.ta.setActive(tw)
+}
+
+func (tw *testWindow) closeNow() {
+	if tw.closed {
+		return
+	}
+	tw.closed = true
+	if tw.tt != nil {
+		checkClean(tw.ta.t, tw.tt)
+		tw.tt.Close()
+		tw.tt = nil
+	}
+	if tw.onClosed != nil {
+		tw.onClosed()
+	}
+}
+
+func (ta *testApp) setActive(target *testWindow) {
+	for _, w := range ta.windows {
+		if w.closed || w.tt == nil {
+			continue
+		}
+		w.tt.SetWindowActive(w == target)
+	}
+}
+
+func (ta *testApp) deactivateAll() {
+	ta.setActive(nil)
+}
+
+func (ta *testApp) drainPosted() {
+	for p := ta.takePosted(); len(p) > 0; p = ta.takePosted() {
+		for _, fn := range p {
+			fn()
+		}
+	}
+}
+
+func (ta *testApp) frame() {
+	ta.drainPosted()
+	ta.now = ta.now.Add(16 * time.Millisecond)
+	var keep []*testTimer
+	var due []*testTimer
+	for _, tm := range ta.timers {
+		if tm.canceled {
+			continue
+		}
+		if !tm.at.After(ta.now) {
+			due = append(due, tm)
+		} else {
+			keep = append(keep, tm)
+		}
+	}
+	ta.timers = keep
+	for _, tm := range due {
+		if !tm.canceled {
+			tm.fn()
+		}
+	}
+	for _, w := range slices.Clone(ta.windows) {
+		if !w.closed && w.tt != nil {
+			w.tt.Frame()
+		}
+	}
+	ta.drainPosted()
+}
+
+func (ta *testApp) waitCond(desc string, ok func() bool) {
+	ta.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); ta.frame() {
+		if time.Now().After(deadline) {
+			var dump []string
+			for i, w := range ta.windows {
+				if !w.closed && w.tt != nil {
+					dump = append(dump, fmt.Sprintf("win[%d](%s)=%q", i, w.title, w.tt.Texts()))
+				}
+			}
+			ta.t.Fatalf("timeout waiting for %s; %s", desc, strings.Join(dump, " | "))
+		}
+		runtime.Gosched()
+	}
+}
+
+func (ta *testApp) waitText(tw *testWindow, text string) {
+	ta.t.Helper()
+	ta.waitCond(fmt.Sprintf("window %q text %q", tw.title, text), func() bool {
+		return !tw.closed && tw.tt != nil && tw.tt.HasText(text)
+	})
+}
+
+func (ta *testApp) waitGone(tw *testWindow, text string) {
+	ta.t.Helper()
+	ta.waitCond(fmt.Sprintf("window %q gone %q", tw.title, text), func() bool {
+		return !tw.closed && tw.tt != nil && !tw.tt.HasText(text)
+	})
+}
+
+func (ta *testApp) waitWindow(kind windowKind, project, task string) *testWindow {
+	ta.t.Helper()
+	var found *testWindow
+	ta.waitCond(fmt.Sprintf("window kind=%d project=%q task=%q", kind, project, task), func() bool {
+		for _, w := range ta.windows {
+			if !w.closed && w.tt != nil && w.spec.kind == kind && w.spec.project == project && w.spec.task == task {
+				found = w
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+func (ta *testApp) openCount() int {
+	n := 0
+	for _, w := range ta.windows {
+		if !w.closed {
+			n++
+		}
+	}
+	return n
 }

@@ -255,6 +255,16 @@ func TestBetween(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("timeless record shows in last stretch", func(t *testing.T) {
+		timeless := []harness.Message{{ID: "a"}, {ID: "b"}}
+		if got := between(timeless, 200, 0); len(got) != 2 || got[0].ID != "a" || got[1].ID != "b" {
+			t.Errorf("between(timeless, 200, 0) = %+v, want [a b]", got)
+		}
+		if got := between(timeless, 0, 100); len(got) != 0 {
+			t.Errorf("between(timeless, 0, 100) = %+v, want nil", got)
+		}
+	})
 }
 
 func TestMarks(t *testing.T) {
@@ -367,6 +377,39 @@ func TestMainRows(t *testing.T) {
 		})
 		if len(rows) != 1 || rows[0].text != "hi" {
 			t.Fatalf("rows = %+v", rows)
+		}
+	})
+	t.Run("timeless records still show after switching leads", func(t *testing.T) {
+		noTime := map[string][]harness.Message{
+			"l1": {{ID: "a1", Role: "user", Text: "无时间一"}, {ID: "a2", Role: "assistant", Text: "无时间二"}},
+			"l2": {{ID: "b1", Role: "user", Text: "另一段"}},
+		}
+		// Only current resumed lead loaded: must still show its messages.
+		rows := mainRows(p, func(id string) ([]harness.Message, bool) {
+			if id == "l1" {
+				return noTime[id], true
+			}
+			return nil, false
+		})
+		var texts []string
+		for _, r := range rows {
+			if r.kind == "user" || r.kind == "assistant" {
+				texts = append(texts, r.text)
+			}
+		}
+		if !slices.Equal(texts, []string{"无时间一", "无时间二"}) {
+			t.Fatalf("resumed timeless lead texts = %v, want [无时间一 无时间二]", texts)
+		}
+		// All stretches loaded: each timeless record appears once, not duplicated.
+		all := mainRows(p, func(id string) ([]harness.Message, bool) { return noTime[id], true })
+		texts = nil
+		for _, r := range all {
+			if r.kind == "user" || r.kind == "assistant" {
+				texts = append(texts, r.text)
+			}
+		}
+		if !slices.Equal(texts, []string{"另一段", "无时间一", "无时间二"}) {
+			t.Fatalf("all timeless stretches texts = %v, want [另一段 无时间一 无时间二]", texts)
 		}
 	})
 }

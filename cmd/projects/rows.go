@@ -24,7 +24,7 @@ func (a row) equal(b row) bool {
 	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls)
 }
 
-// bubble is a message that this window sent and the record does not show yet.
+// bubble is a message that was sent and the record does not show yet.
 type bubble struct {
 	id, text string
 	state    string // sending, sent, queued, waiting, uncertain, failed
@@ -141,8 +141,15 @@ func messageRows(thread string, messages []harness.Message, marks []row) []row {
 }
 
 // between keeps the messages of one stretch of the main chat. A message
-// without a time belongs where the one before it does.
+// without a time belongs where the one before it does; a record with no
+// times at all belongs to its last stretch so switching leads never hides it.
 func between(messages []harness.Message, from, to int64) []harness.Message {
+	if !slices.ContainsFunc(messages, func(m harness.Message) bool { return m.At != 0 }) {
+		if to == 0 {
+			return messages
+		}
+		return nil
+	}
 	var out []harness.Message
 	var at int64
 	for _, m := range messages {
@@ -214,12 +221,15 @@ func mainRows(p projects.Project, messages func(thread string) ([]harness.Messag
 	}
 	for i := max(first, 0); i < len(leads); i++ {
 		l := leads[i]
-		var from, to int64
+		var from, to, msgTo int64
 		if slices.ContainsFunc(leads[:i], func(o projects.Lead) bool { return o.Thread == l.Thread }) {
 			from = l.At
 		}
 		if i+1 < len(leads) {
 			to = leads[i+1].At
+			if slices.ContainsFunc(leads[i+1:], func(o projects.Lead) bool { return o.Thread == l.Thread }) {
+				msgTo = to
+			}
 		}
 		if i > 0 {
 			t, _ := p.Thread(l.Thread)
@@ -230,7 +240,7 @@ func mainRows(p projects.Project, messages func(thread string) ([]harness.Messag
 			start = 0
 		}
 		m, _ := messages(l.Thread)
-		part := messageRows(l.Thread, between(m, from, to), marks(p, start, to))
+		part := messageRows(l.Thread, between(m, from, msgTo), marks(p, start, to))
 		if from != 0 {
 			// The same record can hold two stretches.
 			for j := range part {

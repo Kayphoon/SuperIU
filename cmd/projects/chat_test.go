@@ -229,28 +229,33 @@ func TestBubblesSettleAndDuplicateText(t *testing.T) {
 	tt.Type("重复一句")
 	tt.Key(0, ui.KeyEnter)
 	waitCond(t, tt, "two bubbles", func() bool { return countSubstring(tt.Texts(), "重复一句") == 2 })
+	waitCond(t, tt, "both sends settled", func() bool { return len(s.callsOf("send")) == 2 && !tt.HasText("发送中") })
 
 	// Record gets the first occurrence: total still 2 (1 record + 1 bubble).
 	s.push(func() {
-		s.messages["lead"] = append(s.messages["lead"], harness.Message{ID: "u1", Role: "user", Text: "重复一句", At: 20})
+		s.messages["lead"] = append(s.messages["lead"],
+			harness.Message{ID: "u1", Role: "user", Text: "重复一句", At: 20},
+			harness.Message{ID: "a1", Role: "assistant", Text: "收到第一条", At: 21},
+		)
 		s.live["lead"] = rpc.Live{Thread: "lead", State: "working", Size: 2}
 	})
-	tt.Advance(200 * time.Millisecond)
+	waitText(t, tt, "收到第一条")
 	if n := countSubstring(tt.Texts(), "重复一句"); n != 2 {
 		t.Fatalf("after 1st record msg: count = %d, want 2; texts=%q", n, tt.Texts())
 	}
 
 	// Record gets the second occurrence: both bubbles settle, total still 2.
 	s.push(func() {
-		s.messages["lead"] = append(s.messages["lead"], harness.Message{ID: "u2", Role: "user", Text: "重复一句", At: 30})
+		s.messages["lead"] = append(s.messages["lead"],
+			harness.Message{ID: "u2", Role: "user", Text: "重复一句", At: 30},
+			harness.Message{ID: "a2", Role: "assistant", Text: "收到第二条", At: 31},
+		)
 		s.live["lead"] = rpc.Live{Thread: "lead", State: "idle", Size: 3}
 	})
-	tt.Advance(200 * time.Millisecond)
+	waitText(t, tt, "收到第二条")
+	waitGone(t, tt, "发送中")
 	if n := countSubstring(tt.Texts(), "重复一句"); n != 2 {
 		t.Fatalf("after 2nd record msg: count = %d, want 2; texts=%q", n, tt.Texts())
-	}
-	if tt.HasText("发送中") {
-		t.Errorf("bubbles did not settle: %q", tt.Texts())
 	}
 
 	// Also verify two identical bubbles arriving in ONE fetch both settle (regression check).
@@ -261,14 +266,17 @@ func TestBubblesSettleAndDuplicateText(t *testing.T) {
 	tt.Type("同时到达")
 	tt.Key(0, ui.KeyEnter)
 	waitCond(t, tt, "two simultaneous bubbles", func() bool { return countSubstring(tt.Texts(), "同时到达") == 2 })
+	waitCond(t, tt, "batch sends settled", func() bool { return len(s.callsOf("send")) == 4 && !tt.HasText("发送中") })
 	s.push(func() {
 		s.messages["lead"] = append(s.messages["lead"],
 			harness.Message{ID: "u3", Role: "user", Text: "同时到达", At: 40},
 			harness.Message{ID: "u4", Role: "user", Text: "同时到达", At: 41},
+			harness.Message{ID: "a3", Role: "assistant", Text: "收到两句", At: 42},
 		)
 		s.live["lead"] = rpc.Live{Thread: "lead", State: "idle", Size: 4}
 	})
-	tt.Advance(200 * time.Millisecond)
+	waitText(t, tt, "收到两句")
+	waitGone(t, tt, "发送中")
 	if n := countSubstring(tt.Texts(), "同时到达"); n != 2 {
 		t.Errorf("after batch settle: count = %d, want 2; texts=%q", n, tt.Texts())
 	}

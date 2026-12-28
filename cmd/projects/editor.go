@@ -10,14 +10,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (w *workspace) editor() {
+func (w *window) editor() {
+	a := w.app
 	d, p, page, task := w.form, w.peek(), w.page.Peek(), w.editing
 	field := func(title, hint string, value *ui.Signal[string], height float32) {
 		ui.Text(title).Style(label)
 		if height > 0 {
-			ui.TextArea(value).Placeholder(hint).ReadOnly(w.locked).Label(title).Style(s.Height(height))
+			ui.TextArea(value).Placeholder(hint).ReadOnly(a.locked).Label(title).Style(s.Height(height))
 		} else {
-			ui.TextInput(value).Placeholder(hint).ReadOnly(w.locked).Label(title).Style(s.Height(38))
+			ui.TextInput(value).Placeholder(hint).ReadOnly(a.locked).Label(title).Style(s.Height(38))
 		}
 	}
 	// Leaving the form after a save never loses what was typed meanwhile,
@@ -90,7 +91,7 @@ func (w *workspace) editor() {
 			}
 			ui.Row().Style(s.Gap(10)).Children(func() {
 				if page == settings {
-					ui.Button("归档项目").Disabled(w.locked).OnClick(func() {
+					ui.Button("归档项目").Disabled(a.locked).OnClick(func() {
 						if w.leave() {
 							w.write("归档项目", rpc.Request{Op: "archive", Project: p.ID, Archived: true}, nil)
 						}
@@ -98,26 +99,27 @@ func (w *workspace) editor() {
 				}
 				ui.Spacer()
 				if p.ID != "" {
-					ui.Button("取消").Disabled(w.locked).OnClick(func() { w.problem.Set(""); home() })
+					ui.Button("取消").Disabled(a.locked).OnClick(func() { w.problem.Set(""); home() })
 				}
 				ui.PrimaryButton(submit).Disabled(func() bool {
-					return w.locked() || page != createProject && strings.TrimSpace(d.name.Get()) == ""
+					return a.locked() || page != createProject && strings.TrimSpace(d.name.Get()) == ""
 				}).OnClick(save)
 			})
 		})
 	})
 }
 
-func (w *workspace) picker(d form) {
+func (w *window) picker(d form) {
+	a := w.app
 	current := ui.NewSignal[*rpc.Response](nil)
 	loading := ui.NewSignal(false)
-	locked := func() bool { return loading.Get() || w.locked() }
+	locked := func() bool { return loading.Get() || a.locked() }
 	alive := true
 	ui.OnCleanup(func() { alive = false })
 	browse := func(root string) {
 		loading.Set(true)
 		w.problem.Set("")
-		w.call(rpc.Request{Op: "dirs", Root: root}, func(res rpc.Response, err error) {
+		a.call(rpc.Request{Op: "dirs", Root: root}, func(res rpc.Response, err error) {
 			loading.Set(false)
 			if !alive {
 				return
