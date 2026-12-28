@@ -462,7 +462,7 @@ func (w *window) history(t *talk, rows func() []row, empty string, centered bool
 			})
 		}).FollowEnd().EstimatedRowHeight(estChatRowH)
 		shown.Element.TrackScroll(w.scrollState("talk:" + t.project + "/" + t.thread))
-		shown.Style(flex)
+		shown.Style(flex, s.Padding(sp12, 0, 0, 0))
 		ui.Show(func() bool { return !shown.AtEnd() && len(list.Get()) > 0 }, func() {
 			ui.Button("回到最新").OnClick(shown.ScrollToEnd).Style(
 				motion(hoverTransition),

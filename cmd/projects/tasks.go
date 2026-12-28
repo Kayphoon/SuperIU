@@ -176,7 +176,7 @@ func (w *window) taskList(project string) {
 			active := func() bool { return w.filter.Get() == tab.key }
 			ui.Button(tab.title).OnClick(func() { w.filter.Set(tab.key) }).Style(
 				motion(hoverTransition),
-				s.Height(tabH), s.Padding(0, sp8), s.Radius(rad8), s.BorderWidth(0),
+				s.Height(tabH), s.Padding(0, sp12), s.Radius(radFull), s.BorderWidth(0),
 				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				s.Dynamic(func() s.Attr {
 					if active() {
