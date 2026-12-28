@@ -17,7 +17,8 @@ import (
 // The simulated main chat really runs superiud lead in its terminal, and the
 // simulated thread really keeps a Codex record open.
 const simulated = `#!/usr/bin/python3
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, time, tty
+from datetime import datetime, timezone
 from pathlib import Path
 home = Path(__file__).parents[2]
 sys.stderr = open(home / 'cli.log', 'a', buffering=1)
@@ -46,22 +47,35 @@ for line in sys.stdin:
     if line == 'late':
         while not (home / 'finish').exists():
             time.sleep(0.05)
-    if line in ('begin', 'late'):
+    if line in ('begin', 'late', 'interrupt'):
+        waiting = line == 'interrupt'
+        if waiting:
+            tty.setraw(0)
         state('working')
-        me = '018cc251-f400-7000-8000-000000000001'
+        me = '018cc251-f400-7000-8000-000000000002' if waiting else '018cc251-f400-7000-8000-000000000001'
+        reply = 'unfinished draft' if waiting else 'finished in ' + os.getcwd()
         path = home / ('.codex/sessions/2024/01/01/rollout-x-' + me + '.jsonl')
         os.makedirs(os.path.dirname(path), exist_ok=True)
         kept = open(path, 'w')
         now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
         for row in [{'type': 'session_meta', 'payload': {'id': me, 'cwd': os.getcwd()}},
                     {'type': 'event_msg', 'timestamp': now, 'payload': {'type': 'task_started'}},
-                    {'type': 'response_item', 'timestamp': now, 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'finished in ' + os.getcwd()}]}}]:
+                    {'type': 'response_item', 'timestamp': now, 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': reply}]}}]:
             kept.write(json.dumps(row) + '\n')
         kept.flush()
-        time.sleep(2)
-        kept.write(json.dumps({'type': 'event_msg', 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'payload': {'type': 'task_complete'}}) + '\n')
+        if waiting:
+            while True:
+                key = os.read(0, 1)
+                if not key:
+                    sys.exit(1)
+                if key in (b'\x1b', b'\x03'):
+                    break
+        else:
+            time.sleep(2)
+        end = 'turn_aborted' if waiting else 'task_complete'
+        kept.write(json.dumps({'type': 'event_msg', 'timestamp': datetime.now(timezone.utc).isoformat(), 'payload': {'type': end}}) + '\n')
         kept.flush()
-        state('done')
+        state('idle' if waiting else 'done')
 `
 
 type hcTest struct {
@@ -374,7 +388,16 @@ func TestHCHoldSwitch(t *testing.T) {
 		data, _ := os.ReadFile(filepath.Join(h.tmp, "codex.input"))
 		return strings.HasPrefix(string(data), "late\n") && len(live[worker].Queue) == 0 && live[old].State == "idle"
 	})
+	stopped := call(rpc.Request{Op: "start", Agent: "codex", Title: "中途停止", Text: "interrupt", ReadOnly: true}).ID
+	h.wait("partial response", func(p projects.Project, live map[string]rpc.Live) bool {
+		v := live[stopped]
+		return v.State == "working" && v.Reply == "unfinished draft" && len(v.Queue) == 0 && p.Owner(stopped).Status == "doing"
+	})
 	call(rpc.Request{Op: "hold"})
+	h.wait("terminal interruption", func(_ projects.Project, live map[string]rpc.Live) bool {
+		b, _ := os.ReadFile(filepath.Join(h.tmp, ".codex/sessions/2024/01/01/rollout-x-018cc251-f400-7000-8000-000000000002.jsonl"))
+		return strings.Contains(string(b), "turn_aborted") && live[stopped].State == "idle"
+	})
 	if err := os.WriteFile(filepath.Join(h.tmp, "finish"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +408,15 @@ func TestHCHoldSwitch(t *testing.T) {
 	p := h.wait("late result held past merge window", func(p projects.Project, _ map[string]rpc.Live) bool {
 		return len(p.Reports) > 0 && time.Since(time.UnixMilli(p.Reports[0].At)) > 9*time.Second
 	})
-	if len(p.Features) != 1 || len(p.Reports) != 1 || p.Reports[0].Sent || p.Held != "user" {
+	checkResults := func(p projects.Project) {
+		t.Helper()
+		if len(p.Features) != 2 || p.Owner(stopped).Status != "doing" || p.Owner(worker).Status != "review" ||
+			len(p.Reports) != 1 || len(p.Reports[0].Items) != 1 || p.Reports[0].Items[0].Thread != worker {
+			t.Fatal(p)
+		}
+	}
+	checkResults(p)
+	if p.Reports[0].Sent || p.Held != "user" {
 		t.Fatal(p)
 	}
 	h.crash()
@@ -396,9 +427,10 @@ func TestHCHoldSwitch(t *testing.T) {
 	next := call(rpc.Request{Op: "switchLead", Agent: "agy"}).ID
 	h.wait("replacement while paused", func(p projects.Project, _ map[string]rpc.Live) bool { return p.PrimaryID == next })
 	call(rpc.Request{Op: "resume"})
-	h.wait("report delivered to new main chat", func(p projects.Project, live map[string]rpc.Live) bool {
-		return p.Reports[0].Sent && len(live[next].Queue) == 0
+	delivered := h.wait("report delivered to new main chat", func(p projects.Project, live map[string]rpc.Live) bool {
+		return p.Reports[0].Sent && len(live[next].Queue) == 0 && live[stopped].State == "idle"
 	})
+	checkResults(delivered)
 	report := "[SuperIU 回报 " + p.Reports[0].ID
 	for _, agent := range []string{"claude", "agy"} {
 		b, err := os.ReadFile(filepath.Join(h.tmp, agent+".input"))
@@ -406,6 +438,9 @@ func TestHCHoldSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := string(b)
+		if strings.Contains(got, "unfinished draft") {
+			t.Fatal("interrupted answer was sent", got)
+		}
 		if agent == "claude" && strings.Contains(got, report) || agent == "agy" && (strings.Count(got, report) != 1 || !strings.Contains(got, "finished in "+h.root) || !strings.Contains(got, "lead start")) {
 			t.Fatal(agent, got)
 		}

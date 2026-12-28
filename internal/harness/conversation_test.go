@@ -207,6 +207,8 @@ func TestTurns(t *testing.T) {
 		{"pi", "result", `{"type":"message","message":{"role":"toolResult","content":[]}}`, "working", false, false, ""},
 		{"agy", "waiting", `{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"view_file","args":{"AbsolutePath":"/a/x.ts"}}]}`, "working", true, false, "读 x.ts"},
 		{"agy", "question", `{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"ask_question","args":{}}]}`, "working", true, true, "提问"},
+		{"agy", "tool canceled", `{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read","args":{"path":"a"}}]}` + "\n" + `{"step_index":2,"type":"GENERIC","status":"CANCELED"}`, "working", false, false, "读 a"},
+		{"agy", "error", `{"step_index":1,"type":"ERROR_MESSAGE","error":"unknown"}`, "error", false, false, ""},
 		{"agy", "end", `{"step_index":1,"type":"PLANNER_RESPONSE","content":"ok"}`, "done", false, false, ""},
 		{"agy", "rewound", `{"step_index":3,"type":"PLANNER_RESPONSE","content":"ok"}` + "\n" + `{"step_index":2,"type":"USER_INPUT","content":"again"}`, "working", false, false, ""},
 		{"claude", "nothing", `{"type":"summary"}`, "", false, false, ""},
@@ -217,6 +219,27 @@ func TestTurns(t *testing.T) {
 		if err != nil || size == 0 || turn.State != tc.state || turn.Pending != tc.pending || turn.Asks != tc.asks || turn.Step != tc.step {
 			t.Errorf("%s %s: %+v %v", tc.agent, tc.name, turn, err)
 		}
+	}
+}
+
+func TestInterruptedTurns(t *testing.T) {
+	for _, tc := range []struct{ agent, body string }{
+		{"claude", `{"type":"assistant","message":{"content":"partial"}}
+{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}
+{"type":"system","subtype":"turn_duration"}`},
+		{"codex", `{"type":"response_item","payload":{"type":"message","role":"assistant","content":"partial"}}
+{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`},
+		{"pi", `{"type":"message","message":{"role":"assistant","content":"partial","stopReason":"aborted"}}`},
+		{"agy", `{"step_index":1,"type":"PLANNER_RESPONSE","content":"partial","status":"CANCELED"}`},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "record.jsonl")
+			fixture(t, path, tc.body+"\n")
+			turn, _, err := fileTurn(tc.agent, path)
+			if err != nil || turn.State != "interrupted" || turn.At == 0 || turn.Reply != "" || turn.Step != "" || turn.Pending || turn.Asks {
+				t.Fatal(turn, err)
+			}
+		})
 	}
 }
 
