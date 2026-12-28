@@ -111,11 +111,12 @@ func render(api client, notify func(id, title, body string, open func())) {
 		ctx: c, api: api, notify: notify,
 		state: ui.NewSignalFunc[projects.State](projects.State{}, nil), ready: ui.NewSignal(false), live: newLiveSignal(),
 		offline: ui.NewSignal(false), lastSeen: ui.NewSignal(time.Time{}), outdated: ui.NewSignal(false), minute: ui.NewSignal(0),
-		selected: ui.NewSignal(""), page: ui.NewSignal(mainChat), pane: ui.NewSignal(pane{}), tasksUp: ui.NewSignal(false), formOpen: ui.NewSignal(0),
-		busy: ui.NewSignal(""), problem: ui.NewSignal(""), search: ui.NewSignal(""), filter: ui.NewSignal(""),
+		selected: ui.NewSignal(""), page: ui.NewSignal(mainChat), pane: ui.NewSignal(pane{}), tasksUp: ui.NewSignal(false),
+		form:     form{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
+		formOpen: ui.NewSignal(0),
+		busy:     ui.NewSignal(""), problem: ui.NewSignal(""), search: ui.NewSignal(""), filter: ui.NewSignal(""),
 		talks: map[string]*talk{}, pages: map[string]*ui.Signal[*rpc.Task]{}, choices: map[string]*choice{}, picks: map[string]*pick{}, lists: map[string]*ui.ScrollState{},
 	}
-	w.resetForm([4]string{}, 0)
 	ui.OnCleanup(func() { w.closed = true })
 	w.layout()
 	w.tick()

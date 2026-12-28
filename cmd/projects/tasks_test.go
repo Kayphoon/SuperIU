@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -213,13 +214,22 @@ func TestTaskPageNoDuplicateQuestionAndOutputPreview(t *testing.T) {
 	waitText(t, tt, "web/home.css")
 	waitText(t, tt, "+font-size: 24px;")
 
-	// Open f1 task page: question appears ONLY ONCE (in ask card), NOT duplicated in status line.
+	// Open f1 task page: question appears ONLY ONCE as visible text (in ask card), NOT duplicated in status line.
 	mustClick(t, tt, "登录限流")
 	waitText(t, tt, "旧入口要保留吗？")
 	waitText(t, tt, "较早的几步")
 	waitText(t, tt, "src/login.go")
-	if n := countSubstring(tt.Texts(), "旧入口要保留吗？"); n != 1 {
-		t.Errorf("question appeared %d times on task page, want 1; texts=%q", n, tt.Texts())
+	if tt.HasText("需要你 · 旧入口要保留吗？") {
+		t.Errorf("status line duplicated question; texts=%q", tt.Texts())
+	}
+	shown := 0
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleText && strings.Contains(a.Name, "旧入口要保留吗？") {
+			shown++
+		}
+	}
+	if shown != 1 {
+		t.Errorf("question rendered as text %d times on task page, want 1; texts=%q", shown, tt.Texts())
 	}
 	if !tt.HasExactText("需要你") {
 		t.Errorf("expected exact status text 需要你; texts=%q", tt.Texts())

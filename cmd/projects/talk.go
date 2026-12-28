@@ -434,9 +434,9 @@ func (t *talk) history(rows func() []row, empty string) {
 		shown.Element.TrackScroll(t.scroll)
 		shown.Style(flex)
 		ui.Show(func() bool { return !shown.AtEnd() && len(list.Get()) > 0 }, func() {
-			ui.Row().Style(s.Justify(s.Center), s.Padding(4, 0)).Children(func() {
-				ui.Button("回到最新").OnClick(shown.ScrollToEnd).Style(quiet)
-			})
+			ui.Button("回到最新").OnClick(shown.ScrollToEnd).Style(
+				s.Position(s.Absolute), s.Right(16), s.Bottom(10), s.Radius(999), s.Padding(5, 12),
+			)
 		})
 	})
 }

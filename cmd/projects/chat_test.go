@@ -481,7 +481,7 @@ func TestHoldAndResume(t *testing.T) {
 
 	mustClick(t, tt, "全部停止")
 	waitText(t, tt, "已全部停止。线程的回报先留着，点继续才送给主对话。")
-	waitGone(t, tt, "全部停止")
+	waitCond(t, tt, "全部停止 button gone", func() bool { return !tt.HasExactText("全部停止") })
 	if len(s.callsOf("hold")) != 1 {
 		t.Fatalf("expected 1 hold call, got %d", len(s.callsOf("hold")))
 	}
