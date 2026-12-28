@@ -16,15 +16,6 @@ const (
 )
 
 var (
-	// Legacy aliases kept until all panes are migrated to token bundles.
-	small   = typeUI
-	muted   = typeCaption
-	mono    = typeMonoUI
-	heading = typeHeading
-	label   = typeUIStrong
-	side    = colorSidebar
-	picked  = colorSelected
-
 	stages = []struct{ key, title string }{{"todo", "待开始"}, {"doing", "进行中"}, {"review", "待验收"}, {"done", "已完成"}}
 	agents = []string{"claude", "codex", "agy", "pi"}
 )

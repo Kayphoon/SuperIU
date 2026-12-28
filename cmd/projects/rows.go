@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Kayphoon/SuperIU/internal/harness"
 	"github.com/Kayphoon/SuperIU/internal/projects"
 )
 
 // row is one entry of a conversation. Kind is user, assistant, notice, tools,
-// report, brief, divider, task, note, pending, waiting or earlier.
+// report, brief, divider, time, task, note, pending, waiting or earlier.
 type row struct {
 	key, kind, title, text string
 	at                     int64
@@ -250,6 +251,42 @@ func mainRows(p projects.Project, messages func(thread string) ([]harness.Messag
 		rows = append(rows, part...)
 	}
 	return rows
+}
+
+// withTimeLabels inserts a centered time label whenever two adjacent timed
+// rows are separated by at least 15 minutes. Records with no timestamps get none.
+func withTimeLabels(rows []row) []row {
+	return withTimeLabelsIn(rows, time.Local)
+}
+
+func withTimeLabelsIn(rows []row, loc *time.Location) []row {
+	gapMs := timeGap.Milliseconds()
+	var out []row
+	var lastAt int64
+	for _, r := range rows {
+		if r.at != 0 {
+			if lastAt != 0 && r.at-lastAt >= gapMs {
+				out = append(out, row{
+					key:  fmt.Sprintf("time:%d:%s", r.at, r.key),
+					kind: "time",
+					text: formatTimeLabel(lastAt, r.at, loc),
+					at:   r.at,
+				})
+			}
+			lastAt = r.at
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func formatTimeLabel(prevMs, curMs int64, loc *time.Location) string {
+	prev := time.UnixMilli(prevMs).In(loc)
+	cur := time.UnixMilli(curMs).In(loc)
+	if prev.Year() == cur.Year() && prev.YearDay() == cur.YearDay() {
+		return cur.Format("15:04")
+	}
+	return cur.Format("01-02 15:04")
 }
 
 func engineText(t projects.Thread) string {

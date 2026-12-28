@@ -230,24 +230,40 @@ func (w *window) row(t *talk, r row, hold func()) {
 					hold()
 				}
 				open.Set(!open.Peek())
-			}).Style(quiet, s.Justify(s.Start), s.Padding(4, 8), s.Gap(6), s.MinWidth(0)).Children(func() {
-				ui.Text(func() string {
-					if open.Get() {
-						return "▾"
-					}
-					return "▸"
-				}).Style(muted, s.NoShrink(true))
-				ui.Text(title).Style(muted, s.NoWrap(true), s.MinWidth(0))
+			}).Style(
+				quiet, motion(hoverTransition),
+				s.Justify(s.Start), s.Height(navRowH), s.Padding(0, sp8), s.Gap(sp8),
+				s.Align(s.Center), s.MinWidth(0),
+			).Children(func() {
+				glyph(icoChevronRight).Style(
+					s.TextColor(colorMuted),
+					motion(drawerTransition),
+					s.Dynamic(func() s.Attr {
+						if open.Get() {
+							return s.Rotate(90)
+						}
+						return s.Attr{}
+					}),
+				)
+				ui.Text(title).Style(typeCaption, s.NoWrap(true), s.MinWidth(0))
 			})
 			ui.Show(open, func() {
-				ui.Column().Style(s.Padding(6, 10), s.Margin(4, 0, 4, 10), s.Gap(8), s.Radius(8), s.Background(s.Palette.Surface)).Children(body)
+				ui.Column().Style(
+					s.Padding(sp8, sp12), s.Margin(sp4, 0, sp4, sp12),
+					s.Gap(sp8), s.Radius(rad12),
+					s.BorderWidth(1), s.BorderColor(colorBorder),
+					s.Background(colorSurface),
+				).Children(body)
 			})
 		})
 	}
 	mine := func(text string, note func()) {
-		ui.Column().Style(s.Grow(1), s.Align(s.End), s.Gap(4), s.MinWidth(0)).Children(func() {
-			ui.Column().Style(s.MaxWidth(560), s.Padding(10, 14), s.Radius(14), s.Background(picked), s.MinWidth(0), s.Gap(6)).Children(func() {
-				w.long(t, r.key, text, hold, func(text string) { ui.Text(text).Selectable() })
+		ui.Column().Style(s.Grow(1), s.Align(s.End), s.Gap(sp4), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(
+				s.MaxWidth(bubbleMaxW), s.Padding(sp8, sp16), s.Radius(rad16),
+				s.Background(colorSelected), s.MinWidth(0), s.Gap(sp8),
+			).Children(func() {
+				w.long(t, r.key, text, hold, func(text string) { ui.Text(text).Selectable().Style(typeBody) })
 			})
 			if note != nil {
 				note()
@@ -255,16 +271,28 @@ func (w *window) row(t *talk, r row, hold func()) {
 		})
 	}
 	switch r.kind {
+	case "time":
+		ui.Row().Style(s.Grow(1), s.Justify(s.Center), s.Padding(sp24, 0)).Children(func() {
+			ui.Text(r.text).Style(typeMicro, tabular)
+		})
 	case "user":
 		mine(r.text, nil)
 	case "assistant":
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(760)).Children(func() { markdown.View(r.text, &prose) })
+		ui.Column().Style(s.Grow(1), s.Align(s.Start), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(
+				s.MaxWidth(bubbleMaxW), s.MinWidth(0),
+				s.Padding(sp8, sp16), s.Radius(rad16),
+				s.Background(colorRaised), s.Overflow(s.Clip),
+			).Children(func() {
+				markdown.View(r.text, &prose)
+			})
+		})
 	case "notice":
-		ui.Text(r.text).Selectable().Style(muted, s.Grow(1), s.TextAlign(s.Center))
+		ui.Text(r.text).Selectable().Style(typeCaption, s.Grow(1), s.TextAlign(s.Center))
 	case "divider":
-		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(10), s.Padding(6, 0)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(sp12), s.Padding(sp8, 0)).Children(func() {
 			ui.Divider().Style(s.Grow(1))
-			ui.Text(r.title).Style(muted)
+			ui.Text(r.title).Style(typeMicro)
 			ui.Divider().Style(s.Grow(1))
 		})
 	case "tools":
@@ -278,25 +306,25 @@ func (w *window) row(t *talk, r row, hold func()) {
 		if r.title != "" {
 			title += "：" + r.title
 		}
-		fold(title, func() { ui.Text(r.text).Selectable().Style(small) })
+		fold(title, func() { ui.Text(r.text).Selectable().Style(typeUI) })
 	case "brief":
-		fold("自动附上的说明，里面有项目指令和记忆", func() { ui.Text(r.text).Selectable().Style(small) })
+		fold("自动附上的说明，里面有项目指令和记忆", func() { ui.Text(r.text).Selectable().Style(typeUI) })
 	case "earlier":
 		ui.Row().Style(s.Grow(1), s.Justify(s.Center)).Children(func() {
-			ui.Button(r.title).OnClick(func() { a.talk(t.project, r.item).fetch() }).Style(quiet)
+			ui.Button(r.title).OnClick(func() { a.talk(t.project, r.item).fetch() }).Style(quiet, motion(hoverTransition), s.Padding(sp4, sp12))
 		})
 	case "task":
 		w.taskCard(t.project, r.item)
 	case "note":
-		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
-			ui.Text("记住了："+r.text).Style(muted, s.MinWidth(0))
+		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(sp8), s.MinWidth(0)).Children(func() {
+			ui.Text("记住了："+r.text).Style(typeCaption, s.MinWidth(0))
 			ui.Button("撤回").Disabled(a.locked).OnClick(func() {
 				w.write("撤回记忆", rpc.Request{Op: "forget", Project: t.project, Item: r.item}, nil)
-			}).Style(quiet, s.FontSize(13), s.Padding(2, 8))
+			}).Style(quiet, motion(hoverTransition), typeCaption, s.Padding(sp4, sp8))
 		})
 	case "pending":
 		mine(r.text, func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string {
 					for _, b := range t.bubbles.Get() {
 						if b.id == r.item {
@@ -307,21 +335,21 @@ func (w *window) row(t *talk, r row, hold func()) {
 						}
 					}
 					return ""
-				}).Style(muted)
+				}).Style(typeCaption)
 				switch r.title {
 				case "failed":
-					ui.Button("重新发送").OnClick(func() { t.dropBubble(r.item); t.send(r.text) }).Style(quiet)
-					ui.Button("放回输入框").OnClick(func() { t.dropBubble(r.item); t.restore(r.text) }).Style(quiet)
+					ui.Button("重新发送").OnClick(func() { t.dropBubble(r.item); t.send(r.text) }).Style(quiet, motion(hoverTransition))
+					ui.Button("放回输入框").OnClick(func() { t.dropBubble(r.item); t.restore(r.text) }).Style(quiet, motion(hoverTransition))
 				case "uncertain":
-					ui.Button("放回输入框").OnClick(func() { t.dropBubble(r.item); t.restore(r.text) }).Style(quiet)
-					ui.Button("知道了").OnClick(func() { t.dropBubble(r.item) }).Style(quiet)
+					ui.Button("放回输入框").OnClick(func() { t.dropBubble(r.item); t.restore(r.text) }).Style(quiet, motion(hoverTransition))
+					ui.Button("知道了").OnClick(func() { t.dropBubble(r.item) }).Style(quiet, motion(hoverTransition))
 				}
 			})
 		})
 	case "waiting":
 		mine(r.text, func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text(map[string]string{"queued": "等它能收的时候发", "sending": "正在发…", "uncertain": "未确认送达，没有自动重发"}[r.title]).Style(muted)
+			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
+				ui.Text(map[string]string{"queued": "等它能收的时候发", "sending": "正在发…", "uncertain": "未确认送达，没有自动重发"}[r.title]).Style(typeCaption)
 				act := func(op string) func() {
 					return func() {
 						a.call(rpc.Request{Op: op, Project: t.project, Thread: r.thread, Item: r.item}, func(_ rpc.Response, err error) {
@@ -332,10 +360,10 @@ func (w *window) row(t *talk, r row, hold func()) {
 					}
 				}
 				if r.title == "uncertain" {
-					ui.Button("重新发送").OnClick(act("resend")).Style(quiet)
+					ui.Button("重新发送").OnClick(act("resend")).Style(quiet, motion(hoverTransition))
 				}
 				if r.title != "sending" {
-					ui.Button("不发了").OnClick(act("discard")).Style(quiet)
+					ui.Button("不发了").OnClick(act("discard")).Style(quiet, motion(hoverTransition))
 				}
 			})
 		})
@@ -360,7 +388,7 @@ func (w *window) long(t *talk, key, text string, hold func(), show func(string))
 					hold()
 				}
 				open.Set(true)
-			}).Style(quiet, s.AlignSelf(s.Start))
+			}).Style(quiet, motion(hoverTransition), s.AlignSelf(s.Start))
 		})
 		return
 	}
@@ -370,7 +398,7 @@ func (w *window) long(t *talk, key, text string, hold func(), show func(string))
 func callView(m harness.Message) {
 	switch {
 	case m.Role == "thinking":
-		ui.Text(m.Text).Selectable().Style(small, s.TextColor(s.Palette.TextMuted))
+		ui.Text(m.Text).Selectable().Style(typeUI, s.TextColor(colorMuted))
 	case m.Kind == "result":
 		text := m.Text
 		if text == "" {
@@ -379,35 +407,35 @@ func callView(m harness.Message) {
 		if r := []rune(text); len(r) > 1500 {
 			text = string(r[:1500]) + "…"
 		}
-		color := s.TextColor(s.Palette.TextMuted)
+		color := colorMuted
 		if m.Failed {
-			color = s.TextColor(s.Palette.Danger)
+			color = colorBad
 		}
-		ui.Text(text).Selectable().Style(mono, color)
+		ui.Text(text).Selectable().Style(typeMonoUI, s.TextColor(color))
 	default:
 		title := m.Title
 		if title == "" {
 			title = "工具"
 		}
-		ui.Text(title).Selectable().Style(small, s.FontWeight(s.Bold))
+		ui.Text(title).Selectable().Style(typeUIStrong)
 	}
 }
 
 // history is the scrolling part. rows is derived by the view that shows it.
-func (w *window) history(t *talk, rows func() []row, empty string) {
+func (w *window) history(t *talk, rows func() []row, empty string, centered bool) {
 	list := ui.NewMemoFunc(rows, func(a, b []row) bool { return slices.EqualFunc(a, b, row.equal) })
 	ui.Column().Style(flex, s.MinHeight(0)).Children(func() {
 		ui.Show(t.more, func() {
-			ui.Text("前面还有更早的内容，只显示最近的部分。").Style(muted, s.Padding(6, 0), s.TextAlign(s.Center))
+			ui.Text("前面还有更早的内容，只显示最近的部分。").Style(typeCaption, s.Padding(sp8, sp16), s.TextAlign(s.Center))
 		})
 		ui.Show(func() bool { return len(list.Get()) == 0 }, func() {
-			ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(20)).Children(func() {
+			ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(sp20)).Children(func() {
 				ui.Text(func() string {
 					if !t.loaded.Get() && t.thread != "" {
 						return "正在读取…"
 					}
 					return empty
-				}).Style(muted)
+				}).Style(typeCaption)
 			})
 		})
 		var shown *ui.ListElement[row, string]
@@ -417,13 +445,30 @@ func (w *window) history(t *talk, rows func() []row, empty string) {
 			}
 		}
 		shown = ui.List(list, func(r row) string { return r.key }, func(r row, _ ui.ListRow) {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 4), s.MinWidth(0)).Children(func() { w.row(t, r, hold) })
-		}).FollowEnd().EstimatedRowHeight(60)
+			padBottom := sp12
+			if r.kind == "time" {
+				padBottom = 0
+			}
+			if centered {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, sp16, padBottom, sp16), s.MinWidth(0)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.MinWidth(0)).Children(func() {
+						w.row(t, r, hold)
+					})
+				})
+				return
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, sp16, padBottom, sp16), s.MinWidth(0)).Children(func() {
+				w.row(t, r, hold)
+			})
+		}).FollowEnd().EstimatedRowHeight(estChatRowH)
 		shown.Element.TrackScroll(w.scrollState("talk:" + t.project + "/" + t.thread))
 		shown.Style(flex)
 		ui.Show(func() bool { return !shown.AtEnd() && len(list.Get()) > 0 }, func() {
 			ui.Button("回到最新").OnClick(shown.ScrollToEnd).Style(
-				s.Position(s.Absolute), s.Right(16), s.Bottom(10), s.Radius(999), s.Padding(5, 12),
+				motion(hoverTransition),
+				s.Position(s.Absolute), s.Right(sp16), s.Bottom(sp12),
+				s.Radius(radFull), s.Padding(sp4, sp12),
+				s.Background(colorSurface), s.BorderWidth(1), s.BorderColor(colorBorder),
 			)
 		})
 	})
@@ -432,23 +477,23 @@ func (w *window) history(t *talk, rows func() []row, empty string) {
 // rawScreen shows the terminal as text, for a thread without a record and for
 // signing in.
 func (w *window) rawScreen(t *talk, note string) {
-	ui.Column().Style(flex, s.Gap(8), s.MinHeight(0)).Children(func() {
+	ui.Column().Style(flex, s.Gap(sp8), s.Padding(sp12, sp16), s.MinHeight(0)).Children(func() {
 		if note != "" {
-			ui.Text(note).Style(muted)
+			ui.Text(note).Style(typeCaption)
 		}
-		ui.ScrollView().FollowEnd().Style(flex, s.Padding(12), s.Radius(10), s.Background(s.Palette.Surface)).Children(func() {
+		ui.ScrollView().FollowEnd().Style(flex, s.Padding(sp12), s.Radius(rad12), s.Background(colorSurface), s.BorderWidth(1), s.BorderColor(colorBorder)).Children(func() {
 			ui.Text(func() string {
 				if text := t.screen.Get(); text != "" {
 					return text
 				}
 				return "终端暂无输出。"
-			}).Selectable().Style(mono)
+			}).Selectable().Style(typeMonoUI)
 		})
 	})
 }
 
 func (w *window) keys(t *talk) {
-	ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+	ui.Row().Style(s.Gap(sp8), s.Padding(0, sp16, sp8, sp16), s.Wrap(true)).Children(func() {
 		for _, k := range []struct{ text, key string }{{"回车", "enter"}, {"退出键", "escape"}, {"↑", "up"}, {"↓", "down"}, {"中断 Ctrl+C", "ctrl+c"}} {
 			ui.Button(k.text).Disabled(t.pressing).OnClick(func() {
 				t.pressing.Set(true)
@@ -466,7 +511,10 @@ func (w *window) keys(t *talk) {
 
 // composer sends with Enter and breaks the line with Shift+Enter. The input
 // method keeps its own Enter while it composes.
-func (w *window) composer(t *talk, hint func() string, blocked func() string, send func(string), extra func()) {
+// Height grows from 40 to 200; single-line uses full pill radius, 2+ lines
+// use radius 16. When the thread is working and draft is empty, the circular
+// 28px action button turns into Stop; with any draft text it stays Send.
+func (w *window) composer(t *talk, hint func() string, blocked func() string, send func(string), centered bool) {
 	var area *ui.TextAreaElement
 	submit := func() {
 		if text := strings.TrimSpace(t.draft.Peek()); text != "" && blocked() == "" {
@@ -474,29 +522,99 @@ func (w *window) composer(t *talk, hint func() string, blocked func() string, se
 			send(text)
 		}
 	}
-	ui.Column().Style(s.Gap(6)).Children(func() {
-		ui.Show(func() bool { return blocked() != "" }, func() { ui.Text(blocked).Style(muted) })
-		area = ui.TextArea(t.draft).Placeholder(hint).Lines(2, 8).OnSubmit(submit).OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEnter || k.Mods != 0 || area.Composing() {
-				return false
-			}
-			if text := strings.TrimSpace(k.Text()); text != "" && blocked() == "" {
-				k.SetText("")
-				send(text)
-			}
-			return true
+	isWorking := func() bool {
+		return t.thread != "" && t.thread != "first" && w.app.status(t.thread).State == "working"
+	}
+	hasDraft := func() bool { return strings.TrimSpace(t.draft.Get()) != "" }
+	showStop := func() bool { return isWorking() && !hasDraft() }
+	canSend := func() bool { return blocked() == "" && hasDraft() }
+
+	body := func() {
+		ui.Show(func() bool { return blocked() != "" }, func() { ui.Text(blocked).Style(typeCaption) })
+		var lines ui.Reader[ui.TextLines]
+		pill := ui.Row().Style(
+			s.Width(s.Fill),
+			s.MinHeight(composerMinH), s.MaxHeight(composerMaxH),
+			s.Padding(sp4, sp8, sp4, sp16), s.Gap(sp8),
+			s.Align(s.End),
+			s.Background(colorRaised),
+			s.BorderWidth(1), s.BorderColor(colorBorder),
+		)
+		pill.Children(func() {
+			area = ui.TextArea(t.draft).Placeholder(hint).Lines(1, composerMaxLines).OnSubmit(submit).OnTextKey(func(k ui.TextKey) bool {
+				if k.Key != ui.KeyEnter || k.Mods != 0 || area.Composing() {
+					return false
+				}
+				if text := strings.TrimSpace(k.Text()); text != "" && blocked() == "" {
+					k.SetText("")
+					send(text)
+				}
+				return true
+			})
+			area.Label("消息草稿").Style(
+				flex, typeBody,
+				s.MinHeight(0), s.MaxHeight(composerMaxH-sp12),
+				s.Padding(sp4, 0),
+				s.Background(s.Transparent), s.BorderWidth(0),
+			)
+			lines = area.TrackLines()
+
+			// 28px circular Send / Stop button.
+			ui.Row().Style(s.Padding(sp4, 0), s.NoShrink(true)).Children(func() {
+				ui.Show(showStop, func() {
+					ui.Button("").Label("停止").Tooltip("停止当前执行").Disabled(t.pressing).OnClick(func() {
+						t.pressing.Set(true)
+						w.app.call(rpc.Request{Op: "stop", Project: t.project, Thread: t.thread}, func(_ rpc.Response, err error) {
+							t.pressing.Set(false)
+							if err != nil && !w.closed {
+								w.problem.Set("没能停下，请到「终端」里看。")
+							}
+						})
+					}).Style(
+						motion(hoverTransition),
+						s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Radius(radFull), s.BorderWidth(0), s.NoShrink(true),
+						s.Background(colorBad), s.TextColor(colorAccentText),
+						s.Hover(s.Background(hoverOn(colorBad))),
+						s.Pressed(s.Background(pressOn(colorBad))),
+					).Children(func() { glyph(icoSquare) })
+				}, func() {
+					ui.Button("").Label("发送").Tooltip("发送消息").Disabled(func() bool { return !canSend() }).OnClick(submit).Style(
+						motion(hoverTransition),
+						s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Radius(radFull), s.BorderWidth(0), s.NoShrink(true),
+						s.Dynamic(func() s.Attr {
+							if canSend() {
+								return s.Of(
+									s.Background(colorAccent), s.TextColor(colorAccentText),
+									s.Hover(s.Background(hoverOn(colorAccent))),
+									s.Pressed(s.Background(pressOn(colorAccent))),
+								)
+							}
+							return s.Of(s.Background(colorBorder), s.TextColor(colorMuted))
+						}),
+					).Children(func() { glyph(icoArrowUp) })
+				})
+			})
 		})
-		area.Label("消息草稿")
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			if extra != nil {
-				extra()
+		pill.Style(s.Dynamic(func() s.Attr {
+			l := lines.Get()
+			if l.Count() > 1 || (l.Count() == 1 && len(l.Rows(0)) > 1) || strings.Contains(t.draft.Get(), "\n") {
+				return s.Radius(rad16)
 			}
-			ui.Spacer()
-			ui.PrimaryButton("发送").Disabled(func() bool {
-				return blocked() != "" || strings.TrimSpace(t.draft.Get()) == ""
-			}).OnClick(submit)
+			return s.Radius(radFull)
+		}))
+	}
+
+	if centered {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(sp8, sp16, sp32, sp16), s.NoShrink(true)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Gap(sp8)).Children(body)
 		})
-	})
+		return
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(sp8), s.NoShrink(true)).Children(body)
 }
 
 // whyNot explains why a thread cannot take a message right now.
@@ -539,26 +657,6 @@ func (t *talk) say(text string) {
 		return
 	}
 	t.send(text)
-}
-
-func (w *window) stopButton(t *talk) {
-	a := w.app
-	ui.Show(func() bool { return a.status(t.thread).State == "working" }, func() {
-		ui.Button("停止").Disabled(t.pressing).OnClick(func() {
-			t.pressing.Set(true)
-			a.call(rpc.Request{Op: "stop", Project: t.project, Thread: t.thread}, func(_ rpc.Response, err error) {
-				t.pressing.Set(false)
-				if err != nil && !w.closed {
-					w.problem.Set("没能停下，请到「终端」里看。")
-				}
-			})
-		})
-	})
-	ui.Show(func() bool { return a.status(t.thread).State == "ended" }, func() {
-		ui.Button("恢复").Disabled(a.locked).OnClick(func() {
-			w.write("恢复会话", rpc.Request{Op: "revive", Project: t.project, Thread: t.thread}, nil)
-		})
-	})
 }
 
 func threadOf(p projects.Project, id string) projects.Thread {

@@ -640,17 +640,24 @@ func (w *window) taskPage(project, id string) {
 						w.row(t, row{key: "bubble:" + b.id, kind: "pending", item: b.id, text: b.text, title: b.state, thread: thread}, nil)
 					})
 				})
+				ui.Show(func() bool { return feature().Status == "review" || a.status(thread).State == "ended" }, func() {
+					ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
+						ui.Show(func() bool { return a.status(thread).State == "ended" }, func() {
+							ui.Button("恢复").Disabled(a.locked).OnClick(func() {
+								w.write("恢复会话", rpc.Request{Op: "revive", Project: project, Thread: thread}, nil)
+							})
+						})
+						ui.Show(func() bool { return feature().Status == "review" }, func() {
+							ui.Button("标为已完成").Disabled(a.locked).OnClick(func() { w.setStatus(project, id, "done") })
+						})
+					})
+				})
 				w.composer(t, func() string {
 					if f := feature(); f.Status == "review" || f.Status == "done" {
 						return "不满意就写一句，退回给原线程"
 					}
 					return "直接跟这条线程说"
-				}, func() string { return w.whyNot(thread) }, t.say, func() {
-					w.stopButton(t)
-					ui.Show(func() bool { return feature().Status == "review" }, func() {
-						ui.Button("标为已完成").Disabled(a.locked).OnClick(func() { w.setStatus(project, id, "done") })
-					})
-				})
+				}, func() string { return w.whyNot(thread) }, t.say, false)
 			})
 			// The conversation is read here too, so that a sent message settles.
 			w.follow(t)
@@ -1046,16 +1053,21 @@ func (w *window) threadView(project string, p pane) {
 		ui.Text(where).Selectable().Style(typeMicro, s.NoWrap(true))
 	})
 	w.conversation(t, func() []row {
-		return append(messageRows(p.thread, t.messages.Get(), nil), waitingRows(p.thread, t.bubbles.Get(), a.status(p.thread).Queue, nil)...)
-	}, "还没有对话。写一句话就开始。")
+		return append(withTimeLabels(messageRows(p.thread, t.messages.Get(), nil)), waitingRows(p.thread, t.bubbles.Get(), a.status(p.thread).Queue, nil)...)
+	}, "还没有对话。写一句话就开始。", false)
 	ui.Column().Style(s.Padding(sp8, sp16, sp16, sp16), s.Gap(sp8)).Children(func() {
 		w.askCard(project, p.thread, func() { term.Set(true); t.fetchScreen() })
-		w.composer(t, func() string { return "直接跟这条线程说" }, func() string { return w.whyNot(p.thread) }, t.say, func() { w.stopButton(t) })
+		ui.Show(func() bool { return a.status(p.thread).State == "ended" }, func() {
+			ui.Button("恢复").Disabled(a.locked).OnClick(func() {
+				w.write("恢复会话", rpc.Request{Op: "revive", Project: project, Thread: p.thread}, nil)
+			})
+		})
+		w.composer(t, func() string { return "直接跟这条线程说" }, func() string { return w.whyNot(p.thread) }, t.say, false)
 	})
 }
 
 // conversation shows the messages of a talk, or its terminal.
-func (w *window) conversation(t *talk, rows func() []row, empty string) {
+func (w *window) conversation(t *talk, rows func() []row, empty string, centered bool) {
 	term := w.terminal(t.project, t.thread)
 	w.follow(t)
 	ui.DynamicOn(func() string {
@@ -1075,7 +1087,7 @@ func (w *window) conversation(t *talk, rows func() []row, empty string) {
 		case "record":
 			w.rawScreen(t, "还不能确认是哪条会话，先显示 dev 上的终端。")
 		default:
-			w.history(t, rows, empty)
+			w.history(t, rows, empty, centered)
 		}
 	})
 }
