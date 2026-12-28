@@ -1,0 +1,324 @@
+package harness
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Handles expire with superiud. Never let a caller construct a write target.
+var hcSecret = []byte(rand.Text())
+var hcSessionPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$`)
+var hcAddress = regexp.MustCompile(`^t[0-9a-z]+$`)
+var errHC = errors.New("hc terminal or foreground identity unavailable or changed, refusing access")
+
+type hcClient struct{ binary, session string }
+
+func localHC() (hcClient, error) {
+	home, err := os.UserHomeDir()
+	s := os.Getenv("SUPERIU_HC_SESSION")
+	if s == "" {
+		s = "superiu"
+	}
+	if err != nil || !filepath.IsAbs(home) || !hcSessionPattern.MatchString(s) || strings.EqualFold(s, "default") {
+		return hcClient{}, errors.New("invalid HOME or SUPERIU_HC_SESSION")
+	}
+	return hcClient{filepath.Join(home, ".local/bin/hc"), s}, nil
+}
+
+func (c hcClient) call(dst any, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.binary, append([]string{"--json"}, args...)...)
+	cmd.WaitDelay = time.Second
+	cmd.Env = []string{"HC_SESSION=" + c.session}
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "HC_") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return fmt.Errorf("hc %s: %w", args[0], err)
+	}
+	if json.Unmarshal(out, dst) != nil {
+		return fmt.Errorf("hc %s: invalid JSON", args[0])
+	}
+	return nil
+}
+
+type hcHandle struct {
+	Session, Root, Agent, Address, Name, Record string
+	Argv                                        []string
+	Core                                        string
+	PID, CreatedMS                              int64
+	Process                                     string
+}
+
+func hcMAC(data []byte) []byte {
+	m := hmac.New(sha256.New, hcSecret)
+	m.Write(data)
+	return m.Sum(nil)
+}
+
+type hcTerminal struct {
+	Address, Name, Cwd, State string
+	Argv                      []string
+	PID                       int64
+	CreatedMS                 int64 `json:"created_ms"`
+	Keep                      *bool
+	Foreground                *struct {
+		PID  int64
+		Name string
+		Argv []string
+	}
+}
+
+// Linux /proc/<pid>/stat fields after comm (which can itself contain ')').
+func hcStat(pid int64) ([]string, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	stat := string(b)
+	f := strings.Fields(stat[strings.LastIndexByte(stat, ')')+1:])
+	if err != nil || pid <= 0 || len(f) < 26 || f[0] == "Z" || f[19] == "0" {
+		return nil, errHC
+	}
+	return f, nil
+}
+
+func (c hcClient) generation() (string, error) {
+	var status struct {
+		Core struct{ ID string }
+		PID  int64
+	}
+	if err := c.call(&status, "server", "status"); err != nil {
+		return "", err
+	}
+	f, err := hcStat(status.PID)
+	if err != nil || status.Core.ID == "" {
+		return "", errHC
+	}
+	return fmt.Sprintf("%s/%d/%s", status.Core.ID, status.PID, f[19]), nil
+}
+
+// get.foreground is sampled asynchronously. Also check the actual foreground
+// process group, executable and process lifetime immediately before delivery.
+func (h hcHandle) process(t hcTerminal) (string, error) {
+	p := t.Foreground
+	if p == nil || p.PID != t.PID || p.Name == "" || len(p.Argv) == 0 {
+		return "", errHC
+	}
+	pid := strconv.FormatInt(t.PID, 10)
+	f, err := hcStat(t.PID)
+	if err != nil || f[2] != pid || f[4] == "0" || f[5] != pid || f[25] == "0" {
+		return "", errHC
+	}
+	exe, err := os.Readlink("/proc/" + pid + "/exe")
+	program, pathErr := filepath.EvalSymlinks(h.Argv[0])
+	if err != nil || pathErr != nil {
+		return "", errHC
+	}
+	base := filepath.Base(exe)
+	switch base {
+	case "sh", "bash", "dash", "zsh", "fish", "ksh", "busybox":
+		return "", errHC
+	}
+	if exe != program {
+		// Script CLIs must still be running the exact script. Pi sets
+		// process.title to pi, overwriting Node's original argv on Linux.
+		if base != "node" && !strings.HasPrefix(base, "python3") {
+			return "", errHC
+		}
+		b, err := os.ReadFile("/proc/" + pid + "/cmdline")
+		args := strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
+		piTitle := base == "node" && h.Agent == "pi" && len(args) == 1 && args[0] == "pi"
+		if err != nil || !piTitle && !slices.Equal(args[1:], h.Argv) {
+			return "", errHC
+		}
+	}
+	// starttime distinguishes PID reuse, startstack changes on exec with ASLR.
+	identity := []string{exe, f[19], f[25], p.Name, p.Argv[0]}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(identity, "\x00")))), nil
+}
+
+func (c hcClient) inspect(h *hcHandle, starting bool) error {
+	var t hcTerminal
+	if err := c.call(&t, "get", h.Address); err != nil {
+		return err
+	}
+	if t.Address != h.Address || t.Name != h.Name || t.Cwd != h.Root || !slices.Equal(t.Argv, h.Argv) || t.State != "live" || t.Keep == nil || *t.Keep || t.PID <= 0 || t.CreatedMS <= 0 {
+		return errHC
+	}
+	if starting {
+		if h.PID == 0 {
+			h.PID, h.CreatedMS = t.PID, t.CreatedMS
+		}
+		if t.Foreground == nil && h.PID == t.PID && h.CreatedMS == t.CreatedMS {
+			return nil // pending first foreground sample
+		}
+	}
+	identity, err := h.process(t)
+	if err != nil || h.PID != t.PID || h.CreatedMS != t.CreatedMS || !starting && h.Process != identity {
+		return errHC
+	}
+	h.Process = identity
+	return nil
+}
+
+// HCStart launches a local program directly, without a parent shell or keep recovery.
+func HCStart(root, agent string) (string, error) {
+	if !supported(agent) || !filepath.IsAbs(root) {
+		return "", errors.New("invalid agent or project path")
+	}
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	if st, err := os.Stat(root); err != nil || !st.IsDir() {
+		return "", errors.New("invalid project directory")
+	}
+	c, err := localHC()
+	if err != nil {
+		return "", err
+	}
+	path, err := exec.LookPath(agent)
+	if err != nil || !filepath.IsAbs(path) {
+		return "", fmt.Errorf("cannot resolve %s on PATH", agent)
+	}
+	h := hcHandle{Session: c.session, Root: root, Agent: agent, Name: "siu-" + strings.ToLower(rand.Text()[:26]), Argv: []string{path}}
+	switch agent {
+	case "codex":
+		h.Argv = append(h.Argv, "--no-daemon")
+	case "claude":
+		var id [16]byte
+		rand.Read(id[:])
+		id[6], id[8] = id[6]&15|64, id[8]&63|128
+		h.Record = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+		h.Argv = append(h.Argv, "--session-id", h.Record)
+	}
+	var run struct{ Address, Name, Cwd, State string }
+	args := []string{"run", "--bg", "--no-parent", "--no-notify", "--name", h.Name, "--cwd", root, "--"}
+	if err := c.call(&run, append(args, h.Argv...)...); err != nil {
+		return "", err
+	}
+	if !hcAddress.MatchString(run.Address) || run.Name != h.Name || run.Cwd != root || run.State != "live" {
+		return "", errHC
+	}
+	h.Address = run.Address
+	h.Core, err = c.generation()
+	if err != nil {
+		return "", err
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := c.inspect(&h, true); err != nil {
+			return "", err
+		}
+		if h.Process != "" {
+			data, err := json.Marshal(h)
+			return base64.RawURLEncoding.EncodeToString(append(hcMAC(data), data...)), err
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return "", errHC
+}
+
+func hcCheck(token string) (hcClient, hcHandle, error) {
+	var h hcHandle
+	c, err := localHC()
+	b, decodeErr := base64.RawURLEncoding.Strict().DecodeString(token)
+	if err != nil || decodeErr != nil || len(b) <= sha256.Size || !hmac.Equal(b[:sha256.Size], hcMAC(b[sha256.Size:])) || json.Unmarshal(b[sha256.Size:], &h) != nil || h.Session != c.session {
+		return c, h, errHC
+	}
+	core, err := c.generation()
+	if err != nil || core != h.Core {
+		return c, h, errHC
+	}
+	return c, h, c.inspect(&h, false)
+}
+
+func hcInput(token, action, value string) error {
+	c, h, err := hcCheck(token)
+	if err != nil {
+		return err
+	}
+	var result struct{ Turn *uint64 }
+	// hc addresses are permanent on this core. Live names can be reused.
+	if err := c.call(&result, action, "--", h.Address, value); err != nil {
+		return err
+	}
+	if result.Turn == nil {
+		return errors.New("hc delivery unconfirmed")
+	}
+	return nil
+}
+
+func HCSend(handle, text string) error {
+	if strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\x1b") {
+		return errors.New("invalid prompt")
+	}
+	return hcInput(handle, "send", text)
+}
+
+func HCKey(handle, key string) error {
+	switch key {
+	case "escape":
+		key = "esc"
+	case "enter", "up", "down", "ctrl+c":
+	default:
+		return errors.New("unsupported key")
+	}
+	return hcInput(handle, "keys", key)
+}
+
+func HCScreen(handle string) (string, error) {
+	c, h, err := hcCheck(handle)
+	if err != nil {
+		return "", err
+	}
+	var r struct{ Text *string }
+	if err := c.call(&r, "read", "--lines", "200", h.Address); err != nil {
+		return "", err
+	}
+	if r.Text == nil {
+		return "", errHC
+	}
+	return *r.Text, nil
+}
+
+// HCMessages never guesses by mtime or shared project directory. hc 0.1.23
+// exposes no provider session ID. Only Claude has an explicit ID bound here.
+func HCMessages(root, agent, handle string) ([]Message, error) {
+	_, h, err := hcCheck(handle)
+	path, pathErr := filepath.EvalSymlinks(root)
+	if err != nil || pathErr != nil || path != h.Root || agent != h.Agent || h.Record == "" {
+		return nil, errRecord
+	}
+	messages, err := h.readMessages()
+	if err != nil {
+		return nil, errRecord
+	}
+	if _, _, err := hcCheck(handle); err != nil {
+		return nil, errRecord
+	}
+	return messages, nil
+}
+
+func (h hcHandle) readMessages() ([]Message, error) {
+	return readRecord(handle{Root: h.Root, Agent: h.Agent}, reference{Kind: "id", Value: h.Record})
+}

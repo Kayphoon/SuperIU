@@ -1,0 +1,19 @@
+[Unit]
+Description=SuperIU project and conversation service (private Unix socket)
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/superiud
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=SUPERIU_HOME=%h/.local/share/superiu-next
+Environment=SUPERIU_HC_SESSION=superiu-next
+Environment=SUPERIU_KEY_FILE=%h/.local/share/superiu-next/hc.key
+UMask=0077
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=90s
+# hc owns its own terminals. Do not tear down the Core on a server upgrade.
+KillMode=process
+
+[Install]
+WantedBy=default.target
