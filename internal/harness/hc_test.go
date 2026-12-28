@@ -186,23 +186,6 @@ for line in sys.stdin:
 		if err != nil {
 			t.Fatal(err)
 		}
-		if agent == "agy" {
-			var killed any
-			if err := c.call(&killed, "kill", h.Address); err != nil {
-				t.Fatal(err)
-			}
-			var replacement struct{ Address, Name string }
-			if err := c.call(&replacement, "run", "--bg", "--no-parent", "--name", h.Name, "--cwd", dir, "--", h.Argv[0]); err != nil {
-				t.Fatal(err)
-			}
-			if replacement.Address == h.Address || replacement.Name != h.Name {
-				t.Fatal(replacement)
-			}
-			reject(token)
-			if _, err := HCScreen(token); err == nil {
-				t.Fatal("read replacement terminal")
-			}
-		}
 		if agent == "codex" || agent == "agy" {
 			// Both keep a file of their session open. Two in one folder differ.
 			id := newUUID()
@@ -222,6 +205,23 @@ for line in sys.stdin:
 			}
 			if m, err := HCMessages(dir, agent, token, ""); err != nil || len(m.Messages) != 1 || m.Messages[0].Text != agent {
 				t.Fatal(m, err)
+			}
+		}
+		if agent == "agy" {
+			var killed any
+			if err := c.call(&killed, "kill", h.Address); err != nil {
+				t.Fatal(err)
+			}
+			var replacement struct{ Address, Name string }
+			if err := c.call(&replacement, "run", "--bg", "--no-parent", "--name", h.Name, "--cwd", dir, "--", h.Argv[0]); err != nil {
+				t.Fatal(err)
+			}
+			if replacement.Address == h.Address || replacement.Name != h.Name {
+				t.Fatal(replacement)
+			}
+			reject(token)
+			if _, err := HCScreen(token); err == nil {
+				t.Fatal("read replacement terminal")
 			}
 		}
 		if agent == "claude" {
