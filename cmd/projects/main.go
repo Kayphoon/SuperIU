@@ -49,7 +49,10 @@ func desktopOpen(spec windowSpec, view func(), onClosed func()) windowHandle {
 		MinWidth:  spec.minWidth,
 		MinHeight: spec.minHeight,
 		StateKey:  spec.stateKey,
-		Content:   ui.View(view),
+		// The view draws the top of the window, under its own buttons.
+		TitleBarStyle:  mygo.TitleBarHidden,
+		TitleBarHeight: int(topBarH),
+		Content:        ui.View(view),
 	})
 	win.OnClosed(onClosed)
 	return windowHandle{
@@ -78,7 +81,7 @@ const (
 	editTask
 )
 
-// pane is what the right column (or a task window) shows: the list, a task's
+// pane is what the sheet (or a task window) shows: nothing, a task's
 // page, one of its outputs, or a thread's whole conversation.
 type pane struct {
 	task, thread, output string
@@ -174,7 +177,6 @@ type window struct {
 	selected    *ui.Signal[string]
 	page        *ui.Signal[page]
 	pane        *ui.Signal[pane]
-	tasksOpen   *ui.Signal[bool] // medium/compact overlay tasks drawer
 	sidebarOpen *ui.Signal[bool] // compact overlay sidebar drawer
 	editing     string           // the task in the form, empty for a new one
 	form        form
@@ -189,7 +191,6 @@ type window struct {
 	terminals       map[string]*ui.Signal[bool]
 	collapsedGroups map[string]*ui.Signal[bool]
 	search          *ui.Signal[string]
-	filter          *ui.Signal[string]
 
 	closed bool
 }
@@ -233,15 +234,15 @@ func (a *app) newWindow(kind windowKind, project, task string) *window {
 	return &window{
 		app: a, kind: kind, fixedProject: project, fixedTask: task,
 		selected: ui.NewSignal(project), page: ui.NewSignal(mainChat), pane: ui.NewSignal(p),
-		tasksOpen: ui.NewSignal(false), sidebarOpen: ui.NewSignal(false),
-		form:     form{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
-		formOpen: ui.NewSignal(0), problem: ui.NewSignal(""),
+		sidebarOpen: ui.NewSignal(false),
+		form:        form{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
+		formOpen:    ui.NewSignal(0), problem: ui.NewSignal(""),
 		picks:           map[string]*pick{},
 		lists:           map[string]*ui.ScrollState{},
 		opened:          map[string]*ui.Signal[bool]{},
 		terminals:       map[string]*ui.Signal[bool]{},
 		collapsedGroups: map[string]*ui.Signal[bool]{},
-		search:          ui.NewSignal(""), filter: ui.NewSignal(""),
+		search:          ui.NewSignal(""),
 	}
 }
 
@@ -505,7 +506,7 @@ func (w *window) terminal(project, thread string) *ui.Signal[bool] {
 func (w *window) groupCollapsed(project, group string) *ui.Signal[bool] {
 	key := project + "/" + group
 	if w.collapsedGroups[key] == nil {
-		w.collapsedGroups[key] = ui.NewSignal(group == "done")
+		w.collapsedGroups[key] = ui.NewSignal(group == "done" || group == "archived")
 	}
 	return w.collapsedGroups[key]
 }
@@ -608,7 +609,6 @@ func (w *window) show(p page, task string) {
 	}
 	w.resetForm(v, rev)
 	w.page.Set(p)
-	w.tasksOpen.Set(false)
 	w.sidebarOpen.Set(false)
 }
 
@@ -620,7 +620,6 @@ func (w *window) selectProject(id string) {
 	w.selected.Set(id)
 	w.page.Set(mainChat)
 	w.pane.Set(pane{})
-	w.tasksOpen.Set(false)
 	w.sidebarOpen.Set(false)
 }
 

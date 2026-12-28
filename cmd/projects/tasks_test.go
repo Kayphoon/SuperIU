@@ -55,8 +55,8 @@ func TestTaskListScrollPreservedOnOpenAndBack(t *testing.T) {
 
 	// Open task page in place, then return with button.
 	mustClick(t, tt, "任务项-10")
-	waitText(t, tt, "返回任务列表")
-	mustClick(t, tt, "返回任务列表")
+	waitText(t, tt, "关闭任务")
+	mustClick(t, tt, "关闭任务")
 	waitText(t, tt, "任务项-10")
 	afterBtn, ok := tt.Find("任务项-10")
 	if !ok || afterBtn.Y != before.Y {
@@ -65,7 +65,7 @@ func TestTaskListScrollPreservedOnOpenAndBack(t *testing.T) {
 
 	// Open again and return with Escape.
 	mustClick(t, tt, "任务项-10")
-	waitText(t, tt, "返回任务列表")
+	waitText(t, tt, "关闭任务")
 	tt.Key(0, ui.KeyEscape)
 	waitText(t, tt, "任务项-10")
 	afterEsc, ok := tt.Find("任务项-10")
@@ -98,14 +98,14 @@ func TestTaskNeighboursPrevNext(t *testing.T) {
 	s.messages["lead"] = []harness.Message{{ID: "1", Role: "assistant", Text: "好", At: 1}}
 
 	tt := openTestUI(t, s, 1360, 860)
-	waitText(t, tt, "需要你  1")
+	waitText(t, tt, "要继续吗？")
 	if tt.HasText("待开始") {
 		t.Fatalf("empty group 待开始 should not be shown: %q", tt.Texts())
 	}
 
 	// Open first task (任务-需要你): 上一条 disabled, 下一条 goes to 任务-进行中.
 	mustClick(t, tt, "任务-需要你")
-	waitText(t, tt, "返回任务列表")
+	waitText(t, tt, "关闭任务")
 	if prev, ok := tt.AccessByRole(ui.RoleButton, "上一条"); !ok || !prev.Disabled {
 		t.Errorf("at first task, 上一条 should be disabled: %+v", prev)
 	}
@@ -139,42 +139,23 @@ func TestNarrowWindow(t *testing.T) {
 
 	tt := openTestUI(t, s, 1000, 760)
 	waitText(t, tt, "主对话内容")
-	if _, ok := tt.Find("任务"); !ok {
-		t.Fatal("in medium width (1000), topbar should show 任务 button")
-	}
-	if tt.HasText("登录限流") {
-		t.Fatal("in medium width (1000), right column should not show beside main chat")
-	}
-
-	// Open tasks drawer (420px from right), then task page.
-	mustClick(t, tt, "任务")
-	waitText(t, tt, "登录限流")
 	mustClick(t, tt, "登录限流")
-	waitText(t, tt, "返回任务列表")
-	titleBox, ok := tt.Find("登录限流")
-	if !ok || titleBox.X < 1000-taskPaneDefaultW {
-		t.Fatalf("medium drawer task title box = %+v, ok=%v", titleBox, ok)
-	}
-
-	// Esc goes back to task list, second Esc closes drawer.
-	tt.Key(0, ui.KeyEscape)
-	waitText(t, tt, "需要你  1")
+	waitText(t, tt, "关闭任务")
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(250 * time.Millisecond)
-	waitGone(t, tt, "需要你  1")
+	waitGone(t, tt, "关闭任务")
 	waitText(t, tt, "主对话内容")
 
-	// Compact (<820) opens tasks full-width, and sidebar from left.
+	// Compact (<820) opens the sidebar from the left and a task over it all.
 	tt.Resize(760, 760)
-	if _, ok := tt.Find("侧栏"); !ok {
-		t.Fatal("in compact width (760), topbar should show 侧栏 button")
-	}
-	mustClick(t, tt, "任务")
-	waitText(t, tt, "登录限流")
+	mustClick(t, tt, "侧栏")
+	waitText(t, tt, "保留旧接口？")
 	mustClick(t, tt, "登录限流")
-	waitText(t, tt, "返回任务列表")
-	mustClick(t, tt, "返回任务列表")
-	waitText(t, tt, "需要你  1")
+	waitText(t, tt, "关闭任务")
+	mustClick(t, tt, "关闭任务")
+	tt.Advance(250 * time.Millisecond)
+	waitGone(t, tt, "关闭任务")
+	waitText(t, tt, "主对话内容")
 }
 
 func TestTaskPageNoDuplicateQuestionAndOutputPreview(t *testing.T) {
@@ -210,14 +191,11 @@ func TestTaskPageNoDuplicateQuestionAndOutputPreview(t *testing.T) {
 	s.outputs["src/login.go"] = rpc.Response{Kind: "diff", Text: "@@ -1,2 +1,3 @@\n+limit := 5\n return ok"}
 
 	tt := openTestUI(t, s, 1360, 860)
-	// List shows small preview for review task (首页改版).
-	waitText(t, tt, "web/home.css")
-	waitText(t, tt, "+font-size: 24px;")
-
 	// Open f1 task page: question appears ONLY ONCE as visible text (in ask card), NOT duplicated in status line.
+	waitText(t, tt, "已派工")
 	mustClick(t, tt, "登录限流")
 	waitText(t, tt, "旧入口要保留吗？")
-	waitText(t, tt, "较早的几步")
+	waitText(t, tt, "1 / 2")
 	waitText(t, tt, "src/login.go")
 	if tt.HasText("需要你 · 旧入口要保留吗？") {
 		t.Errorf("status line duplicated question; texts=%q", tt.Texts())
@@ -238,6 +216,6 @@ func TestTaskPageNoDuplicateQuestionAndOutputPreview(t *testing.T) {
 	// Click output card to view diff, then return to task page.
 	mustClick(t, tt, "src/login.go")
 	waitText(t, tt, "@@ -1,2 +1,3 @@")
-	mustClick(t, tt, "返回")
+	mustClick(t, tt, "返回任务页")
 	waitText(t, tt, "登录每分钟最多 5 次。")
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -65,15 +66,6 @@ func TestIMEComposingEnterDoesNotSend(t *testing.T) {
 	if got := s.callsOf("send")[0].Text; got != "先写中文\n第二行" {
 		t.Errorf("sent %q, want %q", got, "先写中文\n第二行")
 	}
-
-	// Also verify "添加任务" input ignores Enter while composing.
-	mustClick(t, tt, "添加任务")
-	tt.Compose("renwu", 5)
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if got := s.callsOf("send"); len(got) != 1 {
-		t.Fatalf("Enter while composing in 添加任务 sent %+v", got)
-	}
 }
 
 func TestWatchPushKeepsDraftFocusAndScroll(t *testing.T) {
@@ -126,8 +118,8 @@ func TestWatchPushKeepsDraftFocusAndScroll(t *testing.T) {
 
 	// Also open and close a task in the right column.
 	mustClick(t, tt, "登录限流")
-	waitText(t, tt, "返回任务列表")
-	mustClick(t, tt, "返回任务列表")
+	waitText(t, tt, "关闭任务")
+	mustClick(t, tt, "关闭任务")
 	waitText(t, tt, "新任务乙")
 
 	// Re-verify draft and scroll position (focus was intentionally clicked on task list, so check watch push alone first next).
@@ -144,7 +136,7 @@ func TestWatchPushKeepsDraftFocusAndScroll(t *testing.T) {
 	s.push(func() {
 		s.live["t1"] = rpc.Live{Thread: "t1", State: "working", Step: "跑测试"}
 	})
-	waitText(t, tt, "跑测试")
+	waitText(t, tt, "进行中")
 	if !tt.Focused("消息草稿") {
 		t.Error("composer lost focus on status push")
 	}
@@ -182,8 +174,8 @@ func TestHoldPlaceOnFoldAndLongExpandAndLeftAlign(t *testing.T) {
 	if !ok {
 		t.Fatal("missing fold row")
 	}
-	// Sidebar is 206, middle padding 20, arrow ~20 -> left edge of title is well under 310 (center would be > 500).
-	if foldBox.X > 320 {
+	// It starts where the replies start.
+	if reply, ok := tt.Find("段落 24"); ok && math.Abs(float64(foldBox.X-reply.X)) > 1 {
 		t.Errorf("fold row looks centered instead of left-aligned: box=%+v", foldBox)
 	}
 

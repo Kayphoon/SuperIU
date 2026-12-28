@@ -40,6 +40,23 @@ func pageStateText(v rpc.Live) string {
 	return stateText(v)
 }
 
+// threadMark is the drawn state of one thread.
+func threadMark(state string) string {
+	switch state {
+	case "needs_you":
+		return "needs"
+	case "working", "starting":
+		return "doing"
+	case "error":
+		return "error"
+	case "ended":
+		return "stopped"
+	case "done":
+		return "review"
+	}
+	return "todo"
+}
+
 // status reads one thread's live view and follows it.
 func (a *app) status(thread string) rpc.Live { return a.live.Get()[thread] }
 

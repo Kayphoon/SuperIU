@@ -95,7 +95,7 @@ func TestMultiWindowLiveSyncSingleWatchAndDedupe(t *testing.T) {
 	}
 
 	// Right-click in task list also opens (or focuses) that task's window.
-	mustClick(t, main.tt, "返回任务列表")
+	mustClick(t, main.tt, "关闭任务")
 	ta.waitText(main, "首页改版")
 	if err := main.tt.RightClick("登录限流"); err != nil {
 		t.Fatalf("RightClick(登录限流): %v", err)
@@ -180,7 +180,7 @@ func TestMultiWindowAskAnswerCollapsesBothAndSendsOnce(t *testing.T) {
 	ta.waitText(taskWin, "旧入口要保留吗？")
 
 	// Answer in the task window while RPC is in flight -> main window immediately shows 正在送出… and cannot double-send.
-	mustClick(t, taskWin.tt, "确认")
+	mustClick(t, taskWin.tt, "就这样做")
 	ta.waitText(taskWin, "正在送出…")
 	ta.waitText(main, "正在送出…")
 	_ = main.tt.Click("正在送出…")
@@ -335,10 +335,10 @@ func TestMultiWindowIndependentScrollExpandAndSelection(t *testing.T) {
 	ta, main := openTestApp(t, s)
 	ta.waitText(main, "任务项-29")
 
-	// Open standalone task list window via right pane "任务菜单" menu.
-	mustClick(t, main.tt, "任务菜单")
-	if err := main.tt.ChooseMenuItem("在新窗口中打开"); err != nil {
-		t.Fatalf("任务菜单 ChooseMenuItem: %v", err)
+	// Open standalone task list window from the project's menu.
+	mustClick(t, main.tt, "切换项目")
+	if err := main.tt.ChooseMenuItem("在新窗口中打开任务列表"); err != nil {
+		t.Fatalf("切换项目 ChooseMenuItem: %v", err)
 	}
 	listWin := ta.waitWindow(winTaskList, "p", "")
 	ta.waitText(listWin, "任务项-29")
@@ -366,7 +366,7 @@ func TestMultiWindowIndependentScrollExpandAndSelection(t *testing.T) {
 	// Clicking a task in listWin expands it inside listWin without changing main window's pane.
 	mustClick(t, listWin.tt, "任务项-10")
 	ta.waitText(listWin, "返回任务列表")
-	if main.tt.HasText("返回任务列表") {
+	if main.tt.HasText("关闭任务") {
 		t.Fatal("opening task in listWin must not change main window selection")
 	}
 	// Back to list in listWin keeps listWin's scroll position.
@@ -504,7 +504,7 @@ func TestMultiWindowNotificationsAndClickRouting(t *testing.T) {
 	if taskWin.focusCount != taskFocusBefore+1 {
 		t.Fatalf("clicking t1 notification did not focus existing taskWin: focus=%d", taskWin.focusCount)
 	}
-	if main.tt.HasText("返回任务列表") {
+	if main.tt.HasText("关闭任务") {
 		t.Fatal("clicking t1 notification should not switch main window when taskWin is open")
 	}
 
@@ -514,5 +514,5 @@ func TestMultiWindowNotificationsAndClickRouting(t *testing.T) {
 	notifT2.open()
 	reopened := ta.waitWindow(winMain, "", "")
 	ta.waitText(reopened, "t2 后台问题")
-	ta.waitText(reopened, "返回任务列表")
+	ta.waitText(reopened, "关闭任务")
 }

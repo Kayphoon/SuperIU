@@ -100,13 +100,13 @@ func TestSmoke(t *testing.T) {
 	if err := tt.Click("为移动端与桌面端登录接口补充滑动窗口限流策略"); err != nil {
 		t.Fatal(err)
 	}
-	wait("较早的几步")
+	wait("1 / 2")
 	wait("src/login.go")
 	shot("smoke-task")
-	if err := tt.Click("返回任务列表"); err != nil {
+	if err := tt.Click("关闭任务"); err != nil {
 		t.Fatal(err)
 	}
-	wait("待验收  1")
+	wait("待验收")
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("untracked reads: %v", u)
 	}

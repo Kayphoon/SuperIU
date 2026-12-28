@@ -31,10 +31,11 @@ func (p *pick) request(op, project string) rpc.Request {
 var effortNames = map[string]string{"": "默认强度", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
 
 func (p *pick) fields() {
-	ui.Row().Style(s.Gap(sp8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ui.SelectNamed(p.agent, agents, func(a string) string { return agentNames[a] }).Label("用哪个 agent")
-		ui.TextInput(p.model).Placeholder("默认模型").Label("模型").Style(s.Width(modelFieldW))
-		ui.SelectNamed(p.effort, []string{"", "low", "medium", "high", "xhigh", "max"}, func(e string) string { return effortNames[e] }).Label("强度")
+	look := s.Of(typeUI, s.Height(btnH), s.BorderWidth(hair), s.BorderColor(colorRule))
+	hbox(s.Gap(sp8), s.Wrap(true)).Children(func() {
+		ui.SelectNamed(p.agent, agents, func(a string) string { return agentNames[a] }).Label("用哪个 agent").Style(look)
+		ui.TextInput(p.model).Placeholder("默认模型").Label("模型").Style(look, s.Width(modelFieldW), s.PlaceholderColor(colorFaint))
+		ui.SelectNamed(p.effort, []string{"", "low", "medium", "high", "xhigh", "max"}, func(e string) string { return effortNames[e] }).Label("强度").Style(look)
 	})
 }
 
@@ -44,99 +45,53 @@ func (w *window) mainView(project string) {
 	}
 	a := w.app
 	lead := ui.NewMemo(func() string { return w.project().PrimaryID })
-
-	// Top bar (height 52): project name + agent description; bottom border shows when scrolled.
-	ui.Row().Style(
-		s.Height(topBarH), s.NoShrink(true),
-		s.Padding(0, sp16), s.Gap(sp8), s.Align(s.Center),
-		s.Background(colorBg), s.MinWidth(0),
-		s.Dynamic(func() s.Attr {
-			id := lead.Get()
-			if id != "" && w.scrollState("talk:"+project+"/"+id).Y() > 0 {
-				return s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(colorBorder))
+	titleBar(sp24, sp16, w.chatAtEdge, func() {
+		w.sidebarButton()
+		ui.Text("主对话").Style(typeUIStrong, s.NoShrink(true))
+		ui.Text(func() string {
+			p := w.project()
+			if p.PrimaryID == "" {
+				return ""
 			}
-			return s.BorderWidth(0)
-		}),
-	).Children(func() {
-		// Compact (<820) sidebar toggle button.
-		ui.Show(func() bool { return w.widthClass() == widthCompact }, func() {
-			iconBtn(icoPanelLeft, "侧栏", "打开侧栏", func() {
-				w.tasksOpen.Set(false)
-				w.sidebarOpen.Set(!w.sidebarOpen.Peek())
-			}).KeepFocus()
-		})
-		ui.Column().Style(flex, s.MinWidth(0), s.Justify(s.Center)).Children(func() {
-			ui.Text(func() string { return w.project().Name }).Style(typeHeading, s.MaxLines(1), s.Ellipsis("…"))
-			ui.Show(func() bool { return lead.Get() != "" }, func() {
-				ui.Text(func() string {
-					p := w.project()
-					if p.PrimaryID == "" {
-						return ""
-					}
-					text := engineText(threadOf(p, p.PrimaryID)) + " · " + pageStateText(a.status(p.PrimaryID))
-					if l := p.Lead(); l != nil && l.Soft {
-						text += " · 只靠说明约束"
-					}
-					return text
-				}).Style(typeCaption, s.MaxLines(1), s.Ellipsis("…"), s.MinWidth(0))
-			})
-		})
-		ui.DynamicOn(lead.Get, func(id string) {
-			if id == "" {
-				return
+			words := engineText(threadOf(p, p.PrimaryID)) + " · " + pageStateText(a.status(p.PrimaryID))
+			if l := p.Lead(); l != nil && l.Soft {
+				words += " · 只靠说明约束"
 			}
-			t := a.talk(project, id)
-			term := w.terminal(project, id)
-			ui.Show(term, func() {
-				iconBtn(icoMessage, "对话", "返回对话", func() { term.Set(false) })
-			}, func() {
-				iconBtn(icoTerminal, "终端", "查看终端", func() { term.Set(true); t.fetchScreen() })
-			})
-			iconBtn(icoSwitch, "换 agent", "换主对话的 agent", func() {
-				p := w.pick(project)
-				if !p.open.Peek() {
-					now := threadOf(w.peek(), id)
-					if now.Agent != "" {
-						p.agent.Set(now.Agent)
-					}
-					p.model.Set(now.Model)
-					p.effort.Set(now.Effort)
-				}
-				p.open.Set(!p.open.Peek())
-			}).Disabled(a.locked)
-		})
+			return words
+		}).Style(typeUI, s.TextColor(colorFaint), s.Margin(0, 0, 0, sp4), flex, oneLine)
 		w.holdButton(project)
-		// Medium/compact (<1140) tasks drawer toggle button with urgent warn dot.
-		ui.Show(w.narrow, func() {
-			hasUrgent := func() bool {
-				live := a.live.Get()
-				for _, f := range w.project().Features {
-					if groupOf(f, live) == "needs" {
-						return true
-					}
-				}
-				return false
+		ui.DynamicOn(lead.Get, func(id string) {
+			if id != "" {
+				w.termSwitch(a.talk(project, id), w.terminal(project, id))
 			}
-			iconBtnBody("任务", "打开任务栏", func() {
-				w.sidebarOpen.Set(false)
-				w.tasksOpen.Set(!w.tasksOpen.Peek())
-			}, func() {
-				glyph(icoPanelRight)
-				ui.Show(hasUrgent, func() {
-					urgentDot().Style(s.Position(s.Absolute), s.Top(sp4), s.Right(sp4))
-				})
-			}).KeepFocus()
 		})
 	})
-
+	w.banners()
 	w.notices(project)
 	ui.DynamicOn(func() bool { return lead.Get() == "" }, func(none bool) {
 		if none {
 			w.firstWords(project)
 			return
 		}
-		w.switcher(project)
 		w.mainTalk(project, lead)
+	})
+}
+
+// sidebarButton opens the sidebar where it has no room of its own, and says
+// whether something in it waits.
+func (w *window) sidebarButton() {
+	waits := func() bool {
+		live := w.app.live.Get()
+		return slices.ContainsFunc(w.app.state.Get().Projects, func(p projects.Project) bool { return !p.Archived && projectWaits(p, live) })
+	}
+	ui.Show(func() bool { return w.widthClass() == widthCompact }, func() {
+		press("侧栏", func() { w.sidebarOpen.Set(!w.sidebarOpen.Peek()) }, hoverWash, s.Width(iconBtnSize), s.Height(iconBtnSize), s.Justify(s.Center), s.NoShrink(true), s.Margin(0, sp6, 0, -sp6)).
+			Tooltip("打开侧栏").KeepFocus().Children(func() {
+			icon(icoSidebar, iconSize, colorSoft)
+			ui.Show(waits, func() {
+				ui.Box().Style(s.Position(s.Absolute), s.Top(sp2), s.Right(sp2), s.Width(sp8), s.Height(sp8), s.Radius(radFull), s.Background(colorCallFill), s.BorderWidth(1), s.BorderColor(colorBg))
+			})
+		})
 	})
 }
 
@@ -150,7 +105,7 @@ func (w *window) holdButton(project string) {
 		return any && p.Held == ""
 	}
 	ui.Show(busy, func() {
-		iconBtn(icoCircleStop, "全部停止", "全部停止", func() {
+		iconBtn(icoStop, "全部停止", "全部停止", func() {
 			w.write("全部停止", rpc.Request{Op: "hold", Project: project}, nil)
 		}).Disabled(a.locked)
 	})
@@ -160,21 +115,17 @@ func (w *window) holdButton(project string) {
 func (w *window) notices(project string) {
 	a := w.app
 	centered := func(body func()) {
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(sp4, sp16)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Gap(sp8)).Children(body)
+		hbox(s.Width(s.Fill), s.Justify(s.Center), s.Padding(sp4, 0), s.NoShrink(true)).Children(func() {
+			vbox(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Padding(0, sp36), s.Gap(sp8)).Children(body)
 		})
 	}
 	bar := func(on func() bool, text func() string, action string, do func()) {
 		ui.Show(on, func() {
 			centered(func() {
-				ui.Row().Style(
-					s.Gap(sp12), s.Align(s.Center), s.Padding(sp8, sp12),
-					s.Radius(rad12), s.BorderWidth(1), s.BorderColor(colorBorder),
-					s.Background(colorSurface),
-				).Children(func() {
+				hbox(s.Gap(sp12), s.Padding(sp6, sp6, sp6, sp16), s.MinHeight(46), s.Radius(rad12), s.Background(colorWash)).Children(func() {
 					ui.Text(text).Style(typeUI, flex)
 					if action != "" {
-						ui.Button(action).Disabled(a.locked).OnClick(do)
+						lineBtn(action, do).Disabled(a.locked)
 					}
 				})
 			})
@@ -221,42 +172,56 @@ func (w *window) switcher(project string) {
 	p := w.pick(project)
 	ui.Show(p.open, func() {
 		now := threadOf(w.peek(), w.peek().PrimaryID)
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(sp8, sp16)).Children(func() {
-			ui.Column().Style(
-				s.Width(s.Fill), s.MaxWidth(chatMaxW),
-				s.Padding(sp16), s.Gap(sp12), s.Radius(rad12),
-				s.BorderWidth(1), s.BorderColor(colorBorder),
-				s.Background(colorSurface),
-			).Children(func() {
-				ui.Text("换主对话的 agent").Style(typeUIStrong)
-				p.fields()
-				ui.Text("新会话会拿到项目指令、记忆、所有线程的状态和最近几轮对话。线程照常跑，回报送给新的主对话。").Style(typeCaption)
-				busy := func() bool {
-					p := w.project()
-					return a.locked() || a.status(p.PrimaryID).State == "working" || p.NextID != ""
-				}
-				ui.Show(func() bool { return a.status(w.project().PrimaryID).State == "working" }, func() {
-					ui.Text("主对话这一轮还没结束，等它停下或先点「停止」。").Style(typeCaption)
-				})
-				ui.Row().Style(s.Gap(sp8), s.Wrap(true)).Children(func() {
-					ui.PrimaryButton("切换").Disabled(busy).OnClick(func() {
-						w.write("切换主对话", p.request("switchLead", project), func(rpc.Response) { p.open.Set(false) })
-					})
-					ui.Button("取消").OnClick(func() { p.open.Set(false) })
-					// Sessions that led before can go on where they stopped.
-					seen := []string{now.ID}
-					for _, l := range slices.Backward(w.peek().Leads) {
-						if slices.Contains(seen, l.Thread) {
-							continue
-						}
-						seen = append(seen, l.Thread)
-						ui.Button("接着上次的 " + engineText(threadOf(w.peek(), l.Thread))).Disabled(busy).OnClick(func() {
-							w.write("切换主对话", rpc.Request{Op: "switchLead", Project: project, Thread: l.Thread}, func(rpc.Response) { p.open.Set(false) })
-						})
+		vbox(s.Width(s.Fill), s.Padding(sp16, sp20), s.Gap(sp12), s.Radius(rad12), s.Background(colorWash)).Children(func() {
+			ui.Text("换主对话的 agent").Style(typeHeading)
+			p.fields()
+			ui.Text("新会话会拿到项目指令、记忆、所有线程的状态和最近几轮对话。线程照常跑，回报送给新的主对话。").Style(typeUI, s.TextColor(colorSoft))
+			busy := func() bool {
+				p := w.project()
+				return a.locked() || a.status(p.PrimaryID).State == "working" || p.NextID != ""
+			}
+			ui.Show(func() bool { return a.status(w.project().PrimaryID).State == "working" }, func() {
+				ui.Text("主对话这一轮还没结束，等它停下或先点「停止」。").Style(typeUI)
+			})
+			hbox(s.Gap(sp6), s.Wrap(true)).Children(func() {
+				fillBtn(always("切换"), func() {
+					w.write("切换主对话", p.request("switchLead", project), func(rpc.Response) { p.open.Set(false) })
+				}).Disabled(busy)
+				sideBtn("取消", func() { p.open.Set(false) })
+				// Sessions that led before can go on where they stopped.
+				seen := []string{now.ID}
+				for _, l := range slices.Backward(w.peek().Leads) {
+					if slices.Contains(seen, l.Thread) {
+						continue
 					}
-				})
+					seen = append(seen, l.Thread)
+					sideBtn("接着上次的 "+engineText(threadOf(w.peek(), l.Thread)), func() {
+						w.write("切换主对话", rpc.Request{Op: "switchLead", Project: project, Thread: l.Thread}, func(rpc.Response) { p.open.Set(false) })
+					}).Disabled(busy)
+				}
 			})
 		})
+	})
+}
+
+// agentPicker stands in the composer: who leads, and the way to change it.
+func (w *window) agentPicker(project string) {
+	name := func() string { p := w.project(); return agentNames[threadOf(p, p.PrimaryID).Agent] }
+	press("换 agent", func() {
+		p := w.pick(project)
+		if !p.open.Peek() {
+			lead := w.peek()
+			now := threadOf(lead, lead.PrimaryID)
+			if now.Agent != "" {
+				p.agent.Set(now.Agent)
+			}
+			p.model.Set(now.Model)
+			p.effort.Set(now.Effort)
+		}
+		p.open.Set(!p.open.Peek())
+	}, hoverWash, s.Height(iconBtnSize), s.Padding(0, sp8), s.Gap(sp4), s.Margin(0, 0, 0, -sp8)).Tooltip("换主对话的 agent").Disabled(w.app.locked).Children(func() {
+		ui.Text(name).Style(tx(12, 18, s.Medium, colorSoft), s.NoWrap(true))
+		icon(icoChevronDown, 13, colorFaint)
 	})
 }
 
@@ -264,13 +229,13 @@ func (w *window) firstWords(project string) {
 	a := w.app
 	p := w.pick(project)
 	t := a.talk(project, "first")
-	ui.Column().Style(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(sp24), s.Gap(sp12)).Children(func() {
-		ui.Text("说目标，主对话来拆").Style(typeHeading)
-		ui.Text("它只负责派活和收结果，代码由线程去写。").Style(typeCaption)
+	vbox(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(sp24)).Children(func() {
+		ui.Text("说目标，主对话来拆").Style(typeTitle)
+		ui.Text("它只负责派活和收结果，代码由线程去写。").Style(typeBody, s.TextColor(colorSoft), s.Margin(sp6, 0, sp24, 0))
 		p.fields()
-		ui.Text(func() string { return w.project().Root }).Selectable().Style(typeCaption, s.NoWrap(true))
+		ui.Text(func() string { return w.project().Root }).Selectable().Style(typeCaption, s.TextColor(colorFaint), oneLine, s.Margin(sp16, 0, 0, 0))
 	})
-	w.composer(t, func() string { return "说目标，主对话来拆" }, func() string {
+	w.composer(t, always("说目标，主对话来拆"), func() string {
 		switch {
 		case a.offline.Get():
 			return "和 dev 断开了，可以先写着，连上后再发。"
@@ -294,7 +259,7 @@ func (w *window) firstWords(project string) {
 				}
 			}
 		})
-	}, true)
+	}, nil)
 }
 
 func (w *window) mainTalk(project string, lead *ui.Memo[string]) {
@@ -310,17 +275,15 @@ func (w *window) mainTalk(project string, lead *ui.Memo[string]) {
 			p, _ := find(a.state.Get(), project)
 			return append(withTimeLabels(mainRows(p, messages)), waitingRows(id, t.bubbles.Get(), a.status(id).Queue, p.Reports)...)
 		}, "说目标，主对话来拆。", true)
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, sp16)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Gap(sp8)).Children(func() {
-				w.askCard(project, id, func() { term.Set(true); t.fetchScreen() })
-				ui.Show(func() bool { return a.status(id).State == "ended" }, func() {
-					ui.Button("恢复").Disabled(a.locked).OnClick(func() {
-						w.write("恢复会话", rpc.Request{Op: "revive", Project: project, Thread: id}, nil)
-					})
-				})
+		hbox(s.Width(s.Fill), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+			vbox(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Padding(0, sp36), s.Gap(sp8)).Children(func() {
+				show := func() { term.Set(true); t.fetchScreen() }
+				w.askCard(project, id, show)
+				w.stopCard(project, id, show)
+				w.switcher(project)
 			})
 		})
-		w.composer(t, func() string { return "说目标，主对话来拆。它忙的时候也能发" }, func() string { return w.whyNot(id) }, t.say, true)
+		w.composer(t, always("说目标，主对话来拆"), func() string { return w.whyNot(id) }, t.say, func() { w.agentPicker(project) })
 		ui.Watch(func() bool { return a.status(id).State == "done" && w.ctx.WindowActive().Get() }, func(done, _ bool) {
 			if done {
 				a.seen(project, id)

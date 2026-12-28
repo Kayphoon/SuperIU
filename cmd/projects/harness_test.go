@@ -20,6 +20,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// A machine without the Mac's own fonts names one that has Chinese weights.
+func init() { uiFont = os.Getenv("SIU_FONT") }
+
 type recordedNotif struct {
 	id, title, body string
 	open            func()
@@ -414,6 +417,7 @@ func saveShot(t *testing.T, tt *ui.Tester, name string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	tt.SetScale(2)
 	tt.Advance(time.Second)
 	f, err := os.Create(filepath.Join(dir, name+".png"))
 	if err != nil {

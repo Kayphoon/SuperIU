@@ -69,7 +69,7 @@ func TestAskCardPreselectConfirmDoubleClickChanged(t *testing.T) {
 	}
 
 	// Click 确认 twice while the first RPC is still in flight -> only ONE answer RPC sent.
-	mustClick(t, tt, "确认")
+	mustClick(t, tt, "就这样做")
 	waitText(t, tt, "正在送出…")
 	_ = tt.Click("正在送出…")
 	waitCond(t, tt, "answer call recorded", func() bool { return len(s.callsOf("answer")) == 1 })
@@ -102,11 +102,11 @@ func TestAskCardPreselectConfirmDoubleClickChanged(t *testing.T) {
 	if tt.Checked("允许") || tt.Checked("拒绝") {
 		t.Error("approval question must never preselect")
 	}
-	if btn, ok := tt.AccessByRole(ui.RoleButton, "确认"); !ok || !btn.Disabled {
+	if btn, ok := tt.AccessByRole(ui.RoleButton, "就这样做"); !ok || !btn.Disabled {
 		t.Errorf("确认 should be disabled until an approval option is picked: %+v", btn)
 	}
 	mustClick(t, tt, "拒绝")
-	mustClick(t, tt, "确认")
+	mustClick(t, tt, "就这样做")
 	// Server reports question changed.
 	waitText(t, tt, "问题已经变了，请看新的问题。")
 
@@ -139,7 +139,7 @@ func TestAskCardPreselectConfirmDoubleClickChanged(t *testing.T) {
 		s.live["lead"] = rpc.Live{Thread: "lead", State: "needs_you", Terminal: true, Size: 1}
 	})
 	waitText(t, tt, "它在终端里等你处理")
-	if tt.HasText("确认") {
+	if tt.HasText("就这样做") {
 		t.Errorf("unrecognized wait should not show 确认: %q", tt.Texts())
 	}
 	mustClick(t, tt, "打开终端")
@@ -185,9 +185,11 @@ func TestEditConflictProjectAndTask(t *testing.T) {
 		t.Fatalf("update calls = %+v", updates)
 	}
 
+	waitText(t, tt, "终端")
+
 	// 2) Task edit conflict.
 	mustClick(t, tt, "登录限流")
-	waitText(t, tt, "返回任务列表")
+	waitText(t, tt, "关闭任务")
 	mustClick(t, tt, "更多")
 	if err := tt.ChooseMenuItem("编辑标题和说明"); err != nil {
 		t.Fatalf("ChooseMenuItem: %v", err)
@@ -207,7 +209,7 @@ func TestEditConflictProjectAndTask(t *testing.T) {
 		t.Fatalf("task draft lost on conflict: %q", tt.Texts())
 	}
 	mustClick(t, tt, "保存任务")
-	waitText(t, tt, "返回任务列表")
+	waitText(t, tt, "关闭任务")
 	fUpdates := s.callsOf("updateFeature")
 	if len(fUpdates) != 2 || fUpdates[0].Rev != 1 || fUpdates[1].Rev != 2 {
 		t.Fatalf("updateFeature calls = %+v", fUpdates)
@@ -296,7 +298,7 @@ func TestNotificationsBackgroundOnlyNoDuplicates(t *testing.T) {
 	tt.SetWindowActive(true)
 	ns[0].open()
 	tt.Frame()
-	waitText(t, tt, "返回任务列表")
+	waitText(t, tt, "关闭任务")
 }
 
 func TestResponsiveWidthsLightAndDark(t *testing.T) {
@@ -330,7 +332,7 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 		"t5": {Thread: "t5", State: "done", Reply: "健康检查与退出日志已合入。"},
 	}
 
-	widths := []float32{760, 1000, 1140, 1750}
+	widths := []float32{760, 1000, 1360, 1750}
 	for _, dark := range []bool{false, true} {
 		mode := "light"
 		if dark {
@@ -365,12 +367,9 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 				waitText(t, tt, "读了 1 个文件，跑了 1 条命令")
 
 				// Verify header icon buttons sit cleanly inside window bounds without overlapping.
-				buttons := []string{"终端", "换 agent", "全部停止"}
+				buttons := []string{"终端", "全部停止", "换 agent", "发送"}
 				if w < mediumAt {
 					buttons = append([]string{"侧栏"}, buttons...)
-				}
-				if w < wideAt {
-					buttons = append(buttons, "任务")
 				}
 				var boxes []ui.Rect
 				for _, label := range buttons {
@@ -390,20 +389,15 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 				}
 				saveShot(t, tt, fmt.Sprintf("%d-%s-main", int(w), mode))
 
-				// Open tasks drawer for <1140 and capture overlay screenshot at 1000px.
-				if w < wideAt {
-					mustClick(t, tt, "任务")
+				if w < mediumAt {
+					mustClick(t, tt, "侧栏")
 					waitText(t, tt, "为移动端与桌面端登录接口补充")
-					if int(w) == 1000 {
-						saveShot(t, tt, fmt.Sprintf("%d-%s-drawer", int(w), mode))
-					}
+					saveShot(t, tt, fmt.Sprintf("%d-%s-sidebar", int(w), mode))
 				}
 				mustClick(t, tt, "为移动端与桌面端登录接口补充按账号和 IP 维度的滑动窗口限流策略")
 				waitText(t, tt, "旧版 /api/v1/login 入口要保留兼容还是直接下线？")
 				waitText(t, tt, "src/auth/login_limit.go")
-				if int(w) == 1750 {
-					saveShot(t, tt, fmt.Sprintf("%d-%s-task", int(w), mode))
-				}
+				saveShot(t, tt, fmt.Sprintf("%d-%s-task", int(w), mode))
 			})
 		}
 	}

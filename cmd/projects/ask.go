@@ -64,7 +64,7 @@ func (a *app) answer(project, thread string, ask harness.Ask, pick, text string,
 	})
 }
 
-// askCard shows what a thread waits for. Nothing is sent before 确认.
+// askCard shows what a thread waits for. Nothing is sent before 就这样做.
 func (w *window) askCard(project, thread string, terminal func()) {
 	a := w.app
 	type key struct {
@@ -84,17 +84,10 @@ func (w *window) askCard(project, thread string, terminal func()) {
 		if !k.on {
 			return
 		}
-		ui.Column().Style(
-			s.Padding(sp16), s.Gap(sp12), s.Radius(rad12),
-			s.BorderWidth(1), s.BorderColor(colorWarn),
-			s.Background(colorSurface),
-		).Label("要你定的事").Children(func() {
+		card(colorCallTint, func() {
 			if k.by {
-				ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
-					statusShape("needs")
-					ui.Text("它在终端里等你处理，例如登录或勾选多项。").Style(typeUIStrong, flex)
-				})
-				ui.PrimaryButton("打开终端").OnClick(terminal).Style(s.AlignSelf(s.Start))
+				ui.Text("它在终端里等你处理，例如登录或勾选多项。").Style(typeHeading)
+				fillBtn(always("打开终端"), terminal).Style(s.AlignSelf(s.Start))
 				return
 			}
 			ask := *a.live.Peek()[thread].Ask
@@ -103,13 +96,10 @@ func (w *window) askCard(project, thread string, terminal func()) {
 			if question == "" {
 				question = "它在等你选一项"
 			}
-			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
-				statusShape("needs")
-				ui.Text(question).Selectable().Style(typeUIStrong, flex)
-			})
+			ui.Text(question).Selectable().Style(typeHeading)
 			if ask.Detail != "" {
-				ui.ScrollView().Style(s.MaxHeight(detailScrollMaxH), s.Padding(sp8), s.Radius(rad8), s.Background(colorBg)).Children(func() {
-					ui.Text(ask.Detail).Selectable().Style(typeMonoUI)
+				ui.ScrollView().Style(s.MaxHeight(detailScrollMaxH), s.Padding(sp10, sp12), s.Radius(rad8), s.Background(colorSheet)).Children(func() {
+					ui.Text(ask.Detail).Selectable().Style(typeMono)
 				})
 			}
 			write := false
@@ -124,46 +114,91 @@ func (w *window) askCard(project, thread string, terminal func()) {
 						name = fmt.Sprintf("第 %d 项", i+1)
 					}
 					ui.RadioBase(c.pick, i).Label(name).Style(
-						motion(hoverTransition),
-						s.Direction(s.Vertical), s.Align(s.Stretch),
-						s.Padding(sp8, sp12), s.Gap(sp4), s.Radius(rad8),
-						s.BorderWidth(1), s.BorderColor(colorBorder), s.MinWidth(0),
-						s.Hover(s.Background(colorHoverOverlay)),
-						s.Checked(s.BorderColor(colorAccent), s.Background(colorSelected)),
+						s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.Start), s.Width(s.Fill),
+						s.Padding(sp8, 0), s.Gap(sp12), s.Radius(rad8), s.BorderWidth(0), s.MinWidth(0),
+						s.Background(s.Transparent), s.Hover(s.Opacity(.75)), motion(hoverTransition),
 					).Children(func() {
-						ui.Row().Style(s.Gap(sp8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-							ui.Text(name).Style(typeUI, s.MinWidth(0))
-							if o.Recommended {
-								ui.Text("推荐").Style(typeMicro, s.TextColor(colorAccent), s.NoShrink(true))
+						hbox(s.Height(22)).Children(func() { choiceMark(func() bool { return c.pick.Get() == i }) })
+						vbox(flex).Children(func() {
+							hbox(s.Gap(sp8)).Children(func() {
+								ui.Text(name).Style(typeStrong, s.MinWidth(0))
+								if o.Recommended {
+									ui.Text("线程推荐").Style(typeCaption, s.NoShrink(true))
+								}
+							})
+							if o.Detail != "" {
+								ui.Text(o.Detail).Style(typeUI, s.TextColor(colorSoft))
 							}
 						})
-						if o.Detail != "" {
-							ui.Text(o.Detail).Style(typeCaption)
-						}
 					})
 				}
-			}).Label(question).Style(s.Gap(sp8))
+			}).Label(question).Style(s.Gap(0))
 			if write {
-				ui.Text("都不合适的话，在下面的输入框写你自己的答案。").Style(typeCaption)
+				ui.Text("都不合适的话，在下面的输入框写你自己的答案。").Style(typeUI, s.TextColor(colorSoft))
 			}
 			ui.Show(func() bool { return c.problem.Get() != "" }, func() {
-				ui.Text(c.problem).Style(typeCaption, s.TextColor(colorBad))
+				ui.Text(c.problem).Style(typeUI, s.TextColor(colorBad))
 			})
-			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
-				ui.PrimaryButton(func() string {
+			hbox(s.Gap(sp6)).Children(func() {
+				fillBtn(func() string {
 					switch {
 					case c.sending.Get():
 						return "正在送出…"
 					case c.answered.Get():
 						return "已送出"
 					}
-					return "确认"
-				}).Disabled(func() bool {
+					return "就这样做"
+				}, func() { a.answer(project, thread, ask, strconv.Itoa(c.pick.Peek()), "", nil) }).Disabled(func() bool {
 					return c.pick.Get() < 0 || c.sending.Get() || c.answered.Get() || a.offline.Get()
-				}).OnClick(func() { a.answer(project, thread, ask, strconv.Itoa(c.pick.Peek()), "", nil) })
-				ui.Button("打开终端").OnClick(terminal).Style(quiet)
+				})
+				sideBtn("打开终端", terminal)
 			})
-		})
+		}).Label("要你定的事")
+	})
+}
+
+// choiceMark is the round mark of one answer, yellow once it is picked.
+func choiceMark(on func() bool) {
+	ui.Box().Style(s.Width(iconSize), s.Height(iconSize), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+		if on() {
+			p.Fill(r, colorCallFill, radFull)
+			p.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 5, W: 6, H: 6}, colorOnCall, radFull)
+			return
+		}
+		p.Border(r, colorFaint, 1.5, radFull)
+	})
+}
+
+// stopCard says why a thread stands still, and what gets it going again.
+func (w *window) stopCard(project, thread string, terminal func()) {
+	a := w.app
+	ui.DynamicOn(func() string {
+		if v := a.status(thread); v.State == "error" || v.State == "ended" {
+			return v.State
+		}
+		return ""
+	}, func(state string) {
+		switch state {
+		case "error":
+			card(colorBadTint, func() {
+				hbox(s.Gap(sp10), s.Align(s.Start)).Children(func() {
+					hbox(s.Height(sp24)).Children(func() { mark("error", 17, 0) })
+					ui.Text("它出错停下了").Style(typeHeading)
+				})
+				ui.Text("终端里能看到出错的原文。处理好以后，在下面写一句，它就接着做。").Style(typeUI)
+				hbox(s.Gap(sp6)).Children(func() { fillBtn(always("看终端"), terminal) })
+			}).Label("出错停下的线程")
+		case "ended":
+			card(colorWash, func() {
+				ui.Text("这条会话已退出").Style(typeHeading)
+				ui.Text("对话和改动都还在，恢复后接着说。").Style(typeUI, s.TextColor(colorSoft))
+				hbox(s.Gap(sp6)).Children(func() {
+					fillBtn(always("恢复"), func() {
+						w.write("恢复会话", rpc.Request{Op: "revive", Project: project, Thread: thread}, nil)
+					}).Disabled(a.locked)
+				})
+			})
+		}
 	})
 }
 

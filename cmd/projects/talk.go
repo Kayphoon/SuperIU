@@ -219,81 +219,67 @@ var bubbleNotes = map[string]string{
 
 const longText = 3000
 
+// rowPad is the room above and below one entry of a conversation.
+func rowPad(kind string) (top, bottom float32) {
+	switch kind {
+	case "user", "pending", "waiting":
+		return 20, sp10
+	case "assistant":
+		return sp12, sp6
+	case "tools", "report", "brief", "note":
+		return sp2, sp2
+	case "task":
+		return 0, 0
+	case "time":
+		return sp24, sp2
+	}
+	return sp8, sp8
+}
+
 func (w *window) row(t *talk, r row, hold func()) {
 	a := w.app
 	openKey := func(k string) string { return t.project + "/" + t.thread + "/" + k }
 	fold := func(title string, body func()) {
 		open := w.isOpened(openKey(r.key))
-		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Button("").Label(title).OnClick(func() {
+		vbox(s.Grow(1)).Children(func() {
+			press(title, func() {
 				if hold != nil {
 					hold()
 				}
 				open.Set(!open.Peek())
-			}).Style(
-				quiet, motion(hoverTransition),
-				s.Justify(s.Start), s.Height(navRowH), s.Padding(0, sp8), s.Gap(sp8),
-				s.Align(s.Center), s.MinWidth(0),
-			).Children(func() {
-				glyph(icoChevronRight).Style(
-					s.TextColor(colorMuted),
-					motion(drawerTransition),
-					s.Dynamic(func() s.Attr {
-						if open.Get() {
-							return s.Rotate(90)
-						}
-						return s.Attr{}
-					}),
-				)
-				ui.Text(title).Style(typeCaption, s.NoWrap(true), s.MinWidth(0))
+			}, s.Height(iconBtnSize), s.Gap(sp4), s.AlignSelf(s.Start)).Children(func() {
+				ui.Text(title).Style(typeUI, s.TextColor(colorFaint), oneLine)
+				turn(open.Get, 13)
 			})
 			ui.Show(open, func() {
-				ui.Column().Style(
-					s.Padding(sp8, sp12), s.Margin(sp4, 0, sp4, sp12),
-					s.Gap(sp8), s.Radius(rad12),
-					s.BorderWidth(1), s.BorderColor(colorBorder),
-					s.Background(colorSurface),
-				).Children(body)
+				vbox(s.Padding(sp12, sp16), s.Margin(sp4, 0, sp8, 0), s.Gap(sp10), s.Radius(rad12), s.Background(colorWash)).Children(body)
 			})
 		})
 	}
-	mine := func(text string, note func()) {
-		ui.Column().Style(s.Grow(1), s.Align(s.End), s.Gap(sp4), s.MinWidth(0)).Children(func() {
-			ui.Column().Style(
-				s.MaxWidth(bubbleMaxW), s.Padding(sp8, sp16), s.Radius(rad16),
-				s.Background(colorSelected), s.MinWidth(0), s.Gap(sp8),
-			).Children(func() {
-				w.long(t, r.key, text, hold, func(text string) { ui.Text(text).Selectable().Style(typeBody) })
+	mine := func(words string, note func()) {
+		vbox(s.Grow(1), s.Align(s.End), s.Gap(sp4)).Children(func() {
+			vbox(s.MaxWidth(bubbleMaxW), s.Padding(sp10, sp16), s.Radius(rad12), s.Background(colorWash), s.Gap(sp8)).Children(func() {
+				w.long(t, r.key, words, hold, func(words string) { ui.Text(words).Selectable().Style(typeInput) })
 			})
 			if note != nil {
-				note()
+				hbox(s.Gap(sp2)).Children(note)
 			}
 		})
 	}
 	switch r.kind {
 	case "time":
-		ui.Row().Style(s.Grow(1), s.Justify(s.Center), s.Padding(sp24, 0)).Children(func() {
-			ui.Text(r.text).Style(typeMicro, tabular)
-		})
+		ui.Text(r.text).Style(typeCaption, s.TextColor(colorFaint), tabular, s.Grow(1), s.TextAlign(s.Center))
 	case "user":
 		mine(r.text, nil)
 	case "assistant":
-		ui.Column().Style(s.Grow(1), s.Align(s.Start), s.MinWidth(0)).Children(func() {
-			ui.Column().Style(
-				s.MaxWidth(bubbleMaxW), s.MinWidth(0),
-				s.Padding(sp8, sp16), s.Radius(rad16),
-				s.Background(colorRaised), s.Overflow(s.Clip),
-			).Children(func() {
-				markdown.View(r.text, &prose)
-			})
-		})
+		vbox(s.Grow(1), s.Basis(0), s.Overflow(s.Clip)).Children(func() { markdown.View(r.text, &prose) })
 	case "notice":
 		ui.Text(r.text).Selectable().Style(typeCaption, s.Grow(1), s.TextAlign(s.Center))
 	case "divider":
-		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(sp12), s.Padding(sp8, 0)).Children(func() {
-			ui.Divider().Style(s.Grow(1))
-			ui.Text(r.title).Style(typeMicro)
-			ui.Divider().Style(s.Grow(1))
+		hbox(s.Grow(1), s.Gap(sp12)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.Height(hair), s.Background(colorLine))
+			ui.Text(r.title).Style(typeCaption, s.TextColor(colorFaint))
+			ui.Box().Style(s.Grow(1), s.Height(hair), s.Background(colorLine))
 		})
 	case "tools":
 		fold(r.title, func() {
@@ -310,64 +296,69 @@ func (w *window) row(t *talk, r row, hold func()) {
 	case "brief":
 		fold("自动附上的说明，里面有项目指令和记忆", func() { ui.Text(r.text).Selectable().Style(typeUI) })
 	case "earlier":
-		ui.Row().Style(s.Grow(1), s.Justify(s.Center)).Children(func() {
-			ui.Button(r.title).OnClick(func() { a.talk(t.project, r.item).fetch() }).Style(quiet, motion(hoverTransition), s.Padding(sp4, sp12))
+		hbox(s.Grow(1), s.Justify(s.Center)).Children(func() {
+			textBtn(r.title, func() { a.talk(t.project, r.item).fetch() })
 		})
 	case "task":
-		w.taskCard(t.project, r.item)
+		w.dispatchLine(t.project, r.item)
 	case "note":
-		ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(sp8), s.MinWidth(0)).Children(func() {
-			ui.Text("记住了："+r.text).Style(typeCaption, s.MinWidth(0))
-			ui.Button("撤回").Disabled(a.locked).OnClick(func() {
+		hbox(s.Grow(1), s.Gap(sp8)).Children(func() {
+			icon(icoCheck, 14, colorFaint)
+			ui.Text("记住了："+r.text).Style(typeUI, s.TextColor(colorSoft), s.MinWidth(0))
+			textBtn("撤回", func() {
 				w.write("撤回记忆", rpc.Request{Op: "forget", Project: t.project, Item: r.item}, nil)
-			}).Style(quiet, motion(hoverTransition), typeCaption, s.Padding(sp4, sp8))
+			}).Disabled(a.locked)
 		})
 	case "pending":
 		mine(r.text, func() {
-			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
-				ui.Text(func() string {
-					for _, b := range t.bubbles.Get() {
-						if b.id == r.item {
-							if b.why != "" {
-								return bubbleNotes[b.state] + "。" + b.why
-							}
-							return bubbleNotes[b.state]
+			ui.Text(func() string {
+				for _, b := range t.bubbles.Get() {
+					if b.id == r.item {
+						if b.why != "" {
+							return bubbleNotes[b.state] + "。" + b.why
 						}
+						return bubbleNotes[b.state]
 					}
-					return ""
-				}).Style(typeCaption)
-				switch r.title {
-				case "failed":
-					ui.Button("重新发送").OnClick(func() { t.dropBubble(r.item); t.send(r.text) }).Style(quiet, motion(hoverTransition))
-					ui.Button("放回输入框").OnClick(func() { t.dropBubble(r.item); t.restore(r.text) }).Style(quiet, motion(hoverTransition))
-				case "uncertain":
-					ui.Button("放回输入框").OnClick(func() { t.dropBubble(r.item); t.restore(r.text) }).Style(quiet, motion(hoverTransition))
-					ui.Button("知道了").OnClick(func() { t.dropBubble(r.item) }).Style(quiet, motion(hoverTransition))
 				}
-			})
+				return ""
+			}).Style(typeCaption, s.TextColor(deliveryInk(r.title)))
+			switch r.title {
+			case "failed":
+				textBtn("重新发送", func() { t.dropBubble(r.item); t.send(r.text) })
+				textBtn("放回输入框", func() { t.dropBubble(r.item); t.restore(r.text) })
+			case "uncertain":
+				textBtn("放回输入框", func() { t.dropBubble(r.item); t.restore(r.text) })
+				textBtn("知道了", func() { t.dropBubble(r.item) })
+			}
 		})
 	case "waiting":
 		mine(r.text, func() {
-			ui.Row().Style(s.Gap(sp8), s.Align(s.Center)).Children(func() {
-				ui.Text(map[string]string{"queued": "等它能收的时候发", "sending": "正在发…", "uncertain": "未确认送达，没有自动重发"}[r.title]).Style(typeCaption)
-				act := func(op string) func() {
-					return func() {
-						a.call(rpc.Request{Op: op, Project: t.project, Thread: r.thread, Item: r.item}, func(_ rpc.Response, err error) {
-							if err != nil && !w.closed {
-								w.problem.Set(explain(err))
-							}
-						})
-					}
+			ui.Text(map[string]string{"queued": "等它能收的时候发", "sending": "正在发…", "uncertain": "未确认送达，没有自动重发"}[r.title]).Style(typeCaption, s.TextColor(deliveryInk(r.title)))
+			act := func(op string) func() {
+				return func() {
+					a.call(rpc.Request{Op: op, Project: t.project, Thread: r.thread, Item: r.item}, func(_ rpc.Response, err error) {
+						if err != nil && !w.closed {
+							w.problem.Set(explain(err))
+						}
+					})
 				}
-				if r.title == "uncertain" {
-					ui.Button("重新发送").OnClick(act("resend")).Style(quiet, motion(hoverTransition))
-				}
-				if r.title != "sending" {
-					ui.Button("不发了").OnClick(act("discard")).Style(quiet, motion(hoverTransition))
-				}
-			})
+			}
+			if r.title == "uncertain" {
+				textBtn("重新发送", act("resend"))
+			}
+			if r.title != "sending" {
+				textBtn("不发了", act("discard"))
+			}
 		})
 	}
+}
+
+// deliveryInk is rose for a message that may not have arrived.
+func deliveryInk(state string) s.Color {
+	if state == "failed" || state == "uncertain" {
+		return colorBad
+	}
+	return colorFaint
 }
 
 func (t *talk) restore(text string) {
@@ -383,12 +374,12 @@ func (w *window) long(t *talk, key, text string, hold func(), show func(string))
 		open := w.isOpened(t.project + "/" + t.thread + "/" + key + ":long")
 		ui.Show(open, func() { show(text) }, func() {
 			show(string(r[:longText]) + "…")
-			ui.Button("展开全文").OnClick(func() {
+			textBtn("展开全文", func() {
 				if hold != nil {
 					hold()
 				}
 				open.Set(true)
-			}).Style(quiet, motion(hoverTransition), s.AlignSelf(s.Start))
+			}).Style(s.AlignSelf(s.Start), s.Margin(0, 0, 0, -sp8))
 		})
 		return
 	}
@@ -398,7 +389,7 @@ func (w *window) long(t *talk, key, text string, hold func(), show func(string))
 func callView(m harness.Message) {
 	switch {
 	case m.Role == "thinking":
-		ui.Text(m.Text).Selectable().Style(typeUI, s.TextColor(colorMuted))
+		ui.Text(m.Text).Selectable().Style(typeUI, s.TextColor(colorSoft))
 	case m.Kind == "result":
 		text := m.Text
 		if text == "" {
@@ -407,17 +398,17 @@ func callView(m harness.Message) {
 		if r := []rune(text); len(r) > 1500 {
 			text = string(r[:1500]) + "…"
 		}
-		color := colorMuted
+		color := colorSoft
 		if m.Failed {
 			color = colorBad
 		}
-		ui.Text(text).Selectable().Style(typeMonoUI, s.TextColor(color))
+		ui.Text(text).Selectable().Style(typeMonoSmall, s.TextColor(color))
 	default:
 		title := m.Title
 		if title == "" {
 			title = "工具"
 		}
-		ui.Text(title).Selectable().Style(typeUIStrong)
+		ui.Text(title).Selectable().Style(typeUI)
 	}
 }
 
@@ -445,31 +436,26 @@ func (w *window) history(t *talk, rows func() []row, empty string, centered bool
 			}
 		}
 		shown = ui.List(list, func(r row) string { return r.key }, func(r row, _ ui.ListRow) {
-			padBottom := sp12
-			if r.kind == "time" {
-				padBottom = 0
-			}
+			top, bottom := rowPad(r.kind)
+			side, width := sp20, float32(0)
 			if centered {
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, sp16, padBottom, sp16), s.MinWidth(0)).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.MinWidth(0)).Children(func() {
-						w.row(t, r, hold)
-					})
-				})
-				return
+				side, width = sp36, chatMaxW
 			}
-			ui.Row().Style(s.Width(s.Fill), s.Padding(0, sp16, padBottom, sp16), s.MinWidth(0)).Children(func() {
-				w.row(t, r, hold)
+			hbox(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+				line := ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(top, side, bottom, side))
+				if width > 0 {
+					line.Style(s.MaxWidth(width))
+				}
+				line.Children(func() { w.row(t, r, hold) })
 			})
 		}).FollowEnd().EstimatedRowHeight(estChatRowH)
 		shown.Element.TrackScroll(w.scrollState("talk:" + t.project + "/" + t.thread))
-		shown.Style(flex, s.Padding(sp12, 0, 0, 0))
+		shown.Style(flex, s.Padding(0, 0, sp16, 0))
 		ui.Show(func() bool { return !shown.AtEnd() && len(list.Get()) > 0 }, func() {
-			ui.Button("回到最新").OnClick(shown.ScrollToEnd).Style(
-				motion(hoverTransition),
-				s.Position(s.Absolute), s.Right(sp16), s.Bottom(sp12),
-				s.Radius(radFull), s.Padding(sp4, sp12),
-				s.Background(colorSurface), s.BorderWidth(1), s.BorderColor(colorBorder),
-			)
+			press("回到最新", shown.ScrollToEnd, sheet, s.Radius(radFull), s.Height(30), s.Padding(0, 14),
+				s.Position(s.Absolute), s.Right(sp20), s.Bottom(sp12)).Children(func() {
+				ui.Text("回到最新").Style(tx(12, 18, s.Medium, colorSoft))
+			})
 		})
 	})
 }
@@ -477,25 +463,25 @@ func (w *window) history(t *talk, rows func() []row, empty string, centered bool
 // rawScreen shows the terminal as text, for a thread without a record and for
 // signing in.
 func (w *window) rawScreen(t *talk, note string) {
-	ui.Column().Style(flex, s.Gap(sp8), s.Padding(sp12, sp16), s.MinHeight(0)).Children(func() {
+	vbox(flex, s.Gap(sp8), s.Padding(sp12, sp20)).Children(func() {
 		if note != "" {
-			ui.Text(note).Style(typeCaption)
+			ui.Text(note).Style(typeUI, s.TextColor(colorSoft))
 		}
-		ui.ScrollView().FollowEnd().Style(flex, s.Padding(sp12), s.Radius(rad12), s.Background(colorSurface), s.BorderWidth(1), s.BorderColor(colorBorder)).Children(func() {
+		ui.ScrollView().FollowEnd().Style(flex, s.Padding(sp12, sp16), s.Radius(rad12), s.Background(colorWash)).Children(func() {
 			ui.Text(func() string {
-				if text := t.screen.Get(); text != "" {
-					return text
+				if words := t.screen.Get(); words != "" {
+					return words
 				}
 				return "终端暂无输出。"
-			}).Selectable().Style(typeMonoUI)
+			}).Selectable().Style(typeMono)
 		})
 	})
 }
 
 func (w *window) keys(t *talk) {
-	ui.Row().Style(s.Gap(sp8), s.Padding(0, sp16, sp8, sp16), s.Wrap(true)).Children(func() {
+	hbox(s.Gap(sp6), s.Padding(0, sp20, sp12, sp20), s.Wrap(true), s.NoShrink(true)).Children(func() {
 		for _, k := range []struct{ text, key string }{{"回车", "enter"}, {"退出键", "escape"}, {"↑", "up"}, {"↓", "down"}, {"中断 Ctrl+C", "ctrl+c"}} {
-			ui.Button(k.text).Disabled(t.pressing).OnClick(func() {
+			lineBtn(k.text, func() {
 				t.pressing.Set(true)
 				w.app.call(rpc.Request{Op: "key", Project: t.project, Thread: t.thread, Key: k.key}, func(_ rpc.Response, err error) {
 					t.pressing.Set(false)
@@ -504,114 +490,108 @@ func (w *window) keys(t *talk) {
 					}
 					t.fetchScreen()
 				})
-			})
+			}).Disabled(t.pressing).Style(s.Height(iconBtnSize), s.Padding(0, sp12))
 		}
 	})
 }
 
-// composer sends with Enter and breaks the line with Shift+Enter. The input
-// method keeps its own Enter while it composes.
-// Height grows from 40 to 200; single-line uses full pill radius, 2+ lines
-// use radius 16. When the thread is working and draft is empty, the circular
-// 28px action button turns into Stop; with any draft text it stays Send.
-func (w *window) composer(t *talk, hint func() string, blocked func() string, send func(string), centered bool) {
+// draftArea is where a message is written. Enter sends it and Shift+Enter
+// breaks the line; the input method keeps its own Enter while it composes.
+func (w *window) draftArea(t *talk, label string, hint, blocked func() string, send func(string), look s.Attr) {
 	var area *ui.TextAreaElement
-	submit := func() {
-		if text := strings.TrimSpace(t.draft.Peek()); text != "" && blocked() == "" {
-			t.draft.Set("")
-			send(text)
+	area = ui.TextArea(t.draft).Placeholder(hint).Lines(1, composerMaxLines).OnSubmit(func() { submit(t, blocked, send) }).OnTextKey(func(k ui.TextKey) bool {
+		if k.Key != ui.KeyEnter || k.Mods != 0 || area.Composing() {
+			return false
 		}
+		if words := strings.TrimSpace(k.Text()); words != "" && blocked() == "" {
+			k.SetText("")
+			send(words)
+		}
+		return true
+	})
+	area.Label(label).Style(bare, s.PlaceholderColor(colorFaint), look)
+}
+
+func submit(t *talk, blocked func() string, send func(string)) {
+	if words := strings.TrimSpace(t.draft.Peek()); words != "" && blocked() == "" {
+		t.draft.Set("")
+		send(words)
 	}
-	isWorking := func() bool {
-		return t.thread != "" && t.thread != "first" && w.app.status(t.thread).State == "working"
-	}
+}
+
+// sendButton wakes up once there is something to send. While the thread works
+// and nothing is written, it stops the thread instead.
+func (w *window) sendButton(t *talk, blocked func() string, send func(string)) {
 	hasDraft := func() bool { return strings.TrimSpace(t.draft.Get()) != "" }
-	showStop := func() bool { return isWorking() && !hasDraft() }
 	canSend := func() bool { return blocked() == "" && hasDraft() }
-
-	body := func() {
-		ui.Show(func() bool { return blocked() != "" }, func() { ui.Text(blocked).Style(typeCaption) })
-		var lines ui.Reader[ui.TextLines]
-		pill := ui.Row().Role(ui.RoleGroup).Label("消息输入区").Style(
-			s.Width(s.Fill),
-			s.MinHeight(composerMinH), s.MaxHeight(composerMaxH),
-			s.Gap(sp8),
-			s.Background(colorRaised),
-			s.BorderWidth(1), s.BorderColor(colorBorder),
-		)
-		pill.Children(func() {
-			area = ui.TextArea(t.draft).Placeholder(hint).Lines(1, composerMaxLines).OnSubmit(submit).OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEnter || k.Mods != 0 || area.Composing() {
-					return false
+	box := s.Of(s.Width(30), s.Height(30), s.Justify(s.Center), s.NoShrink(true))
+	ui.Show(func() bool {
+		return t.thread != "" && t.thread != "first" && w.app.status(t.thread).State == "working" && !hasDraft()
+	}, func() {
+		press("停止", func() {
+			t.pressing.Set(true)
+			w.app.call(rpc.Request{Op: "stop", Project: t.project, Thread: t.thread}, func(_ rpc.Response, err error) {
+				t.pressing.Set(false)
+				if err != nil && !w.closed {
+					w.problem.Set("没能停下，请到「终端」里看。")
 				}
-				if text := strings.TrimSpace(k.Text()); text != "" && blocked() == "" {
-					k.SetText("")
-					send(text)
-				}
-				return true
 			})
-			area.Label("消息草稿").Style(
-				flex, typeBody,
-				s.MinHeight(0), s.MaxHeight(composerMaxH-sp20),
-				s.Padding(0),
-				s.Background(s.Transparent), s.BorderWidth(0),
-			)
-			lines = area.TrackLines()
-
-			// 28px circular Send / Stop button.
-			ui.Show(showStop, func() {
-				ui.Button("").Label("停止").Tooltip("停止当前执行").Disabled(t.pressing).OnClick(func() {
-					t.pressing.Set(true)
-					w.app.call(rpc.Request{Op: "stop", Project: t.project, Thread: t.thread}, func(_ rpc.Response, err error) {
-						t.pressing.Set(false)
-						if err != nil && !w.closed {
-							w.problem.Set("没能停下，请到「终端」里看。")
-						}
-					})
-				}).Style(
-					motion(hoverTransition),
-					s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Radius(radFull), s.BorderWidth(0), s.NoShrink(true),
-					s.Background(colorBad), s.TextColor(colorAccentText),
-					s.Hover(s.Background(hoverOn(colorBad))),
-					s.Pressed(s.Background(pressOn(colorBad))),
-				).Children(func() { glyph(icoSquare) })
-			}, func() {
-				ui.Button("").Label("发送").Tooltip("发送消息").Disabled(func() bool { return !canSend() }).OnClick(submit).Style(
-					motion(hoverTransition),
-					s.Width(iconBtnSize), s.Height(iconBtnSize), s.Padding(0),
-					s.Align(s.Center), s.Justify(s.Center),
-					s.Radius(radFull), s.BorderWidth(0), s.NoShrink(true),
-					s.Dynamic(func() s.Attr {
-						if canSend() {
-							return s.Of(
-								s.Background(colorAccent), s.TextColor(colorAccentText),
-								s.Hover(s.Background(hoverOn(colorAccent))),
-								s.Pressed(s.Background(pressOn(colorAccent))),
-							)
-						}
-						return s.Of(s.Background(colorBorder), s.TextColor(colorMuted))
-					}),
-				).Children(func() { glyph(icoArrowUp) })
-			})
+		}, box, s.Background(colorPick), s.Hover(s.Opacity(.8))).Tooltip("停止当前执行").Disabled(t.pressing).Children(func() {
+			ui.Box().Style(s.Width(sp10), s.Height(sp10), s.Radius(sp2), s.Background(colorInk))
 		})
-		pill.Style(s.Dynamic(func() s.Attr {
-			l := lines.Get()
-			if l.Count() > 1 || (l.Count() == 1 && len(l.Rows(0)) > 1) || strings.Contains(t.draft.Get(), "\n") {
-				return s.Of(s.Radius(rad16), s.Align(s.End), s.Padding(sp8, sp8, sp8, sp16))
+	}, func() {
+		ink := func(yes, no s.Color) func() s.Color {
+			return func() s.Color {
+				if canSend() {
+					return yes
+				}
+				return no
 			}
-			return s.Of(s.Radius(radFull), s.Align(s.Center), s.Padding(sp4, sp8, sp4, sp16))
-		}))
-	}
-
-	if centered {
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(sp8, sp16, sp32, sp16), s.NoShrink(true)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Gap(sp8)).Children(body)
+		}
+		press("发送", func() { submit(t, blocked, send) }, box, s.Background(ink(colorMainFill, colorPick)), s.Hover(s.Opacity(.9))).
+			Tooltip("发送消息").Disabled(func() bool { return !canSend() }).Children(func() {
+			ui.Icon(icoArrowUp).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(ink(colorOnMain, colorFaint)))
 		})
-		return
-	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(sp8), s.NoShrink(true)).Children(body)
+	})
+}
+
+// composer is where the main chat is written to. tools stand at its lower left.
+func (w *window) composer(t *talk, hint, blocked func() string, send func(string), tools func()) {
+	hbox(s.Width(s.Fill), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+		vbox(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Padding(sp12, sp36, sp24, sp36), s.Gap(sp8)).Children(func() {
+			whyLine(blocked)
+			vbox(sheet, s.Padding(sp12, sp10, sp10, sp16), s.Gap(sp8), s.Width(s.Fill)).Role(ui.RoleGroup).Label("消息输入区").Children(func() {
+				w.draftArea(t, "消息草稿", hint, blocked, send, s.Of(typeInput, s.Width(s.Fill)))
+				hbox(s.Gap(sp4)).Children(func() {
+					if tools != nil {
+						tools()
+					}
+					ui.Spacer()
+					w.sendButton(t, blocked, send)
+				})
+			})
+		})
+	})
+}
+
+// replyBox is one line to a thread, along the bottom of its page.
+func (w *window) replyBox(t *talk, hint, blocked func() string, send func(string), label string, left float32) {
+	vbox(s.NoShrink(true)).Children(func() {
+		hline()
+		vbox(s.Padding(sp8+1, sp10, sp8+1, left), s.Gap(sp4)).Children(func() {
+			whyLine(blocked)
+			hbox(s.Gap(sp8), s.Align(s.End)).Role(ui.RoleGroup).Label("回复输入区").Children(func() {
+				w.draftArea(t, label, hint, blocked, send, s.Of(tx(14, 22, s.Regular, colorInk), flex, s.Padding(sp4, 0)))
+				w.sendButton(t, blocked, send)
+			})
+		})
+	})
+}
+
+func whyLine(blocked func() string) {
+	ui.Show(func() bool { return blocked() != "" }, func() {
+		ui.Text(blocked).Style(typeCaption)
+	})
 }
 
 // whyNot explains why a thread cannot take a message right now.
