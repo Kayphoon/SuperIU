@@ -266,28 +266,40 @@ func TestLongTaskTitleNeverSqueezesTime(t *testing.T) {
 		ProjectThreads: []projects.Thread{{ID: "lead", Agent: "claude"}},
 		Leads:          []projects.Lead{{Thread: "lead"}},
 		Features: []projects.Feature{
-			{ID: "f1", Title: longTitle, Status: "doing", UpdatedAt: now.Add(-5 * time.Minute).UnixMilli(), Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex"}}},
+			{ID: "f0", Title: "短标题", Status: "doing", UpdatedAt: now.Add(-5 * time.Minute).UnixMilli(), Threads: []projects.Thread{{ID: "t0", N: 1, Agent: "codex"}}},
+			{ID: "f1", Title: longTitle, Status: "doing", UpdatedAt: now.Add(-8 * time.Minute).UnixMilli(), Threads: []projects.Thread{{ID: "t1", N: 2, Agent: "codex"}}},
 		},
 	}}}, map[string]rpc.Live{
 		"lead": {Thread: "lead", State: "idle", Size: 1},
+		"t0":   {Thread: "t0", State: "working", Step: "写代码"},
 		"t1":   {Thread: "t1", State: "working", Step: "写测试"},
 	})
 	s.messages["lead"] = []harness.Message{{ID: "1", Role: "assistant", Text: "好", At: 1}}
 
 	tt := openTestUI(t, s, 1200, 860, ui.TesterOptions{Now: now})
 	waitText(t, tt, "5 分钟前")
+	waitText(t, tt, "8 分钟前")
 
-	titleNode, okT := tt.AccessByRole(ui.RoleText, longTitle)
-	timeBox, okM := tt.Find("5 分钟前")
-	if !okT || !okM {
-		t.Fatalf("missing title text (%v) or time (%v)", okT, okM)
+	shortRow, okSR := tt.Find("短标题")
+	longRow, okLR := tt.Find(longTitle)
+	shortTime, okST := tt.Find("5 分钟前")
+	longTime, okLT := tt.Find("8 分钟前")
+	if !okSR || !okLR || !okST || !okLT {
+		t.Fatalf("missing boxes: shortRow=%v longRow=%v shortTime=%v longTime=%v", okSR, okLR, okST, okLT)
 	}
-	titleBox := titleNode.Bounds
-	if timeBox.W < 30 || timeBox.X+timeBox.W > 1200.5 {
-		t.Errorf("time label squeezed or out of bounds: %+v", timeBox)
+	// Long title must clamp to one line (same row height as short title).
+	if longRow.H != shortRow.H {
+		t.Errorf("long title wrapped row height: long=%v short=%v", longRow.H, shortRow.H)
 	}
-	if titleBox.X+titleBox.W > timeBox.X+0.5 {
-		t.Errorf("long title overlapped time label: title=%+v time=%+v", titleBox, timeBox)
+	// Time label must keep full width, same right alignment, and stay inside window bounds.
+	if longTime.W < shortTime.W-2 || longTime.H != shortTime.H {
+		t.Errorf("time label squeezed: long=%+v short=%+v", longTime, shortTime)
+	}
+	if longTime.X+longTime.W > 1200.5 {
+		t.Errorf("time label pushed out of window: %+v", longTime)
+	}
+	if diff := (longTime.X + longTime.W) - (shortTime.X + shortTime.W); diff < -1 || diff > 1 {
+		t.Errorf("time right edge shifted by %v: long=%+v short=%+v", diff, longTime, shortTime)
 	}
 }
 
