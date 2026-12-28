@@ -179,13 +179,12 @@ func TestEditConflictProjectAndTask(t *testing.T) {
 	}
 	// Saving again knowingly overwrites with updated Rev=2.
 	mustClick(t, tt, "保存设置")
+	waitText(t, tt, "终端") // Back in the chat.
 	waitText(t, tt, "登录限流")
 	updates := s.callsOf("update")
 	if len(updates) != 2 || updates[0].Rev != 1 || updates[1].Rev != 2 {
 		t.Fatalf("update calls = %+v", updates)
 	}
-
-	waitText(t, tt, "终端")
 
 	// 2) Task edit conflict.
 	mustClick(t, tt, "登录限流")
