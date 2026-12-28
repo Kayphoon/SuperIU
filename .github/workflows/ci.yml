@@ -22,6 +22,7 @@ jobs:
       - run: go mod verify
       - run: go vet ./...
       - run: go test -race -count=1 ./...
+      - run: go test -race -count=50 -run 'TestBubblesSettleAndDuplicateText|TestAskCardPreselectConfirmDoubleClickChanged|TestNotificationsBackgroundOnlyNoDuplicates|TestMultiWindow|TestCloseMainWindow|TestTaskWindow' ./cmd/projects
       - name: Build Linux servers
         run: |
           for arch in amd64 arm64; do
