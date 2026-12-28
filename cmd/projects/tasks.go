@@ -100,7 +100,9 @@ func (w *window) taskList(project string) {
 	ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 		ui.Text("任务").Style(heading, flex)
 		if w.kind == winMain {
-			ui.Show(w.narrow, func() { ui.Button("主对话").OnClick(func() { w.tasksUp.Set(false) }).Style(quiet, s.Padding(5, 8)) })
+			ui.Show(w.narrow, func() {
+				ui.Button("主对话").OnClick(func() { w.tasksOpen.Set(false) }).Style(quiet, s.Padding(5, 8))
+			})
 		}
 		ui.Button(func() string {
 			for _, g := range groups {

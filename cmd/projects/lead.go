@@ -86,7 +86,7 @@ func (w *window) mainView(project string) {
 						return "任务 ●"
 					}
 					return "任务"
-				}).OnClick(func() { w.tasksUp.Set(true) }).Style(s.Padding(5, 10))
+				}).OnClick(func() { w.tasksOpen.Set(true) }).Style(s.Padding(5, 10))
 			})
 		})
 		ui.Show(func() bool { return lead.Get() != "" }, func() {

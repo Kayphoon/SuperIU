@@ -213,10 +213,6 @@ func (t *talk) send(text string) {
 	})
 }
 
-// Markdown never loads a picture that a reply names, because that would tell
-// its host what is being read.
-var prose = markdown.Options{PreserveLineBreaks: true}
-
 var bubbleNotes = map[string]string{
 	"sending": "发送中…", "queued": "已排队", "waiting": "等它启动好就发", "uncertain": "未确认送达", "failed": "没发出去",
 }

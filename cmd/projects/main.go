@@ -11,7 +11,6 @@ import (
 	"github.com/Kayphoon/SuperIU/internal/projects"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -172,23 +171,25 @@ type window struct {
 	host                    windowHandle
 	ctx                     *ui.Context
 
-	selected *ui.Signal[string]
-	page     *ui.Signal[page]
-	pane     *ui.Signal[pane]
-	tasksUp  *ui.Signal[bool] // a narrow main window shows the right column instead
-	editing  string           // the task in the form, empty for a new one
-	form     form
-	original [4]string
-	rev      int64
-	formOpen *ui.Signal[int]
-	problem  *ui.Signal[string]
+	selected    *ui.Signal[string]
+	page        *ui.Signal[page]
+	pane        *ui.Signal[pane]
+	tasksOpen   *ui.Signal[bool] // medium/compact overlay tasks drawer
+	sidebarOpen *ui.Signal[bool] // compact overlay sidebar drawer
+	editing     string           // the task in the form, empty for a new one
+	form        form
+	original    [4]string
+	rev         int64
+	formOpen    *ui.Signal[int]
+	problem     *ui.Signal[string]
 
-	picks     map[string]*pick
-	lists     map[string]*ui.ScrollState
-	opened    map[string]*ui.Signal[bool]
-	terminals map[string]*ui.Signal[bool]
-	search    *ui.Signal[string]
-	filter    *ui.Signal[string]
+	picks           map[string]*pick
+	lists           map[string]*ui.ScrollState
+	opened          map[string]*ui.Signal[bool]
+	terminals       map[string]*ui.Signal[bool]
+	collapsedGroups map[string]*ui.Signal[bool]
+	search          *ui.Signal[string]
+	filter          *ui.Signal[string]
 
 	closed bool
 }
@@ -231,11 +232,16 @@ func (a *app) newWindow(kind windowKind, project, task string) *window {
 	}
 	return &window{
 		app: a, kind: kind, fixedProject: project, fixedTask: task,
-		selected: ui.NewSignal(project), page: ui.NewSignal(mainChat), pane: ui.NewSignal(p), tasksUp: ui.NewSignal(false),
+		selected: ui.NewSignal(project), page: ui.NewSignal(mainChat), pane: ui.NewSignal(p),
+		tasksOpen: ui.NewSignal(false), sidebarOpen: ui.NewSignal(false),
 		form:     form{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
 		formOpen: ui.NewSignal(0), problem: ui.NewSignal(""),
-		picks: map[string]*pick{}, lists: map[string]*ui.ScrollState{}, opened: map[string]*ui.Signal[bool]{}, terminals: map[string]*ui.Signal[bool]{},
-		search: ui.NewSignal(""), filter: ui.NewSignal(""),
+		picks:           map[string]*pick{},
+		lists:           map[string]*ui.ScrollState{},
+		opened:          map[string]*ui.Signal[bool]{},
+		terminals:       map[string]*ui.Signal[bool]{},
+		collapsedGroups: map[string]*ui.Signal[bool]{},
+		search:          ui.NewSignal(""), filter: ui.NewSignal(""),
 	}
 }
 
@@ -286,7 +292,7 @@ func (a *app) openMainWindow() *window {
 	}
 	spec := windowSpec{
 		kind: winMain, title: appName,
-		width: 1360, height: 860, minWidth: 740, minHeight: 550, stateKey: "main",
+		width: mainWinW, height: mainWinH, minWidth: mainWinMinW, minHeight: mainWinMinH, stateKey: "main",
 	}
 	w.host = a.open(spec, w.mount, func() { a.unregister(w) })
 	a.start()
@@ -312,7 +318,7 @@ func (a *app) openTaskListWindow(project string) *window {
 	a.register(w)
 	spec := windowSpec{
 		kind: winTaskList, project: project, title: title,
-		width: 460, height: 780, minWidth: 380, minHeight: 480, stateKey: "tasks",
+		width: taskListWinW, height: taskListWinH, minWidth: taskListWinMinW, minHeight: taskListWinMinH, stateKey: "tasks",
 	}
 	w.host = a.open(spec, w.mount, func() { a.unregister(w) })
 	a.start()
@@ -341,7 +347,7 @@ func (a *app) openTaskWindow(project, id string) *window {
 	a.register(w)
 	spec := windowSpec{
 		kind: winTask, project: project, task: id, title: title,
-		width: 560, height: 780, minWidth: 420, minHeight: 480, stateKey: "task",
+		width: taskWinW, height: taskWinH, minWidth: taskWinMinW, minHeight: taskWinMinH, stateKey: "task",
 	}
 	w.host = a.open(spec, w.mount, func() { a.unregister(w) })
 	a.start()
@@ -496,6 +502,14 @@ func (w *window) terminal(project, thread string) *ui.Signal[bool] {
 	return w.terminals[key]
 }
 
+func (w *window) groupCollapsed(project, group string) *ui.Signal[bool] {
+	key := project + "/" + group
+	if w.collapsedGroups[key] == nil {
+		w.collapsedGroups[key] = ui.NewSignal(group == "done")
+	}
+	return w.collapsedGroups[key]
+}
+
 // project follows the selected project.
 func (w *window) project() projects.Project {
 	p, _ := find(w.app.state.Get(), w.selected.Get())
@@ -594,7 +608,8 @@ func (w *window) show(p page, task string) {
 	}
 	w.resetForm(v, rev)
 	w.page.Set(p)
-	w.tasksUp.Set(false)
+	w.tasksOpen.Set(false)
+	w.sidebarOpen.Set(false)
 }
 
 func (w *window) selectProject(id string) {
@@ -605,7 +620,8 @@ func (w *window) selectProject(id string) {
 	w.selected.Set(id)
 	w.page.Set(mainChat)
 	w.pane.Set(pane{})
-	w.tasksUp.Set(false)
+	w.tasksOpen.Set(false)
+	w.sidebarOpen.Set(false)
 }
 
 func (w *window) reveal(project, taskID string) {
@@ -734,20 +750,4 @@ func newLiveSignal() *ui.Signal[map[string]rpc.Live] {
 	return ui.NewSignalFunc(map[string]rpc.Live{}, func(a, b map[string]rpc.Live) bool {
 		return maps.EqualFunc(a, b, func(x, y rpc.Live) bool { return reflect.DeepEqual(x, y) })
 	})
-}
-
-func theme(c *ui.Context) {
-	light, dark := *ui.LightTheme(), *ui.DarkTheme()
-	light.Background, light.Surface, light.Text = s.Hex("#f8f5ee"), s.Hex("#fffdf8"), s.Hex("#342f29")
-	light.Border, light.TextMuted = s.Hex("#ded7ca"), s.Hex("#756b5e")
-	light.Accent, light.AccentHover, light.AccentPressed = s.Hex("#93512e"), s.Hex("#804023"), s.Hex("#64331e")
-	dark.Background, dark.Surface, dark.Text = s.Hex("#24221f"), s.Hex("#312e29"), s.Hex("#f7efe1")
-	dark.Border, dark.TextMuted = s.Hex("#4a443c"), s.Hex("#c3b7a6")
-	dark.Accent, dark.AccentHover, dark.AccentPressed = s.Hex("#efb288"), s.Hex("#ffc8a1"), s.Hex("#dc9a70")
-	for _, t := range []*ui.Theme{&light, &dark} {
-		t.Focus, t.AccentText, t.Radius = t.Accent, t.Background, 8
-		t.SurfaceHover = t.Accent.Alpha(0.14)
-		t.SurfacePressed = t.Accent.Alpha(0.22)
-	}
-	c.SetThemes(&light, &dark)
 }

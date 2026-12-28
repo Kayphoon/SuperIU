@@ -1,29 +1,22 @@
 package main
 
 import (
-	"time"
-
 	"github.com/Kayphoon/SuperIU/internal/projects"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-const (
-	narrowAt    = 1060
-	answeredFor = 15 * time.Second
-)
+const narrowAt = wideAt
 
 var (
-	flex    = s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0))
-	small   = s.Of(s.FontSize(13), s.LineHeight(1.5))
-	muted   = s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-	mono    = s.Of(s.FontSize(12), s.Font("Menlo, monospace"), s.LineHeight(1.45))
-	heading = s.Of(s.FontSize(19), s.FontWeight(s.Bold))
-	label   = s.Of(s.FontSize(14), s.FontWeight(s.Bold))
-	quiet   = s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.Hover(s.Background(s.Palette.SurfaceHover)))
-	side    = s.LightDark(s.Hex("#eee9df"), s.Hex("#1e1c19"))
-	picked  = s.LightDark(s.Hex("#ead9c5"), s.Hex("#523c2c"))
+	small   = typeUI
+	muted   = typeCaption
+	mono    = typeMonoUI
+	heading = typeHeading
+	label   = typeUIStrong
+	side    = colorSidebar
+	picked  = colorSelected
 	stages  = []struct{ key, title string }{{"todo", "待开始"}, {"doing", "进行中"}, {"review", "待验收"}, {"done", "已完成"}}
 	agents  = []string{"claude", "codex", "agy", "pi"}
 )
@@ -64,7 +57,7 @@ func (w *window) mainLayout() {
 				ui.DynamicOn(func() bool { return w.narrow() || !right() }, func(one bool) {
 					if one {
 						ui.Column().Style(flex).Children(func() {
-							ui.Show(func() bool { return right() && (w.tasksUp.Get() || w.pane.Get().task != "") }, w.tasks, w.middle)
+							ui.Show(func() bool { return right() && (w.tasksOpen.Get() || w.pane.Get().task != "") }, w.tasks, w.middle)
 						})
 						return
 					}
@@ -363,7 +356,7 @@ func (w *window) tasks() {
 func (w *window) openTask(id string) {
 	w.pane.Set(pane{task: id})
 	if w.kind == winMain && w.ctx != nil && w.ctx.Size().Peek().Width < narrowAt {
-		w.tasksUp.Set(true)
+		w.tasksOpen.Set(true)
 	}
 }
 
@@ -378,11 +371,11 @@ func (w *window) back() {
 		w.pane.Set(pane{task: p.task})
 	case p.task != "" && w.kind != winTask:
 		if w.kind == winMain && w.ctx != nil && w.ctx.Size().Peek().Width < narrowAt {
-			w.tasksUp.Set(true)
+			w.tasksOpen.Set(true)
 		}
 		w.pane.Set(pane{})
-	case w.kind == winMain && w.tasksUp.Peek():
-		w.tasksUp.Set(false)
+	case w.kind == winMain && w.tasksOpen.Peek():
+		w.tasksOpen.Set(false)
 	}
 }
 
