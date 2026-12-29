@@ -157,7 +157,17 @@ func (s *Server) homeCommand(state projects.State, home projects.Project, q rpc.
 		if q.Item == "" {
 			return rpc.Response{Text: s.unfinished(state)}
 		}
-	case "tell", "read", "stop":
+	case "tell":
+		// After a restart a project may have been renamed, even replaced
+		// under the old name. A retry still belongs to the original Ask.
+		if q.RequestID != "" {
+			for _, p := range state.Projects {
+				if p.Ask(q.RequestID) != nil {
+					return told(p)
+				}
+			}
+		}
+	case "read", "stop":
 	default:
 		return rpc.Response{Error: "没有这个命令"}
 	}
@@ -196,6 +206,10 @@ func (s *Server) homeCommand(state projects.State, home projects.Project, q rpc.
 	}
 	s.live.bump()
 	s.live.poke()
+	return told(p)
+}
+
+func told(p projects.Project) rpc.Response {
 	return rpc.Response{Text: "已转交给项目「" + p.Name + "」的主对话，做完会自动回报，不用等。"}
 }
 
@@ -272,6 +286,9 @@ func (s *Server) tell(p projects.Project, q rpc.Request) error {
 	a := projects.Ask{ID: q.RequestID, At: time.Now().UnixMilli(), Text: q.Text}
 	text, brief := s.attach(p, t, relayText(a))
 	return s.store.Change(p.ID, func(p *projects.Project) error {
+		if p.Ask(a.ID) != nil {
+			return nil
+		}
 		if err := canTell(*p); err != nil {
 			return err
 		}

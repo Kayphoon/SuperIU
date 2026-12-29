@@ -229,3 +229,21 @@ func TestTellRefusalsAndBusyLead(t *testing.T) {
 		t.Fatal(d.f.history(), d.state())
 	}
 }
+
+func TestTellRetryAfterRename(t *testing.T) {
+	d, _ := assistantDesk(t)
+	q := rpc.Request{Event: "tell", Item: "p", RequestID: "before-rename", Text: "目标"}
+	if out := d.lead("pane-pi", q); out.Error != "" {
+		t.Fatal(out)
+	}
+	d.call(rpc.Request{Op: "update", Name: "新名字"})
+	id, err := d.s.store.Create("p", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.s = New(d.s.store, d.f.runner())
+	q.Retry = true
+	if out := d.lead("pane-pi", q); out.Error != "" || !strings.Contains(out.Text, "新名字") || len(d.state().Asks) != 1 || len(d.s.project(id).Asks) != 0 || len(d.f.specs) != 2 {
+		t.Fatal(out, d.s.store.Snapshot())
+	}
+}
