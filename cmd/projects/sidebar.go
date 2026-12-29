@@ -552,7 +552,7 @@ func (w *window) taskListPane(project string) {
 	a := w.app
 	searching := ui.NewSignal(w.search.Peek() != "")
 	w.paneBar(sp20, func() {
-		ui.Text("任务").Style(typeUIStrong, oneLine)
+		w.rightTabBar(project)
 		ui.Spacer()
 		w.searchButton(searching)
 		iconBtn(icoEdit, "手动新建", "手动新建任务", func() { w.show(editTask, "") }).Disabled(func() bool { return w.project().ID == "" })

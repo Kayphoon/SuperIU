@@ -20,7 +20,13 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 3
+const stateVersion = 4
+
+// ContextFile is a reference relative to the project's root.
+type ContextFile struct {
+	Path   string
+	Pinned bool
+}
 
 type Project struct {
 	ID, Name, Root, Instructions, Memory string
@@ -42,11 +48,12 @@ type Project struct {
 	Count int `json:",omitempty"`
 	// NextID becomes the main chat once its input box is there. Trouble says
 	// why the last switch failed.
-	NextID  string   `json:",omitempty"`
-	Trouble string   `json:",omitempty"`
-	Leads   []Lead   `json:",omitempty"`
-	Reports []Report `json:",omitempty"`
-	Notes   []Note   `json:",omitempty"`
+	NextID  string        `json:",omitempty"`
+	Trouble string        `json:",omitempty"`
+	Leads   []Lead        `json:",omitempty"`
+	Reports []Report      `json:",omitempty"`
+	Notes   []Note        `json:",omitempty"`
+	Files   []ContextFile `json:",omitempty"`
 
 	// Home marks the assistant: the one project that belongs to no code. Its
 	// main chat sees all others and passes work on to their main chats.
@@ -106,10 +113,14 @@ type Result struct {
 	Said    []string `json:",omitempty"`
 }
 
-// Note is a line that the main chat added to the project's memory.
+// Note attributes a memory change to a thread. Old is empty for an append,
+// including legacy notes. Edits can be undone at their exact byte offset.
 type Note struct {
 	ID, Text string
 	At       int64
+	Thread   string `json:",omitempty"`
+	Old      string `json:",omitempty"`
+	Offset   int    `json:",omitempty"`
 }
 
 type Feature struct {
@@ -195,6 +206,7 @@ func (s *Store) Snapshot() State {
 		p := &out.Projects[i]
 		p.ProjectThreads = cloneThreads(p.ProjectThreads)
 		p.Asks = slices.Clone(p.Asks)
+		p.Files = slices.Clone(p.Files)
 		p.Leads, p.Notes = slices.Clone(p.Leads), slices.Clone(p.Notes)
 		p.Reports = slices.Clone(p.Reports)
 		for j := range p.Reports {

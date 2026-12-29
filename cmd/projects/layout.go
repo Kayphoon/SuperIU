@@ -445,7 +445,7 @@ func (w *window) tasks() {
 					case p.task == "" && w.kind == winAllTasks:
 						w.inbox()
 					case p.task == "" && w.kind == winMain:
-						w.taskListPane(project)
+						w.rightPane(project)
 					case p.task == "":
 						w.listWindow(project)
 					case p.output != "":
@@ -493,6 +493,7 @@ func (w *window) openTask(id string) {
 		}
 		w.page.Set(mainChat)
 	}
+	w.rightTab.Set(tabTasks)
 	w.pane.Set(pane{task: id})
 	w.sidebarOpen.Set(false)
 	if w.kind == winMain {
@@ -515,6 +516,8 @@ func (w *window) back() {
 		w.pane.Set(pane{task: p.task})
 	case p.task != "" && w.kind != winTask:
 		w.pane.Set(pane{})
+	case w.kind == winMain && w.page.Peek() == mainChat && p.task == "" && w.rightTab.Peek() == tabContext && w.contexts[w.selected.Peek()] != nil && w.contexts[w.selected.Peek()].addOpen.Peek():
+		w.contexts[w.selected.Peek()].addOpen.Set(false)
 	case w.kind == winMain && w.page.Peek() != allTasks && w.peekTaskPaneOpen() && w.widthClass() != widthWide:
 		w.closeTaskPane()
 	}

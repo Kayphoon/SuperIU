@@ -13,7 +13,7 @@ import (
 	"github.com/Kayphoon/SuperIU/internal/rpc"
 )
 
-const leadUsage = `用法（只能在 SuperIU 主对话的终端里用）：
+const leadUsage = `用法（在 SuperIU 会话终端里用）：
 项目主对话
   superiud lead start --agent codex|agy|claude|pi [--model M] [--effort low|medium|high|xhigh|max] [--read-only] "标题" "说明"
   superiud lead start ... "标题" --file -      说明从标准输入读
@@ -21,7 +21,11 @@ const leadUsage = `用法（只能在 SuperIU 主对话的终端里用）：
   superiud lead status
   superiud lead read 编号|main [--limit 20]
   superiud lead stop 编号
+
+项目主对话和任务线程
   superiud lead remember "一句话"
+  superiud lead edit_memory "唯一原文" "替换内容"
+  superiud lead add_files "相对项目根的路径" [更多路径...]
 
 SuperIU 助手
   superiud lead projects
@@ -44,6 +48,7 @@ func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
 	q := rpc.Request{Op: "lead", Event: args[0]}
 	allowed := map[string]string{
 		"start": "--agent --model --effort --read-only --file", "send": "--file", "status": "", "read": "--limit", "stop": "", "remember": "",
+		"edit_memory": "", "add_files": "",
 		"projects": "", "tell": "--agent --model --effort --file",
 	}
 	flags, ok := allowed[q.Event]
@@ -107,6 +112,25 @@ func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
 			q.Text, fromFile = strings.TrimSuffix(string(b), "\n"), true
 		}
 	}
+	switch q.Event {
+	case "edit_memory":
+		if len(words) != 2 || strings.TrimSpace(words[0]) == "" || strings.TrimSpace(words[1]) == "" {
+			return usage("edit_memory 需要原文和替换内容")
+		}
+		q.Old, q.New = words[0], words[1]
+		return q, nil
+	case "add_files":
+		if len(words) == 0 {
+			return usage("add_files 需要至少一个路径")
+		}
+		for _, path := range words {
+			if strings.TrimSpace(path) == "" {
+				return usage("文件路径不能为空")
+			}
+		}
+		q.Paths = &words
+		return q, nil
+	}
 	need := map[string]int{"start": 2, "send": 2, "status": 0, "read": 1, "stop": 1, "remember": 1, "projects": 0, "tell": 2}[q.Event]
 	if q.Event == "status" && len(words) > 0 {
 		need = 1
@@ -154,7 +178,7 @@ func lead(dir string, args []string, stdin io.Reader, out io.Writer) error {
 	}
 	q.Terminal, q.RequestID = os.Getenv("HC_TERMINAL_ID"), rand.Text()
 	if q.Terminal == "" {
-		return errors.New("只能在 SuperIU 主对话的终端里用")
+		return errors.New("只能在 SuperIU 会话的终端里用")
 	}
 	var res rpc.Response
 	if err = post(dir, q, &res, 2*time.Minute); err != nil {

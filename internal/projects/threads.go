@@ -213,43 +213,7 @@ func (p *Project) AddResult(r Result) {
 	open.At, open.Items = now, append(open.Items, r)
 }
 
-func hasLine(text, line string) bool { return slices.Contains(strings.Split(text, "\n"), line) }
-
-// Remember adds one line to the project's memory.
+// Remember also serves older clients without a calling thread.
 func (p *Project) Remember(text string) (Note, error) {
-	text = strings.Join(strings.Fields(text), " ")
-	if text == "" || len(text) > 2000 {
-		return Note{}, errors.New("memory needs one line of up to 2000 bytes")
-	}
-	if hasLine(p.Memory, "- "+text) {
-		return Note{Text: text}, nil
-	}
-	n := Note{ID: rand.Text(), Text: text, At: time.Now().UnixMilli()}
-	p.Memory = strings.TrimRight(p.Memory, "\n")
-	if p.Memory != "" {
-		p.Memory += "\n"
-	}
-	p.Memory += "- " + text
-	p.Notes = append(p.Notes, n)
-	if extra := len(p.Notes) - keptNotes; extra > 0 {
-		p.Notes = slices.Delete(p.Notes, 0, extra)
-	}
-	p.Rev++
-	return n, nil
-}
-
-// Forget takes back a line that Remember added.
-func (p *Project) Forget(id string) error {
-	i := slices.IndexFunc(p.Notes, func(n Note) bool { return n.ID == id && id != "" })
-	if i < 0 {
-		return errors.New("unknown note")
-	}
-	lines := strings.Split(p.Memory, "\n")
-	if j := slices.Index(lines, "- "+p.Notes[i].Text); j >= 0 {
-		lines = slices.Delete(lines, j, j+1)
-	}
-	p.Memory = strings.Join(lines, "\n")
-	p.Notes = slices.Delete(p.Notes, i, i+1)
-	p.Rev++
-	return nil
+	return p.RememberFrom("", text)
 }

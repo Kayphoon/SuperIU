@@ -300,21 +300,22 @@ func (s *Server) archiveFeature(p projects.Project, feature string, archived boo
 	return err
 }
 
-// lead serves superiud lead. The caller is whoever runs in the main chat's
-// terminal. That prevents mistakes; it is no security boundary, because the
-// agents run as the same user as superiud.
+// Resolve the caller from its running terminal. Agents share a Unix user
+// with superiud, so this prevents mistakes but is not OS isolation.
 func (s *Server) lead(q rpc.Request) rpc.Response {
 	fail := func(text string) rpc.Response { return rpc.Response{Error: text} }
 	if q.Terminal == "" || s.run.Terminal == nil {
-		return fail("只能在 SuperIU 主对话的终端里用")
+		return fail("只能在 SuperIU 会话的终端里用")
 	}
 	state := s.store.Snapshot()
 	var p projects.Project
 	var caller projects.Thread
+	matches := 0
 	for i := range state.Projects {
 		state.Projects[i].EachThread(func(t *projects.Thread) {
 			// Another run of hc gives out the same terminal IDs again.
 			if t.Pane != "" && s.run.Terminal(t.Pane) == q.Terminal && s.view(t.ID).State != "ended" {
+				matches++
 				p, caller = state.Projects[i], *t
 			}
 		})
@@ -322,12 +323,16 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 	switch {
 	case caller.ID == "":
 		return fail("SuperIU 不认识这个终端")
+	case matches != 1 || q.Project != "" && q.Project != p.ID || q.Thread != "" && q.Thread != caller.ID || q.Root != "":
+		return fail("无法确认终端与项目、线程的归属")
 	case p.Archived:
 		return fail("项目已归档")
+	case q.Event == "remember" || q.Event == "edit_memory" || q.Event == "add_files":
+		return s.contextCommand(p, caller, q)
 	case caller.ID != p.PrimaryID:
 		return fail("这条会话不是项目现在的主对话，不能派工")
 	}
-	if p.Home && q.Event != "remember" {
+	if p.Home {
 		return s.homeCommand(state, p, q)
 	}
 	if q.Event == "tell" || q.Event == "projects" || q.Event == "status" && q.Item != "" {
@@ -404,12 +409,6 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 			return fail("没能停下，请用户到终端里看")
 		}
 		return done(fmt.Sprintf("#%d 已停下这一轮。", t.N))
-	case "remember":
-		var note projects.Note
-		if err := s.store.Change(p.ID, func(p *projects.Project) (err error) { note, err = p.Remember(q.Text); return err }); err != nil {
-			return fail("要一行不超过 2000 字节的话")
-		}
-		return done("记住了：" + note.Text)
 	}
 	return fail("没有这个命令")
 }

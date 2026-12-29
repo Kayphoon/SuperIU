@@ -114,10 +114,8 @@ func (s *Store) Update(id string, rev int64, name, instructions, memory, dispatc
 		if strings.TrimSpace(dispatch) == strings.TrimSpace(DefaultDispatch) {
 			dispatch = ""
 		}
-		p.Name, p.Instructions, p.Memory, p.Dispatch = name, instructions, memory, dispatch
-		p.Rev++
-		// A note whose line was edited away can no longer be taken back.
-		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool { return !hasLine(p.Memory, "- "+n.Text) })
+		p.Name, p.Dispatch = name, dispatch
+		p.setContext(instructions, memory)
 		return nil
 	})
 }
