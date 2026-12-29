@@ -436,164 +436,164 @@ func (w *window) dispatchLine(project string, r row) {
 				panel.Style(
 					sheet, s.Radius(rad12), s.Padding(sp6), s.Shadow(s.BoxShadow{}),
 					s.Dynamic(func() s.Attr {
-					cw := summaryCardW
-					if w.ctx != nil {
-						if maxW := w.ctx.Size().Get().Width - sp24; maxW > 0 && maxW < cw {
-							cw = maxW
+						cw := summaryCardW
+						if w.ctx != nil {
+							if maxW := w.ctx.Size().Get().Width - sp24; maxW > 0 && maxW < cw {
+								cw = maxW
+							}
 						}
+						return s.Width(cw)
+					}),
+				).OnHover(func(in bool) {
+					hoverPanel = in
+					if in {
+						stopClose()
+						return
 					}
-					return s.Width(cw)
-				}),
-			).OnHover(func(in bool) {
-				hoverPanel = in
-				if in {
-					stopClose()
-					return
-				}
-				if !pinned.Peek() && !hoverAnchor && !focusPanel {
-					scheduleClose()
-				}
-			}).Role(ui.RoleGroup).Label("线程汇总卡片")
+					if !pinned.Peek() && !hoverAnchor && !focusPanel {
+						scheduleClose()
+					}
+				}).Role(ui.RoleGroup).Label("线程汇总卡片")
 
-			vbox(s.Width(s.Fill), s.Gap(sp6)).Children(func() {
-				hbox(s.Width(s.Fill), s.Padding(sp2, sp4, sp2, sp8), s.Gap(sp8)).Children(func() {
-					ui.Text(func() string {
-						c, _ := dispatchRowSummary(features())
-						return c
-					}).Style(typeUIStrong, tabular, s.NoShrink(true), s.NoWrap(true))
-					ui.Text(func() string {
-						return batchHeaderMeta(features(), a.live.Get())
-					}).Style(typeCaption, s.TextColor(colorSoft), tabular, flex, oneLine)
-					press("关闭汇总卡片", closeCard, hoverWash, s.Width(24), s.Height(24), s.Justify(s.Center), s.NoShrink(true)).
-						Tooltip("关闭").Children(func() {
-						icon(icoClose, 13, colorFaint)
+				vbox(s.Width(s.Fill), s.Gap(sp6)).Children(func() {
+					hbox(s.Width(s.Fill), s.Padding(sp2, sp4, sp2, sp8), s.Gap(sp8)).Children(func() {
+						ui.Text(func() string {
+							c, _ := dispatchRowSummary(features())
+							return c
+						}).Style(typeUIStrong, tabular, s.NoShrink(true), s.NoWrap(true))
+						ui.Text(func() string {
+							return batchHeaderMeta(features(), a.live.Get())
+						}).Style(typeCaption, s.TextColor(colorSoft), tabular, flex, oneLine)
+						press("关闭汇总卡片", closeCard, hoverWash, s.Width(24), s.Height(24), s.Justify(s.Center), s.NoShrink(true)).
+							Tooltip("关闭").Children(func() {
+							icon(icoClose, 13, colorFaint)
+						})
 					})
-				})
-				hline()
+					hline()
 
-				featureIDs := ui.NewMemoFunc(func() []string {
-					fs := features()
-					ids := make([]string, len(fs))
-					for i, f := range fs {
-						ids[i] = f.ID
-					}
-					return ids
-				}, slices.Equal)
+					featureIDs := ui.NewMemoFunc(func() []string {
+						fs := features()
+						ids := make([]string, len(fs))
+						for i, f := range fs {
+							ids[i] = f.ID
+						}
+						return ids
+					}, slices.Equal)
 
-				ui.ScrollView().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr { return s.MaxHeight(cardScrollMaxH.Get()) })).Children(func() {
-					vbox(s.Width(s.Fill), s.Gap(sp2)).Children(func() {
-						ui.For(featureIDs, func(id string) string { return id }, func(fid string) {
-							entry := ui.NewMemoFunc(func() cardThreadView {
-								p, _ := find(a.state.Get(), project)
-								f, ok := taskOf(p, fid)
-								if !ok {
-									return cardThreadView{}
-								}
-								return buildCardThreadView(f, a.live.Get())
-							}, cardThreadView.equal)
-
-							btn := press("", func() {
-								closeCard()
-								w.openTask(fid)
-							}, hoverWash, s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Stretch), s.Padding(sp6, sp8), s.Gap(sp2)).
-								Label(func() string { return entry.Get().title }).
-								OnFocus(func(in bool) {
-									focusPanel = in
-									if in {
-										stopClose()
-									} else if !pinned.Peek() && !hoverAnchor && !hoverPanel {
-										scheduleClose()
+					ui.ScrollView().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr { return s.MaxHeight(cardScrollMaxH.Get()) })).Children(func() {
+						vbox(s.Width(s.Fill), s.Gap(sp2)).Children(func() {
+							ui.For(featureIDs, func(id string) string { return id }, func(fid string) {
+								entry := ui.NewMemoFunc(func() cardThreadView {
+									p, _ := find(a.state.Get(), project)
+									f, ok := taskOf(p, fid)
+									if !ok {
+										return cardThreadView{}
 									}
-								}).
-								OnKey(func(k ui.KeyEvent) bool {
-									switch k.Key {
-									case ui.KeyDown:
-										return focusByOffset(fid, 1)
-									case ui.KeyUp:
-										return focusByOffset(fid, -1)
-									case ui.KeyEscape:
-										closeCard()
-										anchor.Focus()
-										return true
-									}
-									return false
-								})
+									return buildCardThreadView(f, a.live.Get())
+								}, cardThreadView.equal)
 
-							btnsByID[fid] = btn
-							ui.OnCleanup(func() { delete(btnsByID, fid) })
-
-							btn.Children(func() {
-								ui.Dynamic(func() {
-									e := entry.Get()
-									if e.featureID == "" {
-										return
-									}
-									hbox(s.Width(s.Fill), s.Gap(sp8)).Children(func() {
-										mark(e.mark, markSize, e.part)
-										ui.Text(e.title).Style(typeUIStrong, flex, oneLine).TooltipTruncated()
-										if e.agent != "" {
-											w.threadIcon(projects.Thread{Agent: e.agent, Model: e.model, Effort: e.effort}, 13, colorSoft)
+								btn := press("", func() {
+									closeCard()
+									w.openTask(fid)
+								}, hoverWash, s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Stretch), s.Padding(sp6, sp8), s.Gap(sp2)).
+									Label(func() string { return entry.Get().title }).
+									OnFocus(func(in bool) {
+										focusPanel = in
+										if in {
+											stopClose()
+										} else if !pinned.Peek() && !hoverAnchor && !hoverPanel {
+											scheduleClose()
 										}
-										if e.totalTodos > 0 {
-											ui.Text(fmt.Sprintf("%d/%d 步", e.doneTodos, e.totalTodos)).Style(typeMicro, tabular, s.TextColor(colorSoft), s.NoShrink(true), s.NoWrap(true))
+									}).
+									OnKey(func(k ui.KeyEvent) bool {
+										switch k.Key {
+										case ui.KeyDown:
+											return focusByOffset(fid, 1)
+										case ui.KeyUp:
+											return focusByOffset(fid, -1)
+										case ui.KeyEscape:
+											closeCard()
+											anchor.Focus()
+											return true
 										}
-										icon(icoChevronRight, 12, colorFaint)
+										return false
 									})
-									if e.state != "" || e.detail != "" {
-										var spans []ui.Span
-										if e.state != "" {
-											spans = append(spans, ui.Span{Text: e.state, Style: s.TextColor(stateInk(e.mark))})
+
+								btnsByID[fid] = btn
+								ui.OnCleanup(func() { delete(btnsByID, fid) })
+
+								btn.Children(func() {
+									ui.Dynamic(func() {
+										e := entry.Get()
+										if e.featureID == "" {
+											return
 										}
-										if e.detail != "" {
-											if len(spans) > 0 {
-												spans = append(spans, ui.Span{Text: " · ", Style: s.TextColor(colorFaint)})
+										hbox(s.Width(s.Fill), s.Gap(sp8)).Children(func() {
+											mark(e.mark, markSize, e.part)
+											ui.Text(e.title).Style(typeUIStrong, flex, oneLine).TooltipTruncated()
+											if e.agent != "" {
+												w.threadIcon(projects.Thread{Agent: e.agent, Model: e.model, Effort: e.effort}, 13, colorSoft)
 											}
-											spans = append(spans, ui.Span{Text: e.detail, Style: s.TextColor(colorSoft)})
-										}
-										vbox(s.Width(s.Fill), s.Padding(0, 0, 0, markSize+sp8)).Children(func() {
-											ui.Spans(spans).Style(typeCaption, s.MaxLines(2), s.Ellipsis("…"), s.MinWidth(0))
+											if e.totalTodos > 0 {
+												ui.Text(fmt.Sprintf("%d/%d 步", e.doneTodos, e.totalTodos)).Style(typeMicro, tabular, s.TextColor(colorSoft), s.NoShrink(true), s.NoWrap(true))
+											}
+											icon(icoChevronRight, 12, colorFaint)
 										})
-									}
-									if len(e.todos) > 0 {
-										vbox(s.Width(s.Fill), s.Padding(sp2, 0, 0, markSize+sp8), s.Gap(sp2)).Children(func() {
-											for _, td := range e.todos {
-												tdMark, ink, weight := "todo", colorFaint, s.Regular
-												switch td.State {
-												case "done":
-													tdMark, ink = "done", colorSoft
-												case "working":
-													tdMark, ink, weight = "doing", colorInk, s.Medium
-													if e.mark == "needs" || e.mark == "error" || e.mark == "stopped" {
-														tdMark = e.mark
-													}
+										if e.state != "" || e.detail != "" {
+											var spans []ui.Span
+											if e.state != "" {
+												spans = append(spans, ui.Span{Text: e.state, Style: s.TextColor(stateInk(e.mark))})
+											}
+											if e.detail != "" {
+												if len(spans) > 0 {
+													spans = append(spans, ui.Span{Text: " · ", Style: s.TextColor(colorFaint)})
 												}
-												hbox(s.Width(s.Fill), s.Gap(sp6), s.Align(s.Start)).Children(func() {
-													hbox(s.Height(18)).Children(func() { mark(tdMark, 11, .35) })
-													ui.Text(td.Text).Style(tx(12, 18, weight, ink), flex, s.MaxLines(2), s.Ellipsis("…"))
-												})
+												spans = append(spans, ui.Span{Text: e.detail, Style: s.TextColor(colorSoft)})
 											}
-										})
-									}
+											vbox(s.Width(s.Fill), s.Padding(0, 0, 0, markSize+sp8)).Children(func() {
+												ui.Spans(spans).Style(typeCaption, s.MaxLines(2), s.Ellipsis("…"), s.MinWidth(0))
+											})
+										}
+										if len(e.todos) > 0 {
+											vbox(s.Width(s.Fill), s.Padding(sp2, 0, 0, markSize+sp8), s.Gap(sp2)).Children(func() {
+												for _, td := range e.todos {
+													tdMark, ink, weight := "todo", colorFaint, s.Regular
+													switch td.State {
+													case "done":
+														tdMark, ink = "done", colorSoft
+													case "working":
+														tdMark, ink, weight = "doing", colorInk, s.Medium
+														if e.mark == "needs" || e.mark == "error" || e.mark == "stopped" {
+															tdMark = e.mark
+														}
+													}
+													hbox(s.Width(s.Fill), s.Gap(sp6), s.Align(s.Start)).Children(func() {
+														hbox(s.Height(18)).Children(func() { mark(tdMark, 11, .35) })
+														ui.Text(td.Text).Style(tx(12, 18, weight, ink), flex, s.MaxLines(2), s.Ellipsis("…"))
+													})
+												}
+											})
+										}
+									})
 								})
 							})
 						})
 					})
 				})
-			})
 
-			if wantFocusFirst {
-				w.ctx.Post(func() {
-					if !alive || !wantFocusFirst || !open.Peek() {
-						return
-					}
-					wantFocusFirst = false
-					if ids := peekIDs(); len(ids) > 0 {
-						if el, ok := btnsByID[ids[0]]; ok {
-							el.Focus()
+				if wantFocusFirst {
+					w.ctx.Post(func() {
+						if !alive || !wantFocusFirst || !open.Peek() {
+							return
 						}
-					}
-				})
-			}
+						wantFocusFirst = false
+						if ids := peekIDs(); len(ids) > 0 {
+							if el, ok := btnsByID[ids[0]]; ok {
+								el.Focus()
+							}
+						}
+					})
+				}
 			}, ui.Placement{Side: side, Align: s.Start, Offset: sp4, EdgeMargin: sp8})
 		})
 	})

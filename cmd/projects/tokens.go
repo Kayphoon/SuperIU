@@ -99,11 +99,11 @@ var uiFont = ""
 
 // Timing tokens.
 const (
-	motionDrawer = 160 * time.Millisecond
+	motionDrawer    = 160 * time.Millisecond
 	motionHover     = 80 * time.Millisecond
 	hoverCloseDelay = 180 * time.Millisecond
-	answeredFor  = 15 * time.Second
-	timeGap      = 15 * time.Minute
+	answeredFor     = 15 * time.Second
+	timeGap         = 15 * time.Minute
 )
 
 func lightDark(light, dark string) s.Color { return s.LightDark(s.Hex(light), s.Hex(dark)) }
