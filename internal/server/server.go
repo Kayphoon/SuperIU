@@ -127,7 +127,11 @@ func (s *Server) snapshot() rpc.Response {
 				}
 			}
 			for i := range t.Queue {
-				t.Queue[i].Text = unbrief(*t, t.Queue[i].Text)
+				m := &t.Queue[i]
+				m.Text = unbrief(*t, m.Text)
+				if id, body := relayBody(p, m.Text); id != "" && id == m.ID {
+					m.Text = body
+				}
 			}
 			if v.Queue = t.Queue; ok {
 				view[t.ID] = v

@@ -178,7 +178,7 @@ func TestTell(t *testing.T) {
 }
 
 func TestTellRefusalsAndBusyLead(t *testing.T) {
-	d, _ := assistantDesk(t)
+	d, home := assistantDesk(t)
 	change := func(held, next string) {
 		t.Helper()
 		if err := d.s.store.Change(d.project, func(p *projects.Project) error {
@@ -225,8 +225,24 @@ func TestTellRefusalsAndBusyLead(t *testing.T) {
 		t.Fatal(out, d.state())
 	}
 	d.s.settle()
+	if len(d.f.sent) != 0 || len(d.s.thread(main).Queue) != 1 || d.state().Asks[0].Done {
+		t.Fatal("relay entered a busy terminal", d.f.history(), d.state())
+	}
+	previous := settleMS
+	settleMS = 10
+	t.Cleanup(func() { settleMS = previous })
+	d.show("pane-claude", finished("上一轮"))
 	if len(d.f.sent) != 1 || d.state().Loops != 6 || len(d.s.thread(main).Queue) != 0 {
 		t.Fatal(d.f.history(), d.state())
+	}
+	if d.state().Asks[0].Done || len(d.s.project(home.ID).Reports) != 0 {
+		t.Fatal("reported the previous reply", d.state())
+	}
+	d.show("pane-claude", working)
+	d.show("pane-claude", finished("新一轮"))
+	reports := d.s.project(home.ID).Reports
+	if !d.state().Asks[0].Done || len(reports) != 1 || len(reports[0].Items) != 1 || reports[0].Items[0].Text != "新一轮" {
+		t.Fatal(reports, d.state())
 	}
 }
 

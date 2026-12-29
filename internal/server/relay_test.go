@@ -151,26 +151,27 @@ func TestProjectWaitsForSummary(t *testing.T) {
 }
 
 func TestRelayTurnEvidence(t *testing.T) {
+	s := &Server{live: newLive()}
 	p := projects.Project{ID: "p", PrimaryID: "m", ProjectThreads: []projects.Thread{{ID: "m", Busy: true, BusyAt: 10}}, Asks: []projects.Ask{{ID: "a", At: 8}}}
 	for _, n := range []news{{state: "idle"}, {state: "done", turnEnd: 9}, {state: "needs_you"}, {state: "idle", turnEnd: 11, interrupted: true}, {state: "error", turnEnd: 9}} {
-		if _, ok := projectResult(&p, map[string]news{"m": n}); ok {
+		if _, ok := s.projectResult(&p, map[string]news{"m": n}); ok {
 			t.Fatal(n)
 		}
 	}
 	for _, state := range []string{"error", "ended"} {
-		r, ok := projectResult(&p, map[string]news{"m": {state: state, turnEnd: 11, reply: "旧回复"}})
+		r, ok := s.projectResult(&p, map[string]news{"m": {state: state, turnEnd: 11, reply: "旧回复"}})
 		if !ok || r.State != state || r.Text != "" {
 			t.Fatal(r)
 		}
 	}
 	n := map[string]news{"m": {state: "done", turnEnd: 12}}
 	p.ProjectThreads[0].Queue = []projects.Outgoing{{ID: "a", State: "uncertain"}}
-	if _, ok := projectResult(&p, n); ok {
+	if _, ok := s.projectResult(&p, n); ok {
 		t.Fatal("uncertain delivery")
 	}
 	p.ProjectThreads[0].Queue = nil
 	p.ProjectThreads[0].StoppedAt = 11
-	if _, ok := projectResult(&p, n); ok {
+	if _, ok := s.projectResult(&p, n); ok {
 		t.Fatal("stopped turn")
 	}
 }
@@ -216,5 +217,54 @@ func TestHomeReportGrowsBeforeFlush(t *testing.T) {
 	s.advance(s.store.Snapshot(), all, now)
 	if q := s.thread(h).Queue; len(q) != 1 || !strings.Contains(q[0].Text, "旧回报") || !strings.Contains(q[0].Text, "新回报") {
 		t.Fatal(q)
+	}
+}
+
+func TestRelayInterruptedLaunch(t *testing.T) {
+	s := &Server{live: newLive()}
+	p := projects.Project{ID: "p", PrimaryID: "m", ProjectThreads: []projects.Thread{{ID: "m", Pane: "main"}}, Asks: []projects.Ask{{ID: "a", At: 1}},
+		Features: []projects.Feature{{Threads: []projects.Thread{{ID: "w"}}}}}
+	all := map[string]news{"m": {state: "done", turnEnd: 5, reply: "已总结"}}
+	s.live.starting("w", true)
+	if _, ok := s.projectResult(&p, all); ok {
+		t.Fatal("reported while the worker was starting")
+	}
+	restarted := &Server{live: newLive()}
+	if r, ok := restarted.projectResult(&p, all); !ok || r.Text != "已总结" {
+		t.Fatal("abandoned launch blocked report", r)
+	}
+}
+
+func TestRelayAfterWorkerStop(t *testing.T) {
+	s, _, id := liveServer(t)
+	if err := s.store.EnsureHome(); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := s.store.Snapshot().Home()
+	main := s.startForTest(t, id, "claude", "")
+	if err := s.store.Change(id, func(p *projects.Project) error {
+		p.AddAsk(projects.Ask{ID: "a", At: 1})
+		p.Features = []projects.Feature{{Status: "doing", Threads: []projects.Thread{{ID: "w", Pane: "worker", Busy: true, BusyAt: 2, StoppedAt: 4}}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]news{main: {state: "done", turnEnd: 3, reply: "已派工"}, "w": {state: "idle", turnEnd: 5, interrupted: true}}
+	s.advance(s.store.Snapshot(), all, 6)
+	if w := s.thread("w"); w.Busy || w.StoppedAt != 6 {
+		t.Fatal(w)
+	}
+	for _, end := range []int64{3, 6} {
+		all[main] = news{state: "done", turnEnd: end, reply: "旧回复"}
+		s.advance(s.store.Snapshot(), all, 7)
+		if s.project(id).Asks[0].Done || len(s.project(home.ID).Reports) != 0 {
+			t.Fatal("reported before summary", end)
+		}
+	}
+	all[main] = news{state: "done", turnEnd: 8, reply: "停下后的总结"}
+	s.advance(s.store.Snapshot(), all, 9)
+	r := s.project(home.ID).Reports
+	if !s.project(id).Asks[0].Done || len(r) != 1 || len(r[0].Items) != 1 || r[0].Items[0].Text != "停下后的总结" {
+		t.Fatal(r)
 	}
 }

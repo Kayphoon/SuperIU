@@ -72,7 +72,7 @@ func (s *Server) advance(state projects.State, all map[string]news, now int64) {
 
 // A bare idle prompt is not a reply. BusyAt also moves when a worker
 // report is delivered, so the lead must finish its summary before we report.
-func projectResult(p *projects.Project, all map[string]news) (projects.Result, bool) {
+func (s *Server) projectResult(p *projects.Project, all map[string]news) (projects.Result, bool) {
 	var result projects.Result
 	if p.Home || p.Archived || p.Held != "" || p.NextID != "" || len(p.Asks) == 0 {
 		return result, false
@@ -104,18 +104,34 @@ func projectResult(p *projects.Project, all map[string]news) (projects.Result, b
 			return result, false
 		}
 	}
+	// A launch interrupted by a daemon restart leaves an empty pane.
+	// Only a launch still in progress can produce a new terminal.
+	waiting := func(t projects.Thread, worker bool) bool {
+		if t.ID == lead.ID {
+			return false
+		}
+		if t.Pane == "" {
+			return s.live.isStarting(t.ID)
+		}
+		// StoppedAt persists after an interruption. Wait for the
+		// lead to finish a later turn before reporting the result.
+		if worker && (t.Busy || t.StoppedAt >= n.turnEnd) {
+			return true
+		}
+		return active(all[t.ID].state) || len(t.Queue) != 0
+	}
 	for _, f := range p.Features {
 		if f.Archived {
 			continue
 		}
 		for _, t := range f.Threads {
-			if t.ID != lead.ID && (t.Busy || t.StoppedAt != 0 || active(all[t.ID].state) || len(t.Queue) != 0 || t.Pane == "") {
+			if waiting(t, true) {
 				return result, false
 			}
 		}
 	}
 	for _, t := range p.ProjectThreads {
-		if t.ID != lead.ID && (active(all[t.ID].state) || len(t.Queue) != 0) {
+		if waiting(t, false) {
 			return result, false
 		}
 	}
@@ -124,7 +140,7 @@ func projectResult(p *projects.Project, all map[string]news) (projects.Result, b
 }
 
 func (s *Server) reportHome(p projects.Project, all map[string]news) {
-	if _, ok := projectResult(&p, all); !ok {
+	if _, ok := s.projectResult(&p, all); !ok {
 		return
 	}
 	lead, _ := p.Thread(p.PrimaryID)
@@ -134,7 +150,7 @@ func (s *Server) reportHome(p projects.Project, all map[string]news) {
 		if !ok || t.ID != lead.ID || t.Pane != lead.Pane || t.BusyAt != lead.BusyAt || !slices.Equal(current.Asks, p.Asks) {
 			return nil
 		}
-		result, ok := projectResult(current, all)
+		result, ok := s.projectResult(current, all)
 		if !ok {
 			return nil
 		}

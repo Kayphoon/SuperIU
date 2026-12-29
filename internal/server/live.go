@@ -461,7 +461,9 @@ func (s *Server) setQueued(thread, item, state string) error {
 
 func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
 	if a := p.Ask(t.Queue[0].ID); a != nil {
-		return !a.Done && (resting(state) || state == "working" || state == "error") && p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID
+		// A busy CLI may defer the relay until after its current reply.
+		// Wait here so BusyAt belongs to the turn that answers the relay.
+		return !a.Done && (resting(state) || state == "error") && p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID
 	}
 	if p.Report(t.Queue[0].ID) != nil {
 		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)

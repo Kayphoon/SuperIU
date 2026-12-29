@@ -179,6 +179,23 @@ func relayText(a projects.Ask) string {
 	return relayHead + a.ID + "]\nSuperIU 助手替用户转来的，当作用户交给你的目标来做。都做完后你的最后一条回复会自动送回给它。\n\n" + a.Text
 }
 
+// relayBody removes the daemon's introduction only for a known transfer.
+func relayBody(p *projects.Project, text string) (id, body string) {
+	rest, ok := strings.CutPrefix(text, relayHead)
+	if !ok {
+		return "", text
+	}
+	id, rest, ok = strings.Cut(rest, "]")
+	if !ok || id == "" || p.Ask(id) == nil {
+		return "", text
+	}
+	_, body, ok = strings.Cut(rest, "\n\n")
+	if !ok {
+		return "", text
+	}
+	return id, body
+}
+
 // fold marks the texts that superiud itself typed. Only IDs that it gave out
 // count, so other text that looks the same stays an ordinary message.
 func fold(p projects.Project, t projects.Thread, in []harness.Message) []harness.Message {
@@ -196,12 +213,8 @@ func fold(p projects.Project, t projects.Thread, in []harness.Message) []harness
 				}
 			}
 		}
-		if rest, ok := strings.CutPrefix(m.Text, relayHead); ok {
-			if id, _, closed := strings.Cut(rest, "]"); closed && p.Ask(id) != nil {
-				if _, body, found := strings.Cut(m.Text, "\n\n"); found {
-					m.Kind, m.Title, m.Text = "relay", "SuperIU 助手", body
-				}
-			}
+		if id, body := relayBody(&p, m.Text); id != "" {
+			m.Kind, m.Title, m.Text = "relay", "SuperIU 助手", body
 		}
 		at := briefAt(t, m.Text)
 		if at < 0 {
