@@ -95,7 +95,7 @@ func TestMultiWindowLiveSyncSingleWatchAndDedupe(t *testing.T) {
 	}
 
 	// Right-click in task list also opens (or focuses) that task's window.
-	mustClick(t, main.tt, "关闭任务")
+	mustClick(t, main.tt, "返回任务列表")
 	ta.waitText(main, "首页改版")
 	if err := main.tt.RightClick("登录限流"); err != nil {
 		t.Fatalf("RightClick(登录限流): %v", err)

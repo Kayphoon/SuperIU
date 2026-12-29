@@ -62,11 +62,13 @@ func TestStoppedStates(t *testing.T) {
 			t.Errorf("page does not name the error: %q", tt.Texts())
 		}
 		saveShot(t, tt, "state-"+mode+"-error")
+		mustClick(t, tt, "返回任务列表")
 		mustClick(t, tt, "补齐退出日志")
 		waitText(t, tt, "这条会话已退出")
 		saveShot(t, tt, "state-"+mode+"-ended")
 		mustClick(t, tt, "恢复")
 		waitCond(t, tt, "revive", func() bool { return len(s.callsOf("revive")) == 1 })
+		mustClick(t, tt, "返回任务列表")
 		mustClick(t, tt, "整理发布说明")
 		waitText(t, tt, "交给谁做")
 		saveShot(t, tt, "state-"+mode+"-todo")

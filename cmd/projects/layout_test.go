@@ -416,9 +416,9 @@ func TestTaskListAlignment(t *testing.T) {
 			t.Errorf("%s box = %+v, want the edges of %+v", name, r, head)
 		}
 	}
-	// Only what waits for the user takes a second line.
-	if first.H <= second.H {
-		t.Errorf("waiting row %v should be higher than %v", first.H, second.H)
+	// When wide=true, both rows show their second line and share the same height.
+	if first.H <= btnH || first.H != second.H {
+		t.Errorf("rows height = (%v, %v), want > %v and equal", first.H, second.H, btnH)
 	}
 }
 

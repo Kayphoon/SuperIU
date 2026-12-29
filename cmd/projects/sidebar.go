@@ -440,7 +440,7 @@ func (w *window) taskListPane(project string) {
 		w.searchButton(searching)
 		iconBtn(icoEdit, "手动新建", "手动新建任务", func() { w.show(editTask, "") }).Disabled(func() bool { return w.project().ID == "" })
 		iconBtn(icoWindow, "在新窗口中打开", "在新窗口中打开", func() { a.openTaskListWindow(project) })
-		iconBtn(icoClose, "关闭任务栏", "关闭任务栏", func() { w.closeTaskPane() })
+		iconBtn(icoClose, "收起任务栏", "收起任务栏", func() { w.closeTaskPane() })
 	})
 	ui.Show(searching, func() { w.searchField(s.Padding(0, sp12, sp4, sp12)) })
 	w.taskList(project, true)

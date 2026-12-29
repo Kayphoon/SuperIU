@@ -192,7 +192,7 @@ func TestSwitchProjectResetsTaskPaneToList(t *testing.T) {
 	}
 
 	// Closing task pane keeps it closed after switching project.
-	mustClick(t, tt, "关闭任务栏")
+	mustClick(t, tt, "收起任务栏")
 	waitGone(t, tt, "官网新任务")
 	mustClick(t, tt, "商店")
 	waitText(t, tt, "主对话已就绪")
@@ -211,7 +211,7 @@ func TestTaskPaneDefaultAndPersistenceAcrossWidths(t *testing.T) {
 	if !tt.HasText("登录限流") {
 		t.Fatal("Esc at list on wide (>=1180) must not close task pane")
 	}
-	mustClick(t, tt, "关闭任务栏")
+	mustClick(t, tt, "收起任务栏")
 	waitGone(t, tt, "登录限流")
 	s.push(func() {
 		s.live["t2"] = rpc.Live{Thread: "t2", State: "done", Reply: "更新一下"}
@@ -252,7 +252,7 @@ func TestChatHeaderYellowDot(t *testing.T) {
 	waitGone(t, tt, "有待处理任务")
 
 	// Closing it brings the dot back while tasks still wait.
-	mustClick(t, tt, "关闭任务栏")
+	mustClick(t, tt, "收起任务栏")
 	waitText(t, tt, "有待处理任务")
 
 	// Resolving all waiting tasks removes the dot.
@@ -273,7 +273,7 @@ func TestInboxTaskHasNoBackToList(t *testing.T) {
 	waitText(t, tt, "4 件等你批阅")
 
 	// No project task list on the right when in inbox.
-	if tt.HasText("还没有任务") || tt.HasText("关闭任务栏") {
+	if tt.HasText("还没有任务") || tt.HasText("收起任务栏") {
 		t.Fatal("inbox page should not show project task list")
 	}
 	mustClick(t, tt, "登录限流，商店")
@@ -284,7 +284,7 @@ func TestInboxTaskHasNoBackToList(t *testing.T) {
 	mustClick(t, tt, "关闭任务")
 	tt.Advance(250 * time.Millisecond)
 	waitGone(t, tt, "登录每分钟最多 5 次。")
-	if tt.HasText("关闭任务栏") {
+	if tt.HasText("收起任务栏") {
 		t.Fatal("closing inbox task should collapse right pane, not show project task list")
 	}
 }
@@ -308,12 +308,11 @@ func TestSidebarNavScreenshots(t *testing.T) {
 		tt.Resize(1000, 860)
 		mustClick(t, tt, "商店")
 		waitText(t, tt, "主对话已就绪")
-		mustClick(t, tt, "任务栏")
 		waitText(t, tt, "登录限流")
 		saveShot(t, tt, "nav-"+mode+"-1000-overlay")
 
 		tt.Resize(760, 860)
-		mustClick(t, tt, "关闭任务栏")
+		mustClick(t, tt, "收起任务栏")
 		tt.Advance(250 * time.Millisecond)
 		mustClick(t, tt, "侧栏")
 		waitText(t, tt, "dev · 已连接")
