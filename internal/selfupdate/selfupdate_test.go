@@ -219,8 +219,11 @@ func TestFailedVersionGoesBack(t *testing.T) {
 	boot(t, up, 4, false)
 	boot(t, up, 4, true)
 	r.holds(r.Exe, "0.2.0")
+	// The old version runs again, in a process of its own.
+	old := r.next()
+	old.Version, old.Quiesce, old.Restart = "0.2.0", r.Quiesce, r.Restart
 	r.restarts = 0
-	if out, err := r.check(true); err != nil || out.Restarting || r.restarts != 0 {
+	if out, err := old.Check(context.Background(), true); err != nil || out.Restarting || r.restarts != 0 {
 		t.Fatal("installed the version that did not stay up", out, err)
 	}
 }
