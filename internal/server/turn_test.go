@@ -609,3 +609,74 @@ func TestTurnStaleCallerSnapshot(t *testing.T) {
 		t.Fatalf("second turn split: %q != %q", second, got)
 	}
 }
+
+func TestTurnStaleCallerSweepAndAckDuringMessages(t *testing.T) {
+	d := newDesk(t)
+	id := d.state().PrimaryID
+	d.show("pane-claude", working)
+	d.f.pages["pane-claude"] = []harness.Message{{Role: "user", ID: "session:1:0"}}
+	first := startBatchWorker(d, "第一轮")
+	end := finished("第一轮结束")
+	var once sync.Once
+	d.s.run.Messages = func(_, _, _, _, _ string) (harness.Page, error) {
+		once.Do(func() {
+			d.f.set("pane-claude", end, ">")
+			d.s.sweep()
+			if got := d.s.thread(id); got.FollowUpEnd != end.Turn.At {
+				t.Errorf("sweep did not record FollowUpEnd: %+v", got)
+			}
+			if r := d.try(rpc.Request{Op: "send", Thread: id, Text: "追加"}); r.Error != "" || r.Delivery != "queued" {
+				t.Errorf("queued send failed: %+v", r)
+			}
+		})
+		return harness.Page{Messages: []harness.Message{{Role: "user", ID: "session:1:0"}}}, nil
+	}
+	second := startBatchWorker(d, "第二轮甲")
+	third := startBatchWorker(d, "第二轮乙")
+	if second == first || second != third {
+		t.Fatalf("sweep+ack during Messages split or reused batch: first=%q second=%q third=%q turn=%q", first, second, third, d.s.thread(id).Turn)
+	}
+}
+
+func TestTurnSendStartsDuringMessagesReadIdle(t *testing.T) {
+	d := newDesk(t)
+	id := d.state().PrimaryID
+	d.show("pane-claude", working)
+	d.f.pages["pane-claude"] = []harness.Message{{Role: "user", ID: "session:1:0"}}
+	first := startBatchWorker(d, "第一轮")
+	d.show("pane-claude", finished("第一轮完成"))
+	inSend := make(chan struct{})
+	allowSendAck := make(chan struct{})
+	sendDone := make(chan rpc.Response, 1)
+	var sendOnce sync.Once
+	send := d.s.run.Send
+	d.s.run.Send = func(handle, text string) error {
+		if handle == "pane-claude" {
+			sendOnce.Do(func() {
+				close(inSend)
+				<-allowSendAck
+			})
+		}
+		return send(handle, text)
+	}
+	var msgOnce sync.Once
+	d.s.run.Messages = func(_, _, _, _, _ string) (harness.Page, error) {
+		msgOnce.Do(func() {
+			go func() {
+				sendDone <- d.try(rpc.Request{Op: "send", Thread: id, Text: "新需求"})
+			}()
+			<-inSend
+		})
+		return harness.Page{Messages: []harness.Message{{Role: "user", ID: "session:2:0"}}}, nil
+	}
+	a := startBatchWorker(d, "第二轮甲")
+	close(allowSendAck)
+	if r := <-sendDone; r.Error != "" || r.Delivery != "sent" {
+		t.Fatalf("concurrent send failed: %+v", r)
+	}
+	b := startBatchWorker(d, "第二轮乙")
+	cur := d.s.thread(id).Turn
+	if a == first || a != b || a != cur {
+		t.Fatalf("send during Messages created orphan batch: first=%q a=%q b=%q turn=%q", first, a, b, cur)
+	}
+}

@@ -515,6 +515,38 @@ func (s *Server) terminalOwner(state projects.State, terminal string) (projects.
 	return owner, caller
 }
 
+// resolveBatch handles the state decided from in-flight delivery and the
+// persisted thread inside a store transaction, without reading a page.
+func (s *Server) resolveBatch(pane string, t *projects.Thread, keepBusy bool) (batch string, followUp, decided bool) {
+	if t.Pane != pane {
+		return "", false, true
+	}
+	// Re-read in-flight state inside the transaction so a Send
+	// acknowledgement or start that raced in cannot leave an orphan turn.
+	sending, q := s.live.sending(t.ID)
+	if sending != "" {
+		return sending, false, true
+	}
+	if q != "" {
+		if turn := commandTurn(*t, "", q); turn != "" {
+			// Later commands and the acknowledgement keep this turn.
+			adoptTurn(t, turn)
+			return turn, false, true
+		}
+		if t.Busy && t.FollowUpEnd == 0 {
+			return t.Turn, false, true
+		}
+	}
+	if followUpReady(*t) {
+		beginFollowUp(t)
+		return t.Turn, true, true
+	}
+	if keepBusy && t.Turn != "" && t.Busy && t.FollowUpEnd == 0 && !t.FollowUp {
+		return t.Turn, false, true
+	}
+	return "", false, false
+}
+
 // Turn covers deliveries through SuperIU, including reports. The last user
 // record also separates prompts typed directly into the terminal. Never group
 // by elapsed time, a tool's timestamp or the worker's retry ID.
@@ -531,41 +563,10 @@ func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) strin
 			decided bool
 		)
 		err := s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
-			if t.Pane != caller.Pane {
-				batch, decided = "", true
-				return nil
-			}
-			// Re-read in-flight state inside the transaction so a Send
-			// acknowledgement that raced in cannot leave an orphan turn.
-			sending, q := s.live.sending(caller.ID)
-			if sending != "" {
-				batch, decided = sending, true
-				return nil
-			}
-			if q != "" {
-				if turn := commandTurn(*t, "", q); turn != "" {
-					// Later commands and the acknowledgement keep this turn.
-					adoptTurn(t, turn)
-					batch, decided = turn, true
-					return nil
-				}
-				if t.Busy && t.FollowUpEnd == 0 {
-					batch, decided = t.Turn, true
-					return nil
-				}
+			batch, _, decided = s.resolveBatch(caller.Pane, t, true)
+			if !decided {
 				current = *t
-				return nil
 			}
-			if followUpReady(*t) {
-				beginFollowUp(t)
-				batch, decided = t.Turn, true
-				return nil
-			}
-			if t.Turn != "" && t.Busy && t.FollowUpEnd == 0 && !t.FollowUp {
-				batch, decided = t.Turn, true
-				return nil
-			}
-			current = *t
 			return nil
 		})
 		if err != nil {
@@ -594,35 +595,39 @@ func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) strin
 	}
 	var batch string
 	err := s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
-		if t.Pane != caller.Pane {
+		unchanged := t.Turn == current.Turn && t.TurnMessage == current.TurnMessage && t.PriorMessage == current.PriorMessage
+		mark := ""
+		if unchanged {
+			// A late page can still point at the previous input. Don't consume the
+			// new delivery's first binding with that ID. A timestamp can also rule
+			// out a record we never saw if the previous turn didn't dispatch.
+			mark = userMark(*t, message.ID)
+			if t.TurnMessage == "" && message.At > 0 && message.At < t.BusyAt {
+				mark = ""
+			}
+		}
+		if got, followUp, decided := s.resolveBatch(caller.Pane, t, false); decided {
+			if followUp && mark != "" {
+				t.TurnMessage = mark
+			}
+			batch = got
 			return nil
 		}
-		if t.Turn != current.Turn || t.TurnMessage != current.TurnMessage || t.PriorMessage != current.PriorMessage {
+		if !unchanged {
 			// A newer delivery or another dispatch overtook the page read.
 			batch = t.Turn
 			return nil
 		}
-		// A late page can still point at the previous input. Don't consume the
-		// new delivery's first binding with that ID. A timestamp can also rule
-		// out a record we never saw if the previous turn didn't dispatch.
-		mark := userMark(*t, message.ID)
-		if t.TurnMessage == "" && message.At > 0 && message.At < t.BusyAt {
-			mark = ""
-		}
-		if mark == "" && !followUpReady(*t) {
+		if mark == "" {
 			batch = t.Turn // no known boundary on legacy threads means no group
 			return nil
 		}
-		if followUpReady(*t) {
-			beginFollowUp(t)
-		} else if t.Turn == "" || !t.FollowUp && t.TurnMessage != "" {
+		if t.Turn == "" || !t.FollowUp && t.TurnMessage != "" {
 			beginTurn(t, max(message.At, t.BusyAt), rand.Text())
 		}
 		// Claude exposes queued commands as user records before running
 		// them. Save the latest position without splitting the active batch.
-		if mark != "" {
-			t.TurnMessage = mark
-		}
+		t.TurnMessage = mark
 		batch = t.Turn
 		return nil
 	})
