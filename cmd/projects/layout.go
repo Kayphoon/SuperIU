@@ -21,6 +21,9 @@ var (
 )
 
 func (w *window) widthClass() widthClass {
+	if w.ctx == nil {
+		return widthWide
+	}
 	width := w.ctx.Size().Get().Width
 	switch {
 	case width >= wideAt:
@@ -458,6 +461,11 @@ func (w *window) tasks() {
 }
 
 func (w *window) openTaskPane() {
+	if w.ctx == nil {
+		w.wideTaskOpen.Set(true)
+		w.narrowTaskOpen.Set(true)
+		return
+	}
 	if w.widthClass() == widthWide {
 		w.wideTaskOpen.Set(true)
 	} else {
@@ -466,7 +474,10 @@ func (w *window) openTaskPane() {
 }
 
 func (w *window) closeTaskPane() {
-	if w.widthClass() == widthWide {
+	if w.ctx == nil {
+		w.wideTaskOpen.Set(false)
+		w.narrowTaskOpen.Set(false)
+	} else if w.widthClass() == widthWide {
 		w.wideTaskOpen.Set(false)
 	} else {
 		w.narrowTaskOpen.Set(false)
