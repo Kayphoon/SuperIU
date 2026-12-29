@@ -38,6 +38,7 @@ func run() error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return serve(ctx, dir, server.Runner{
+			Tidy:  harness.Tidy,
 			Start: harness.HCStart, Send: harness.HCSend, Write: harness.HCWrite, Key: harness.HCKey,
 			Screen: harness.HCScreen, Messages: harness.HCMessages,
 			Interrupt: harness.HCInterrupt, End: harness.HCEnd,

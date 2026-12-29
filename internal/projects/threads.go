@@ -211,6 +211,7 @@ func (p *Project) AddResult(r Result) {
 	}
 	open := &p.Reports[len(p.Reports)-1]
 	open.At, open.Items = now, append(open.Items, r)
+	p.MarkTidyDue(now)
 }
 
 func hasLine(text, line string) bool { return slices.Contains(strings.Split(text, "\n"), line) }
@@ -221,10 +222,12 @@ func (p *Project) Remember(text string) (Note, error) {
 	if text == "" || len(text) > 2000 {
 		return Note{}, errors.New("memory needs one line of up to 2000 bytes")
 	}
+	now := time.Now().UnixMilli()
+	p.MarkTidyDue(now)
 	if hasLine(p.Memory, "- "+text) {
 		return Note{Text: text}, nil
 	}
-	n := Note{ID: rand.Text(), Text: text, At: time.Now().UnixMilli()}
+	n := Note{ID: rand.Text(), Text: text, At: now}
 	p.Memory = strings.TrimRight(p.Memory, "\n")
 	if p.Memory != "" {
 		p.Memory += "\n"

@@ -481,6 +481,9 @@ func (s *Server) enqueue(project, thread, text string) error {
 	text, brief := s.attach(p, t, text)
 	return s.store.Change(project, func(p *projects.Project) error {
 		briefed(p, thread, brief)
+		if thread == p.PrimaryID {
+			p.MarkTidyDue(time.Now().UnixMilli())
+		}
 		return p.ChangeThread(thread, func(t *projects.Thread) {
 			t.Queue = append(t.Queue, projects.Outgoing{ID: rand.Text(), Text: text, State: "queued"})
 		})
