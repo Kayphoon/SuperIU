@@ -52,6 +52,9 @@ type Request struct {
 	Pinned bool `json:",omitempty"`
 	// Choice is the option of an answer, counted from 0.
 	Choice string `json:",omitempty"`
+	// TidyOff is the new state for autoTidy. tidy runs now, undoTidy takes
+	// back the run named by Item, dropDigest takes the line in Text out.
+	TidyOff bool `json:",omitempty"`
 	// Path names one changed file for output or one context reference.
 	Path  string `json:",omitempty"`
 	Limit int    `json:",omitempty"`
@@ -60,7 +63,7 @@ type Request struct {
 // Reads tells which operations change nothing and can be repeated freely.
 func (q Request) Reads() bool {
 	switch q.Op {
-	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output":
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "mcpInfo", "mcpRead":
 		return true
 	}
 	return false
@@ -122,4 +125,10 @@ type Response struct {
 	// Delivery of a send: sent, queued in the CLI, waiting on disk because the
 	// CLI is not ready, or uncertain.
 	Delivery string `json:",omitempty"`
+
+	// MCP memory fields.
+	CanWrite    bool     `json:",omitempty"`
+	Handwritten []string `json:",omitempty"`
+	MemoryNotes []string `json:",omitempty"`
+	DigestLines []string `json:",omitempty"`
 }

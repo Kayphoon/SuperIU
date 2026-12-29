@@ -59,7 +59,7 @@ func (w *window) mainView(project string) {
 		}).Style(typeUI, s.TextColor(colorFaint), s.Margin(0, 0, 0, sp4), flex, oneLine)
 		w.holdButton(project)
 		ui.DynamicOn(lead.Get, func(id string) {
-			if id != "" {
+			if id != "" && threadOf(w.peek(), id).Agent != "agy-acp" {
 				w.termSwitch(a.talk(project, id), w.terminal(project, id))
 			}
 		})
@@ -206,13 +206,15 @@ func (w *window) notices(project string) {
 		term := w.terminal(project, next)
 		centered(func() {
 			w.askCard(project, next, func() { term.Set(!term.Peek()); t.fetchScreen() })
-			ui.Show(term, func() {
-				ui.Column().Style(s.Height(switchTermH), s.Gap(sp8)).Children(func() {
-					w.follow(t)
-					w.rawScreen(t, "")
-					w.keys(t)
+			if threadOf(w.peek(), next).Agent != "agy-acp" {
+				ui.Show(term, func() {
+					ui.Column().Style(s.Height(switchTermH), s.Gap(sp8)).Children(func() {
+						w.follow(t)
+						w.rawScreen(t, "")
+						w.keys(t)
+					})
 				})
-			})
+			}
 		})
 	})
 }

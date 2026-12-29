@@ -82,6 +82,13 @@ func (s *fakeServer) cloneState() projects.State {
 		p.Notes = slices.Clone(p.Notes)
 		p.Asks = slices.Clone(p.Asks)
 		p.Files = slices.Clone(p.Files)
+		p.Dropped = slices.Clone(p.Dropped)
+		p.Tidies = slices.Clone(p.Tidies)
+		for j := range p.Tidies {
+			p.Tidies[j].Added = slices.Clone(p.Tidies[j].Added)
+			p.Tidies[j].Removed = slices.Clone(p.Tidies[j].Removed)
+			p.Tidies[j].Absorbed = slices.Clone(p.Tidies[j].Absorbed)
+		}
 		p.Features = slices.Clone(p.Features)
 		for j := range p.Features {
 			p.Features[j].Threads = slices.Clone(p.Features[j].Threads)
@@ -306,6 +313,33 @@ func (s *fakeServer) Call(q rpc.Request) (rpc.Response, error) {
 		for i := range s.state.Projects {
 			if s.state.Projects[i].ID == q.Project {
 				s.state.Projects[i].Pinned = q.Pinned
+				s.version++
+				s.cursor++
+			}
+		}
+		return s.snapLocked(), nil
+	case "tidy", "undoTidy", "dropDigest", "autoTidy":
+		for i := range s.state.Projects {
+			p := &s.state.Projects[i]
+			if p.ID == q.Project {
+				switch q.Op {
+				case "autoTidy":
+					p.TidyOff = q.TidyOff
+				case "undoTidy":
+					for j := range p.Tidies {
+						if p.Tidies[j].ID == q.Item {
+							p.Tidies[j].Undone = true
+						}
+					}
+				case "dropDigest":
+					var kept []string
+					for _, ln := range strings.Split(p.Digest, "\n") {
+						if strings.TrimSpace(ln) != q.Text && strings.TrimSpace(ln) != "" {
+							kept = append(kept, ln)
+						}
+					}
+					p.Digest = strings.Join(kept, "\n")
+				}
 				s.version++
 				s.cursor++
 			}

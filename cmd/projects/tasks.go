@@ -718,7 +718,9 @@ func (w *window) threadView(project string, p pane) {
 	w.paneBar(sp12, func() {
 		w.backButton("返回", "返回任务页")
 		ui.Text(func() string { f, _ := taskOf(w.project(), p.task); return f.Title }).Style(typeUIStrong, flex, oneLine)
-		w.termSwitch(t, term)
+		if th.Agent != "agy-acp" {
+			w.termSwitch(t, term)
+		}
 	})
 	vbox(s.Padding(0, sp20, sp10, sp20), s.NoShrink(true)).Children(func() {
 		where := "项目目录"
@@ -763,10 +765,12 @@ func (w *window) conversation(t *talk, rows func() []row, empty string, centered
 	term := w.terminal(t.project, t.thread)
 	w.follow(t)
 	ui.DynamicOn(func() string {
+		proj, _ := find(w.app.state.Get(), t.project)
+		isACP := threadOf(proj, t.thread).Agent == "agy-acp"
 		switch {
-		case term.Get():
+		case !isACP && term.Get():
 			return "terminal"
-		case t.problem.Get() == "record" && len(t.messages.Get()) == 0:
+		case !isACP && t.problem.Get() == "record" && len(t.messages.Get()) == 0:
 			return "record"
 		}
 		return ""

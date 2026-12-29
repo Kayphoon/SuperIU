@@ -211,6 +211,7 @@ func (p *Project) AddResult(r Result) {
 	}
 	open := &p.Reports[len(p.Reports)-1]
 	open.At, open.Items = now, append(open.Items, r)
+	p.MarkTidyDue(now)
 }
 
 // Remember also serves older clients without a calling thread.

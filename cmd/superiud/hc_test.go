@@ -386,12 +386,14 @@ func TestHCRevive(t *testing.T) {
 		return live[old].State == "idle" && live[next].State == "idle"
 	})
 	screen := call(rpc.Request{Op: "screen", Thread: old}).Text
-	// Check the full launch line independently of the production option builder.
+	// Check the guard hook, model/effort and resume arguments independently of
+	// the production option builder (MCP config also appears on the line).
 	guard := `hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type="command",command="SUPERIU_HOME='` + h.dir +
 		`' '` + filepath.Join(h.bin, "superiud") + `' guard codex",timeout=5}]}]`
-	want := "READY codex -c " + guard + " --no-daemon -m gpt-6.3-astra -c model_reasoning_effort=high resume 018cc251-f400-7000-8000-000000000001"
-	if strings.TrimSpace(screen) != want {
-		t.Fatalf("revived Codex screen = %q, want %q", screen, want)
+	if !strings.Contains(screen, "READY codex ") || !strings.Contains(screen, " -c "+guard+" ") ||
+		!strings.Contains(screen, " -m gpt-6.3-astra -c model_reasoning_effort=high ") ||
+		!strings.Contains(screen, " resume 018cc251-f400-7000-8000-000000000001") {
+		t.Fatalf("revived Codex screen = %q, want guard %q", screen, guard)
 	}
 	screen = call(rpc.Request{Op: "screen", Thread: next}).Text
 	if !strings.Contains(screen, "READY claude --session-id ") || strings.Contains(screen, "--resume") {

@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "codex": "Codex", "pi": "Pi"}
+var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "agy-acp": "agy ACP", "codex": "Codex", "pi": "Pi"}
 
 // talk is one conversation, shared across all windows while the app runs.
 // Showing it again, opening it in another window, or closing a window never
@@ -226,7 +226,7 @@ func rowPad(kind string) (top, bottom float32) {
 		return 20, sp10
 	case "assistant":
 		return sp12, sp6
-	case "tools", "report", "homeReport", "brief", "note":
+	case "tools", "report", "homeReport", "brief", "note", "tidy":
 		return sp2, sp2
 	case "task", "ask":
 		return 0, 0
@@ -348,10 +348,49 @@ func (w *window) row(t *talk, r row, hold func()) {
 	case "note":
 		hbox(s.Grow(1), s.Gap(sp8)).Children(func() {
 			icon(icoCheck, 14, colorFaint)
-			ui.Text("记住了："+r.text).Style(typeUI, s.TextColor(colorSoft), s.MinWidth(0))
+			if r.old != "" {
+				ui.Text("改了记忆："+r.old+" → "+r.text).Style(typeUI, s.TextColor(colorSoft), s.MinWidth(0))
+				ui.Text("·").Style(typeUI, s.TextColor(colorFaint))
+			} else {
+				ui.Text("记住了："+r.text).Style(typeUI, s.TextColor(colorSoft), s.MinWidth(0))
+			}
 			textBtn("撤回", func() {
 				w.write("撤回记忆", rpc.Request{Op: "forget", Project: t.project, Item: r.item}, nil)
 			}).Disabled(a.locked)
+		})
+	case "tidy":
+		hbox(s.Grow(1), s.Gap(sp8)).Children(func() {
+			icon(icoCheck, 14, colorFaint)
+			ui.Text(r.text).Style(typeUI, s.TextColor(colorSoft), s.MinWidth(0))
+			textBtn("看改动", func() {
+				w.isOpened("tidyDiff:" + t.project).Set(true)
+				w.show(settings, "")
+			})
+			ui.DynamicOn(func() string {
+				p, _ := find(a.state.Get(), t.project)
+				if len(p.Tidies) == 0 {
+					return ""
+				}
+				last := p.Tidies[len(p.Tidies)-1]
+				if last.ID == r.item && !last.Undone {
+					return "undo"
+				}
+				for _, td := range p.Tidies {
+					if td.ID == r.item && td.Undone {
+						return "undone"
+					}
+				}
+				return ""
+			}, func(st string) {
+				switch st {
+				case "undo":
+					textBtn("撤回", func() {
+						w.write("撤回整理", rpc.Request{Op: "undoTidy", Project: t.project, Item: r.item}, nil)
+					}).Disabled(a.locked)
+				case "undone":
+					ui.Text("已撤回").Style(typeCaption)
+				}
+			})
 		})
 	case "pending":
 		mine("", r.text, func() {

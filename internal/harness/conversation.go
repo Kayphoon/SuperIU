@@ -351,8 +351,64 @@ func rowMessages(agent string, row object) []Message {
 		case "CHECKPOINT":
 			say("notice", "已压缩较早的对话")
 		}
+	case "agy-acp":
+		kind := row.str("sessionUpdate", "type")
+		switch kind {
+		case "user_message":
+			text := row.str("text")
+			if text == "" {
+				text = acpContentText(row["content"])
+			}
+			say("user", text)
+		case "agent_message_chunk":
+			text := row.str("text")
+			if text == "" {
+				text = acpContentText(row["content"])
+			}
+			say("assistant", text)
+		case "agent_thought_chunk":
+			text := row.str("text")
+			if text == "" {
+				text = acpContentText(row["content"])
+			}
+			say("thinking", text)
+		case "tool_call":
+			name := row.str("name", "title")
+			m := call(name, row.obj("rawInput"), "")
+			if title := row.str("title"); title != "" {
+				m.Title = title
+			}
+			if k := row.str("kind"); k != "" && m.Kind == "other" {
+				m.Kind = k
+			}
+			add(m)
+		case "tool_call_update":
+			status := row.str("status")
+			if status == "completed" || status == "failed" || row["content"] != nil || row["rawOutput"] != nil {
+				content := row["content"]
+				if content == nil {
+					content = row["rawOutput"]
+				}
+				if content != nil || status == "failed" {
+					add(outcome(content, status == "failed"))
+				}
+			}
+		case "interrupted":
+			say("notice", "已中断")
+		case "error":
+			say("notice", "出错："+row.str("message", "text"))
+		}
 	}
 	return out
+}
+
+func acpContentText(v any) string {
+	switch c := v.(type) {
+	case map[string]any:
+		return strings.TrimSpace(object(c).str("text"))
+	default:
+		return joinText(v)
+	}
 }
 
 // toolKind groups tool calls, so that a client can fold a run of them into

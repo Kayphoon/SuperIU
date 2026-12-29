@@ -67,6 +67,10 @@ func (a *app) answer(project, thread string, ask harness.Ask, pick, text string,
 // askCard shows what a thread waits for. Nothing is sent before 就这样做.
 func (w *window) askCard(project, thread string, terminal func()) {
 	a := w.app
+	isACP := func() bool {
+		proj, _ := find(a.state.Peek(), project)
+		return threadOf(proj, thread).Agent == "agy-acp"
+	}
 	type key struct {
 		id     string
 		on, by bool
@@ -86,6 +90,10 @@ func (w *window) askCard(project, thread string, terminal func()) {
 		}
 		card(colorCallTint, func() {
 			if k.by {
+				if isACP() {
+					ui.Text("它在等待处理。").Style(typeHeading)
+					return
+				}
 				ui.Text("它在终端里等你处理，例如登录或勾选多项。").Style(typeHeading)
 				fillBtn(always("打开终端"), terminal).Style(s.AlignSelf(s.Start))
 				return
@@ -151,7 +159,9 @@ func (w *window) askCard(project, thread string, terminal func()) {
 				}, func() { a.answer(project, thread, ask, strconv.Itoa(c.pick.Peek()), "", nil) }).Disabled(func() bool {
 					return c.pick.Get() < 0 || c.sending.Get() || c.answered.Get() || a.offline.Get()
 				})
-				sideBtn("打开终端", terminal)
+				if !isACP() {
+					sideBtn("打开终端", terminal)
+				}
 			})
 		}).Label("需要你回答")
 	})
@@ -172,6 +182,10 @@ func choiceMark(on func() bool) {
 // stopCard says why a thread stands still, and what gets it going again.
 func (w *window) stopCard(project, thread string, terminal func()) {
 	a := w.app
+	isACP := func() bool {
+		proj, _ := find(a.state.Peek(), project)
+		return threadOf(proj, thread).Agent == "agy-acp"
+	}
 	ui.DynamicOn(func() string {
 		if v := a.status(thread); v.State == "error" || v.State == "ended" {
 			return v.State
@@ -185,8 +199,12 @@ func (w *window) stopCard(project, thread string, terminal func()) {
 					hbox(s.Height(sp24)).Children(func() { mark("error", 17, 0) })
 					ui.Text("它出错停下了").Style(typeHeading)
 				})
-				ui.Text("终端里能看到出错的原文。处理好以后，在下面写一句，它就接着做。").Style(typeUI)
-				hbox(s.Gap(sp6)).Children(func() { fillBtn(always("看终端"), terminal) })
+				if isACP() {
+					ui.Text("处理好以后，在下面写一句，它就接着做。").Style(typeUI)
+				} else {
+					ui.Text("终端里能看到出错的原文。处理好以后，在下面写一句，它就接着做。").Style(typeUI)
+					hbox(s.Gap(sp6)).Children(func() { fillBtn(always("看终端"), terminal) })
+				}
 			}).Label("出错停下的线程")
 		case "ended":
 			card(colorWash, func() {

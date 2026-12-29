@@ -98,10 +98,13 @@ func (s *Server) launch(p projects.Project, n projects.NewThread, as role) (proj
 		return projects.Thread{}, errStart
 	}
 	t.Pane = handle
+	if s.run.Token != nil {
+		t.ACPToken = s.run.Token(handle)
+	}
 	err = s.store.Change(p.ID, func(p *projects.Project) error {
 		p.EachThread(func(kept *projects.Thread) {
 			if kept.ID == t.ID {
-				kept.Pane, kept.Dir, kept.Branch, kept.Base = t.Pane, t.Dir, t.Branch, t.Base
+				kept.Pane, kept.ACPToken, kept.Dir, kept.Branch, kept.Base = t.Pane, t.ACPToken, t.Dir, t.Branch, t.Base
 			}
 		})
 		switch as {
@@ -253,12 +256,16 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 	if err != nil || strings.TrimSpace(handle) == "" {
 		return errStart
 	}
+	var acpToken string
+	if s.run.Token != nil {
+		acpToken = s.run.Token(handle)
+	}
 	err = s.store.Change(p.ID, func(p *projects.Project) error {
 		p.EachThread(func(kept *projects.Thread) {
 			if kept.ID != t.ID {
 				return
 			}
-			kept.Pane, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, t.Model, t.Effort, false, spec.Lead
+			kept.Pane, kept.ACPToken, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, acpToken, t.Model, t.Effort, false, spec.Lead
 			kept.Turn, kept.TurnMessage, kept.PriorMessage, kept.Progress = "", "", "", nil
 			kept.FollowUp, kept.FollowUpEnd = false, 0
 			if spec.Resume == "" {
@@ -310,7 +317,7 @@ func (s *Server) archiveFeature(p projects.Project, feature string, archived boo
 // with superiud, so this prevents mistakes but is not OS isolation.
 func (s *Server) lead(q rpc.Request) rpc.Response {
 	fail := func(text string) rpc.Response { return rpc.Response{Error: text} }
-	if q.Terminal == "" || s.run.Terminal == nil {
+	if q.Terminal == "" {
 		return fail("只能在 SuperIU 会话的终端里用")
 	}
 	state := s.store.Snapshot()
@@ -442,7 +449,7 @@ func explain(err error, p projects.Project, title string) string {
 		}
 		return "已有同名任务，换个标题"
 	case "invalid agent":
-		return "--agent 只能是 claude、codex、agy 或 pi"
+		return "--agent 只能是 claude、codex、agy、agy-acp 或 pi"
 	case "invalid model":
 		return "--model 的写法不对"
 	case "invalid effort":
@@ -476,6 +483,9 @@ func (s *Server) enqueue(project, thread, text string) error {
 	text, brief := s.attach(p, t, text)
 	return s.store.Change(project, func(p *projects.Project) error {
 		briefed(p, thread, brief)
+		if thread == p.PrimaryID {
+			p.MarkTidyDue(time.Now().UnixMilli())
+		}
 		return p.ChangeThread(thread, func(t *projects.Thread) {
 			t.Queue = append(t.Queue, projects.Outgoing{ID: rand.Text(), Text: text, State: "queued"})
 		})
@@ -492,7 +502,8 @@ func (s *Server) project(id string) projects.Project {
 }
 
 // A restarted Core can reuse terminal IDs. Ignore retired panes and fail
-// closed while two handles still appear to have the same caller.
+// closed while two handles still appear to have the same caller. ACP tokens
+// identify ACP-driven sessions without a terminal handle.
 func (s *Server) terminalOwner(state projects.State, terminal string) (projects.Project, projects.Thread) {
 	var owner projects.Project
 	var caller projects.Thread
@@ -500,7 +511,10 @@ func (s *Server) terminalOwner(state projects.State, terminal string) (projects.
 	for i := range state.Projects {
 		p := &state.Projects[i]
 		p.EachThread(func(t *projects.Thread) {
-			if t.Pane != "" && s.run.Terminal(t.Pane) == terminal && s.view(t.ID).State != "ended" {
+			if s.view(t.ID).State == "ended" {
+				return
+			}
+			if (t.Pane != "" && s.run.Terminal != nil && s.run.Terminal(t.Pane) == terminal) || (t.ACPToken != "" && t.ACPToken == terminal) {
 				owner, caller = *p, *t
 				matches++
 			}

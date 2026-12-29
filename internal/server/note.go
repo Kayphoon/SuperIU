@@ -14,7 +14,7 @@ import (
 // supplies a project, thread number or other destination.
 func (s *Server) note(q rpc.Request) rpc.Response {
 	denied := rpc.Response{Error: "只能在自己的任务线程里更新进度"}
-	if s.run.Terminal == nil || strings.TrimSpace(q.Terminal) == "" || q.Project != "" || q.Feature != "" || q.Thread != "" || q.Item != "" {
+	if strings.TrimSpace(q.Terminal) == "" || q.Project != "" || q.Feature != "" || q.Thread != "" || q.Item != "" {
 		return denied
 	}
 	if err := q.Note.Validate(); err != nil {
@@ -30,7 +30,7 @@ func (s *Server) note(q rpc.Request) rpc.Response {
 		f := p.Owner(caller.ID)
 		t, ok := p.Thread(caller.ID)
 		if !ok || p.Home || p.Archived || f == nil || f.Archived || t.ID == p.PrimaryID || t.ID == p.NextID ||
-			t.Led || t.Pane != caller.Pane || s.view(t.ID).State == "ended" {
+			t.Led || t.Pane != caller.Pane || t.ACPToken != caller.ACPToken || s.view(t.ID).State == "ended" {
 			return errors.New(denied.Error)
 		}
 		turn := commandTurn(t, sending, queue)

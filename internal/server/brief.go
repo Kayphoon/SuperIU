@@ -13,9 +13,10 @@ const (
 	briefHead  = "[SuperIU 说明 "
 	relayHead  = "[SuperIU 转交 "
 	reportHead = "[SuperIU 回报 "
+	omitted    = "…（后面省略）"
 )
 
-var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "codex": "Codex", "pi": "Pi"}
+var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "agy-acp": "agy (ACP)", "codex": "Codex", "pi": "Pi"}
 
 var stateWords = map[string]string{
 	"starting": "正在启动", "working": "正在做", "needs_you": "等用户决定", "done": "有结果",
@@ -24,7 +25,7 @@ var stateWords = map[string]string{
 
 func shorten(s string, n int) string {
 	if r := []rune(strings.TrimSpace(s)); len(r) > n {
-		return string(r[:n]) + "…（后面省略）"
+		return string(r[:n]) + omitted
 	}
 	return strings.TrimSpace(s)
 }
@@ -63,6 +64,11 @@ func (s *Server) shellCommand() string {
 	return shellWord(s.Command)
 }
 
+func memorySections(b *strings.Builder, p projects.Project) {
+	section(b, "项目记忆", p.Memory)
+	section(b, "整理出的记忆（后台模型自动归纳，和项目记忆冲突时以项目记忆为准）", p.Digest)
+}
+
 // workerBrief goes below the words of the task, once.
 func (s *Server) workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id, text string) {
 	id = rand.Text()[:10]
@@ -88,6 +94,9 @@ func (s *Server) workerBrief(p projects.Project, f *projects.Feature, t projects
 %[1]s note --done 2
 单独用 --line 可更新一句话。--step 会替换整份清单，未带 --done 时从 0 开始。新一轮重新列步骤。最多 32 步，每项和进度行限单行 200 字。不要写入密钥。`, command))
 	s.projectContext(&b, p)
+	if t.Agent != "agy" {
+		b.WriteString("\n\n如需查看最新的项目记忆，可随时调用 MCP 工具 `memory_read`。")
+	}
 	b.WriteString("\n\n## 做完时\n")
 	b.WriteString("- 任务里要求的都做到，并跑过这里能跑的验证，才算做完。\n")
 	b.WriteString("- 最后一条回复就是报告：改了什么，验证了什么、结果如何，哪些没验证。\n")
@@ -120,6 +129,12 @@ EOF
 - 任务算不算完成由用户点，你不能标。
 - 用户说了以后都要遵守的规矩或决定，用 remember 记一句。`)
 	s.projectContext(&b, p)
+	if lt, ok := p.Thread(p.PrimaryID); !ok || lt.Agent != "agy" {
+		section(&b, "记忆 MCP 工具", fmt.Sprintf(`- memory_read：随时读取最新的项目记忆
+- memory_add：新增一条项目记忆
+- memory_edit：修改或整理项目记忆
+（也可继续使用 %s lead remember "一句话"）`, command))
+	}
 	section(&b, "现在的线程", s.board(p, false))
 	if n := len(p.Leads); n > 1 {
 		if old, ok := p.Thread(p.Leads[n-2].Thread); ok && old.ID != p.PrimaryID {

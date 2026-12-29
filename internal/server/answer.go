@@ -33,6 +33,18 @@ func (s *Server) answer(t projects.Thread, q rpc.Request) rpc.Response {
 	if repeated {
 		return fail("question already answered")
 	}
+	if t.Agent == "agy-acp" && s.run.Answer != nil {
+		if err := s.run.Answer(t.Pane, q.Item, q.Choice, q.Text); err != nil {
+			return fail(err.Error())
+		}
+		s.live.mu.Lock()
+		r = s.live.record(t.ID)
+		r.answered, r.answeredAt = q.Item, time.Now().UnixMilli()
+		r.sent, r.screenAt = true, 0
+		s.live.mu.Unlock()
+		s.live.poke()
+		return rpc.Response{Delivery: "sent"}
+	}
 	read := func() *harness.Ask {
 		text, err := s.run.Screen(t.Pane)
 		if err != nil {

@@ -85,7 +85,7 @@ func agentSVG(agent string) *ui.SVG {
 		return icoAgentClaude
 	case "codex":
 		return icoAgentCodex
-	case "agy":
+	case "agy", "agy-acp":
 		return icoAgentAgy
 	case "pi":
 		return icoAgentPi
@@ -94,7 +94,11 @@ func agentSVG(agent string) *ui.SVG {
 }
 
 func (w *window) agentIcon(agent string, size float32, c s.Color) ui.Element {
-	return hbox(s.Width(size), s.Height(size), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+	attrs := []s.Attr{s.Height(size), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)}
+	if agent != "agy-acp" {
+		attrs = append(attrs, s.Width(size))
+	}
+	return hbox(attrs...).Children(func() {
 		ui.DynamicOn(w.app.agentColor.Get, func(colorMode bool) {
 			agentIconMode(agent, size, c, colorMode)
 		})
@@ -107,6 +111,13 @@ func (w *window) threadIcon(t projects.Thread, size float32, c s.Color) ui.Eleme
 }
 
 func agentIconMode(agent string, size float32, c s.Color, colorMode bool) {
+	if agent == "agy-acp" {
+		hbox(s.Gap(sp2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			agentIconMode("agy", size, c, colorMode)
+			ui.Text("ACP").Style(typeMicro, s.TextColor(colorSoft), s.NoShrink(true))
+		})
+		return
+	}
 	if colorMode {
 		switch agent {
 		case "claude":

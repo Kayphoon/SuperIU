@@ -62,6 +62,46 @@ type Project struct {
 	Pinned bool `json:",omitempty"`
 	// Asks are what the assistant passed on to this project's main chat.
 	Asks []Ask `json:",omitempty"`
+
+	// Digest is what a background model made of the project's memory, one
+	// "- " line each. Memory stays the user's own: the model only reads it,
+	// except for the lines that the main chat added (Notes).
+	Digest string `json:",omitempty"`
+	// Tidies are the runs that changed something, the newest last.
+	Tidies []Tidy `json:",omitempty"`
+	// Dropped are lines that the user took out of the digest. They are never
+	// written again.
+	Dropped []string `json:",omitempty"`
+	TidyOff bool     `json:",omitempty"`
+	// TidyDue is when something happened that the next run should read,
+	// TidyAt when the last run began. Trouble of the last run, if it failed.
+	TidyDue     int64  `json:",omitempty"`
+	TidyAt      int64  `json:",omitempty"`
+	TidyTrouble string `json:",omitempty"`
+	// TidySince is kept on disk after a failed or discarded run. It
+	// preserves the last successful start for selecting reports on retry.
+	TidySince int64 `json:",omitempty"`
+	// Tidying travels to the client only.
+	Tidying bool `json:",omitempty"`
+}
+
+// Tidy is one run of the background model. Before and After are the digest,
+// Absorbed the lines of Memory that moved into it. Undo puts all of it back.
+type Tidy struct {
+	ID    string
+	At    int64
+	Model string `json:",omitempty"`
+
+	Before   string   `json:",omitempty"`
+	After    string   `json:",omitempty"`
+	Added    []string `json:",omitempty"`
+	Removed  []string `json:",omitempty"`
+	Absorbed []Note   `json:",omitempty"`
+
+	InputTokens  int     `json:",omitempty"`
+	OutputTokens int     `json:",omitempty"`
+	CostUSD      float64 `json:",omitempty"`
+	Undone       bool    `json:",omitempty"`
 }
 
 // Ask is one thing that the assistant passed on. It is done once the project
@@ -114,12 +154,14 @@ type Result struct {
 }
 
 // Note attributes a memory change to a thread. Old is empty for an append,
-// including legacy notes. Edits can be undone at their exact byte offset.
+// including legacy notes. Digest marks notes on the tidy digest. Edits can be
+// undone at their exact byte offset.
 type Note struct {
 	ID, Text string
+	Old      string `json:",omitempty"`
+	Digest   bool   `json:",omitempty"`
 	At       int64
 	Thread   string `json:",omitempty"`
-	Old      string `json:",omitempty"`
 	Offset   int    `json:",omitempty"`
 	// KeepLF marks an append that reused the body's final newline.
 	// Legacy notes default to removing the separator on undo.
@@ -168,8 +210,9 @@ type Thread struct {
 	Batch    string   `json:",omitempty"` // parent turn that started this worker, empty if unknown
 	Led      bool     `json:",omitempty"` // started with the limits of a main chat
 	// Record is the provider's session, Request the call that created it.
-	Record  string `json:",omitempty"`
-	Request string `json:",omitempty"`
+	Record   string `json:",omitempty"`
+	Request  string `json:",omitempty"`
+	ACPToken string `json:",omitempty"`
 	// Turn identifies the active input, not a follow-up still queued by the CLI.
 	// Only digests of provider message IDs are stored. The last turn's record
 	// may still be the newest one available after the next delivery.
@@ -236,6 +279,13 @@ func (s *Store) Snapshot() State {
 		p.ProjectThreads = cloneThreads(p.ProjectThreads)
 		p.Asks = slices.Clone(p.Asks)
 		p.Files = slices.Clone(p.Files)
+		p.Dropped = slices.Clone(p.Dropped)
+		p.Tidies = slices.Clone(p.Tidies)
+		for j := range p.Tidies {
+			t := &p.Tidies[j]
+			t.Added, t.Removed = slices.Clone(t.Added), slices.Clone(t.Removed)
+			t.Absorbed = slices.Clone(t.Absorbed)
+		}
 		p.Leads, p.Notes = slices.Clone(p.Leads), slices.Clone(p.Notes)
 		p.Reports = slices.Clone(p.Reports)
 		for j := range p.Reports {

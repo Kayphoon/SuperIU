@@ -136,6 +136,7 @@ func (l *liveState) poke() {
 // Run looks at the threads until ctx ends. Without it the server still
 // answers, but every thread reads as unknown.
 func (s *Server) Run(ctx context.Context) {
+	defer s.tidier.cancel()
 	s.recoverQueues()
 	tick := time.NewTicker(sweepEvery)
 	defer tick.Stop()
@@ -179,6 +180,9 @@ func threads(state projects.State) []projects.Thread {
 // sweep looks once at every thread and publishes what changed.
 func (s *Server) sweep() {
 	if s.run.Observe == nil {
+		if s.run.Tidy != nil {
+			s.scanTidy(s.store.Snapshot())
+		}
 		return
 	}
 	state := s.store.Snapshot()
@@ -253,6 +257,7 @@ func (s *Server) sweep() {
 	}
 	s.live.mu.Unlock()
 	s.advance(state, news, now)
+	s.scanTidy(state)
 	for _, t := range deliver {
 		s.background.Add(1)
 		go func() {
@@ -298,6 +303,12 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 	}
 	// look re-reads the screen at most every quietMS.
 	look := func() (*harness.Ask, bool) {
+		if o.Ask != nil {
+			return o.Ask, false
+		}
+		if t.Agent == "agy-acp" {
+			return nil, false
+		}
 		if now-r.screenAt >= quietMS {
 			text := screen()
 			if text != r.screen {
@@ -372,7 +383,7 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 			return set("unknown", 0)
 		}
 	}
-	if turn.Asks {
+	if o.Ask != nil || turn.Asks {
 		return waits()
 	}
 	switch word {
@@ -402,6 +413,13 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 	// trusting the folder.
 	if r.ready && (!r.sent || o.Program == "idle") {
 		return set("idle", 0)
+	}
+	if t.Agent == "agy-acp" {
+		r.ready = true
+		if !r.sent {
+			return set("idle", 0)
+		}
+		return set("unknown", 0)
 	}
 	ask, terminal := look()
 	if ask != nil || terminal {
@@ -564,6 +582,9 @@ func (s *Server) send(p projects.Project, t projects.Thread, text string) rpc.Re
 	}
 	s.store.Change(p.ID, func(p *projects.Project) error {
 		if t.ID == p.PrimaryID {
+			if out.Delivery != "waiting" { // enqueue already scheduled queued messages
+				p.MarkTidyDue(time.Now().UnixMilli())
+			}
 			p.Loops = 0
 			if p.Held == "loop" {
 				p.Held = ""

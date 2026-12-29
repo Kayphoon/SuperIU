@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -58,7 +57,7 @@ func note(dir string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	terminal := os.Getenv("HC_TERMINAL_ID")
+	terminal := mcpToken()
 	if terminal == "" {
 		return errors.New("请在 SuperIU 任务线程自己的终端里运行 note")
 	}

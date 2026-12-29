@@ -17,7 +17,7 @@ const (
 
 var (
 	stages = []struct{ key, title string }{{"todo", "待开始"}, {"doing", "进行中"}, {"review", "待验收"}, {"done", "已完成"}}
-	agents = []string{"claude", "codex", "agy", "pi"}
+	agents = []string{"claude", "codex", "agy", "agy-acp", "pi"}
 )
 
 func (w *window) widthClass() widthClass {

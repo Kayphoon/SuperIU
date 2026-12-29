@@ -15,7 +15,7 @@ func (s *Server) contextCommand(project projects.Project, caller projects.Thread
 	var text string
 	err := s.store.Change(project.ID, func(p *projects.Project) error {
 		t, ok := p.Thread(caller.ID)
-		if !ok || t.Pane != caller.Pane || p.Archived || p.Root != project.Root || s.view(t.ID).State == "ended" {
+		if !ok || t.Pane != caller.Pane || t.ACPToken != caller.ACPToken || p.Archived || p.Root != project.Root || s.view(t.ID).State == "ended" {
 			return errors.New("项目或线程已不可用")
 		}
 		owner := p.Owner(t.ID)
@@ -63,7 +63,7 @@ func (s *Server) leadCommand() string {
 
 func (s *Server) projectContext(b *strings.Builder, p projects.Project) {
 	section(b, "项目指令", p.Instructions)
-	section(b, "项目记忆", p.Memory)
+	memorySections(b, p)
 	files := p.AvailableFiles()
 	var pinned, other []string
 	for _, f := range files {

@@ -17,7 +17,7 @@ const leadWaitReason = "主对话禁止阻塞等待（sleep、hc wait、superiud
 
 const leadUsage = `用法（在 SuperIU 会话终端里用）：
 项目主对话
-  superiud lead start --agent codex|agy|claude|pi [--model M] [--effort low|medium|high|xhigh|max] [--read-only] "标题" "说明"
+  superiud lead start --agent codex|agy|agy-acp|claude|pi [--model M] [--effort low|medium|high|xhigh|max] [--read-only] "标题" "说明"
   superiud lead start ... "标题" --file -      说明从标准输入读
   superiud lead send 编号 "话"                 长的话用 --file -
   superiud lead status
@@ -182,7 +182,10 @@ func lead(dir string, args []string, stdin io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	q.Terminal, q.RequestID = os.Getenv("HC_TERMINAL_ID"), rand.Text()
+	q.Terminal, q.RequestID = os.Getenv("SUPERIU_ACP_TOKEN"), rand.Text()
+	if q.Terminal == "" {
+		q.Terminal = os.Getenv("HC_TERMINAL_ID")
+	}
 	if q.Terminal == "" {
 		return errors.New("只能在 SuperIU 会话的终端里用")
 	}
