@@ -143,9 +143,11 @@ type Result struct {
 	Said    []string `json:",omitempty"`
 }
 
-// Note is a line that the main chat added to the project's memory.
+// Note is a line that the main chat added to or edited in the project's memory.
 type Note struct {
 	ID, Text string
+	Old      string `json:",omitempty"`
+	Digest   bool   `json:",omitempty"`
 	At       int64
 }
 
@@ -175,8 +177,9 @@ type Thread struct {
 	Parent   string   `json:",omitempty"` // the main chat that started it
 	Led      bool     `json:",omitempty"` // started with the limits of a main chat
 	// Record is the provider's session, Request the call that created it.
-	Record  string `json:",omitempty"`
-	Request string `json:",omitempty"`
+	Record   string `json:",omitempty"`
+	Request  string `json:",omitempty"`
+	ACPToken string `json:",omitempty"`
 	// Busy: a turn began at BusyAt whose result has not been reported. Said is
 	// what the user told the thread directly since then.
 	Busy      bool     `json:",omitempty"`

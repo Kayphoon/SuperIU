@@ -215,6 +215,55 @@ func (p *Project) AddResult(r Result) {
 
 func hasLine(text, line string) bool { return slices.Contains(strings.Split(text, "\n"), line) }
 
+func replaceLine(text, oldLine, newLine string) string {
+	lines := strings.Split(text, "\n")
+	if j := slices.Index(lines, oldLine); j >= 0 {
+		lines[j] = newLine
+	}
+	return strings.Join(lines, "\n")
+}
+
+func removeLine(text, line string) string {
+	lines := strings.Split(text, "\n")
+	if j := slices.Index(lines, line); j >= 0 {
+		lines = slices.Delete(lines, j, j+1)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func normalizeMemoryLine(s string) string {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "- ")
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// MemoryRead splits the project's memory into user-handwritten lines,
+// agent-recorded note lines, and digested lines, all without the "- " prefix.
+func (p Project) MemoryRead() (handwritten []string, notes []string, digest []string) {
+	noteSet := make(map[string]bool, len(p.Notes))
+	for _, n := range p.Notes {
+		if !n.Digest {
+			noteSet[n.Text] = true
+		}
+	}
+	for _, line := range strings.Split(p.Memory, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if text, ok := strings.CutPrefix(line, "- "); ok && noteSet[text] {
+			notes = append(notes, text)
+		} else {
+			handwritten = append(handwritten, strings.TrimPrefix(line, "- "))
+		}
+	}
+	for _, line := range strings.Split(p.Digest, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		digest = append(digest, strings.TrimPrefix(line, "- "))
+	}
+	return handwritten, notes, digest
+}
+
 // Remember adds one line to the project's memory.
 func (p *Project) Remember(text string) (Note, error) {
 	text = strings.Join(strings.Fields(text), " ")
@@ -238,17 +287,71 @@ func (p *Project) Remember(text string) (Note, error) {
 	return n, nil
 }
 
-// Forget takes back a line that Remember added.
+// MemoryEdit replaces an existing agent-recorded or digested memory line.
+// Handwritten lines in Memory are read-only and cannot be edited.
+func (p *Project) MemoryEdit(oldText, newText string) (Note, error) {
+	oldText = normalizeMemoryLine(oldText)
+	newText = normalizeMemoryLine(newText)
+	if oldText == "" || newText == "" || len(newText) > 2000 {
+		return Note{}, errors.New("memory needs one line of up to 2000 bytes")
+	}
+	if oldText == newText {
+		return Note{}, errors.New("new text must differ from old text")
+	}
+	isAgentNote := slices.ContainsFunc(p.Notes, func(n Note) bool {
+		return !n.Digest && n.Text == oldText
+	})
+	var n Note
+	switch {
+	case isAgentNote && hasLine(p.Memory, "- "+oldText):
+		p.Memory = replaceLine(p.Memory, "- "+oldText, "- "+newText)
+		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool {
+			return !n.Digest && n.Text == oldText
+		})
+		n = Note{ID: rand.Text(), Text: newText, Old: oldText, Digest: false, At: time.Now().UnixMilli()}
+	case hasLine(p.Digest, "- "+oldText):
+		p.Digest = replaceLine(p.Digest, "- "+oldText, "- "+newText)
+		if !slices.Contains(p.Dropped, oldText) {
+			p.Dropped = append(p.Dropped, oldText)
+		}
+		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool {
+			return n.Digest && n.Text == oldText
+		})
+		n = Note{ID: rand.Text(), Text: newText, Old: oldText, Digest: true, At: time.Now().UnixMilli()}
+	case hasLine(p.Memory, "- "+oldText) || strings.Contains(p.Memory, oldText):
+		return Note{}, errors.New("handwritten memory lines are read-only and cannot be edited")
+	default:
+		return Note{}, errors.New("line not found in modifiable memory")
+	}
+	p.Notes = append(p.Notes, n)
+	if extra := len(p.Notes) - keptNotes; extra > 0 {
+		p.Notes = slices.Delete(p.Notes, 0, extra)
+	}
+	p.Rev++
+	return n, nil
+}
+
+// Forget takes back a line that Remember added or MemoryEdit changed.
 func (p *Project) Forget(id string) error {
 	i := slices.IndexFunc(p.Notes, func(n Note) bool { return n.ID == id && id != "" })
 	if i < 0 {
 		return errors.New("unknown note")
 	}
-	lines := strings.Split(p.Memory, "\n")
-	if j := slices.Index(lines, "- "+p.Notes[i].Text); j >= 0 {
-		lines = slices.Delete(lines, j, j+1)
+	n := p.Notes[i]
+	if n.Old != "" {
+		if n.Digest {
+			p.Digest = replaceLine(p.Digest, "- "+n.Text, "- "+n.Old)
+			p.Dropped = slices.DeleteFunc(p.Dropped, func(s string) bool { return s == n.Old })
+		} else {
+			p.Memory = replaceLine(p.Memory, "- "+n.Text, "- "+n.Old)
+		}
+	} else {
+		if n.Digest {
+			p.Digest = removeLine(p.Digest, "- "+n.Text)
+		} else {
+			p.Memory = removeLine(p.Memory, "- "+n.Text)
+		}
 	}
-	p.Memory = strings.Join(lines, "\n")
 	p.Notes = slices.Delete(p.Notes, i, i+1)
 	p.Rev++
 	return nil

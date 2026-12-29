@@ -3,6 +3,7 @@ package main
 import (
 	"path"
 	"strings"
+	"time"
 
 	"github.com/Kayphoon/SuperIU/internal/projects"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
@@ -69,6 +70,7 @@ func (w *window) editor() {
 					field("指令", "约定工作方式、代码规范或验收步骤", d.notes, fieldAreaH)
 					field("记忆", "记录决策与需要保留的上下文", d.memory, fieldAreaH)
 					ui.Text("指令和记忆会附在每次新会话的第一条消息里。助手也能往记忆里加，加过的会在对话里显示，可以撤回。").Style(typeUI, s.TextColor(colorSoft))
+					w.tidyChanges(p)
 					submit = "保存设置"
 					save = func() {
 						q := rpc.Request{Op: "update", Project: p.ID, Name: p.Name, Instructions: d.notes.Peek(), Memory: d.memory.Peek()}
@@ -82,6 +84,7 @@ func (w *window) editor() {
 				field("项目指令", "约定工作方式、代码规范或验收步骤", d.notes, fieldAreaH)
 				field("项目记忆", "记录决策与需要保留的上下文", d.memory, fieldAreaH)
 				ui.Text("指令和记忆会附在每条会话的第一条消息里。主对话也能往记忆里加，加过的会在对话里显示，可以撤回。").Style(typeUI, s.TextColor(colorSoft))
+				w.tidyChanges(p)
 				field("派工规则", "留空用默认的分法", d.dispatch, fieldAreaH)
 				submit = "保存设置"
 				save = func() {
@@ -169,6 +172,55 @@ func (w *window) picker(d form) {
 				press(path.Base(dir), func() { browse(dir) }, hoverWash, s.Width(s.Fill), s.Height(iconBtnSize), s.Padding(0, sp10), s.NoShrink(true)).Disabled(locked).Children(func() {
 					ui.Text(path.Base(dir)).Style(typeUI, oneLine)
 				})
+			}
+		})
+	})
+}
+
+func (w *window) tidyChanges(p projects.Project) {
+	if len(p.Tidies) == 0 {
+		return
+	}
+	open := ui.NewSignal(false)
+	hbox(s.Align(s.Center)).Children(func() {
+		textBtn("看改动", func() { open.Set(!open.Peek()) })
+	})
+	ui.Show(open, func() {
+		vbox(s.Padding(sp12), s.Gap(sp10), s.Radius(rad8), s.Background(colorSheet), s.BorderWidth(hair), s.BorderColor(colorRule)).Children(func() {
+			for i := len(p.Tidies) - 1; i >= 0; i-- {
+				tidy := p.Tidies[i]
+				if i < len(p.Tidies)-1 {
+					hline()
+				}
+				head := time.UnixMilli(tidy.At).Format("01-02 15:04")
+				if tidy.Model != "" {
+					head += " · " + tidy.Model
+				}
+				if tidy.Undone {
+					head += "（已撤回）"
+				}
+				ui.Text(head).Style(typeCaption)
+				if len(tidy.Added) > 0 {
+					ui.Text("新增").Style(typeCaption)
+					for _, line := range tidy.Added {
+						ui.Text("+ " + line).Selectable().Style(typeUI)
+					}
+				}
+				if len(tidy.Removed) > 0 {
+					ui.Text("移除").Style(typeCaption)
+					for _, line := range tidy.Removed {
+						ui.Text("- "+line).Selectable().Style(typeUI, s.TextColor(colorSoft))
+					}
+				}
+				if len(tidy.Absorbed) > 0 {
+					ui.Text("从项目记忆并进来的行").Style(typeCaption)
+					for _, n := range tidy.Absorbed {
+						ui.Text(n.Text).Selectable().Style(typeUI)
+					}
+				}
+				if len(tidy.Added) == 0 && len(tidy.Removed) == 0 && len(tidy.Absorbed) == 0 {
+					ui.Text("无条目变动").Style(typeCaption)
+				}
 			}
 		})
 	})

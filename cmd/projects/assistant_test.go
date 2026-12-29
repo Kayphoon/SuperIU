@@ -620,6 +620,12 @@ func TestAgentIconsDistinctAndNotTerminal(t *testing.T) {
 		if svg == icoTerminal {
 			t.Fatalf("agent %q fell back to terminal icon", ag)
 		}
+		if ag == "agy-acp" {
+			if svg != icoAgentAgy {
+				t.Fatalf("agent %q svg = %v, want icoAgentAgy", ag, svg)
+			}
+			continue
+		}
 		if prev, dup := seen[svg]; dup {
 			t.Fatalf("agent %q shares icon with %q", ag, prev)
 		}

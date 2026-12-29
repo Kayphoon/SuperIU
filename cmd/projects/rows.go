@@ -19,16 +19,16 @@ type reportTarget struct {
 // tools, report, homeReport, brief, divider, time, task, ask, note, pending,
 // waiting or earlier.
 type row struct {
-	key, kind, title, text, head string
-	at                           int64
-	thread                       string
-	item                         string // the queued message, task, project, note or bubble
-	calls                        []harness.Message
-	targets                      []reportTarget
+	key, kind, title, text, old, head string
+	at                                int64
+	thread                            string
+	item                              string // the queued message, task, project, note or bubble
+	calls                             []harness.Message
+	targets                           []reportTarget
 }
 
 func (a row) equal(b row) bool {
-	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.head == b.head && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls) && slices.Equal(a.targets, b.targets)
+	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.old == b.old && a.head == b.head && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls) && slices.Equal(a.targets, b.targets)
 }
 
 // bubble is a message that was sent and the record does not show yet.
@@ -198,7 +198,7 @@ func marks(st projects.State, p projects.Project, from, to int64) []row {
 	}
 	for _, n := range p.Notes {
 		if in(n.At) {
-			out = append(out, row{key: "note:" + n.ID, kind: "note", item: n.ID, text: n.Text, at: n.At})
+			out = append(out, row{key: "note:" + n.ID, kind: "note", item: n.ID, text: n.Text, old: n.Old, at: n.At})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b row) int { return cmp.Compare(a.at, b.at) })

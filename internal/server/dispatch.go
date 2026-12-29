@@ -94,10 +94,13 @@ func (s *Server) launch(p projects.Project, n projects.NewThread, as role) (proj
 		return projects.Thread{}, errStart
 	}
 	t.Pane = handle
+	if s.run.Token != nil {
+		t.ACPToken = s.run.Token(handle)
+	}
 	err = s.store.Change(p.ID, func(p *projects.Project) error {
 		p.EachThread(func(kept *projects.Thread) {
 			if kept.ID == t.ID {
-				kept.Pane, kept.Dir, kept.Branch, kept.Base = t.Pane, t.Dir, t.Branch, t.Base
+				kept.Pane, kept.ACPToken, kept.Dir, kept.Branch, kept.Base = t.Pane, t.ACPToken, t.Dir, t.Branch, t.Base
 			}
 		})
 		switch as {
@@ -249,12 +252,16 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 	if err != nil || strings.TrimSpace(handle) == "" {
 		return errStart
 	}
+	var acpToken string
+	if s.run.Token != nil {
+		acpToken = s.run.Token(handle)
+	}
 	err = s.store.Change(p.ID, func(p *projects.Project) error {
 		p.EachThread(func(kept *projects.Thread) {
 			if kept.ID != t.ID {
 				return
 			}
-			kept.Pane, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, t.Model, t.Effort, false, spec.Lead
+			kept.Pane, kept.ACPToken, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, acpToken, t.Model, t.Effort, false, spec.Lead
 			if spec.Resume == "" {
 				kept.Record, kept.Briefs = "", nil
 			}
@@ -305,20 +312,11 @@ func (s *Server) archiveFeature(p projects.Project, feature string, archived boo
 // agents run as the same user as superiud.
 func (s *Server) lead(q rpc.Request) rpc.Response {
 	fail := func(text string) rpc.Response { return rpc.Response{Error: text} }
-	if q.Terminal == "" || s.run.Terminal == nil {
+	if q.Terminal == "" {
 		return fail("只能在 SuperIU 主对话的终端里用")
 	}
 	state := s.store.Snapshot()
-	var p projects.Project
-	var caller projects.Thread
-	for i := range state.Projects {
-		state.Projects[i].EachThread(func(t *projects.Thread) {
-			// Another run of hc gives out the same terminal IDs again.
-			if t.Pane != "" && s.run.Terminal(t.Pane) == q.Terminal && s.view(t.ID).State != "ended" {
-				p, caller = state.Projects[i], *t
-			}
-		})
-	}
+	p, caller, _ := s.identifyThread(state, q.Terminal)
 	switch {
 	case caller.ID == "":
 		return fail("SuperIU 不认识这个终端")
@@ -447,7 +445,7 @@ func explain(err error, p projects.Project, title string) string {
 		}
 		return "已有同名任务，换个标题"
 	case "invalid agent":
-		return "--agent 只能是 claude、codex、agy 或 pi"
+		return "--agent 只能是 claude、codex、agy、agy-acp 或 pi"
 	case "invalid model":
 		return "--model 的写法不对"
 	case "invalid effort":

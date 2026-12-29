@@ -36,6 +36,8 @@ type Runner struct {
 	Observe  func(handles []string) ([]harness.Observation, error)
 	Session  func(handle string) string
 	Terminal func(handle string) string
+	Answer   func(handle, item, choice, text string) error
+	Token    func(handle string) string
 }
 
 type Server struct {
@@ -137,7 +139,7 @@ func (s *Server) snapshot() rpc.Response {
 				view[t.ID] = v
 			}
 			// These stay on this machine, or travel in the live view.
-			t.Pane, t.Queue, t.Seen, t.Record, t.Request, t.Said, t.Busy, t.BusyAt = t.ID, nil, 0, "", "", nil, false, 0
+			t.Pane, t.Queue, t.Seen, t.Record, t.Request, t.ACPToken, t.Said, t.Busy, t.BusyAt = t.ID, nil, 0, "", "", "", nil, false, 0
 		})
 		for j := range p.Features {
 			p.Features[j].Request = ""
@@ -165,6 +167,14 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		return s.hook(q)
 	case "lead":
 		return s.lead(q)
+	case "mcpInfo":
+		return s.mcpInfo(q)
+	case "mcpRead":
+		return s.mcpRead(q)
+	case "mcpAdd":
+		return s.mcpAdd(q)
+	case "mcpEdit":
+		return s.mcpEdit(q)
 	}
 	state := s.store.Snapshot()
 	var p projects.Project

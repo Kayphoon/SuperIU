@@ -262,7 +262,7 @@ var (
 
 // Check rejects a model or effort that is not a plain name.
 func (s Spec) Check() error {
-	if !supported(s.Agent) {
+	if !supported(s.Agent) && s.Agent != "agy-acp" {
 		return errors.New("invalid agent")
 	}
 	if s.Model != "" && !modelName.MatchString(s.Model) {
@@ -279,7 +279,7 @@ func (s Spec) Check() error {
 
 // Enforced tells whether an agent started with Lead cannot edit files itself.
 // Pi loses its editing tools but keeps a free shell. A read-only sandbox for
-// Codex may also cut it off from superiud, so Codex and agy are only told.
+// Codex may also cut it off from superiud, so Codex, agy, and agy-acp are only told.
 func Enforced(agent string) bool { return agent == "claude" }
 
 // arguments builds the command line after the program and names the session.
@@ -296,6 +296,9 @@ func (s Spec) arguments(path string) (args []string, record string) {
 		add("-m", s.Model)
 		if s.Effort != "" {
 			args = append(args, "-c", "model_reasoning_effort="+s.Effort)
+		}
+		if mcpCommand != "" {
+			args = append(args, "-c", "mcp_servers.superiu="+codexMCPValue(mcpCommand))
 		}
 		add("resume", s.Resume)
 	case "agy":
@@ -318,6 +321,11 @@ func (s Spec) arguments(path string) (args []string, record string) {
 		if s.Lead {
 			add("--tools", "read,bash,grep,find,ls")
 		}
+		if mcpCommand != "" {
+			if extPath, err := writePiMCPExt(mcpStateDir, mcpCommand); err == nil {
+				add("-e", extPath)
+			}
+		}
 	case "claude":
 		if record == "" {
 			record = newUUID()
@@ -328,7 +336,16 @@ func (s Spec) arguments(path string) (args []string, record string) {
 		add("--model", s.Model)
 		add("--effort", s.Effort)
 		// Newer models get no checklist tools unless one of them is named here.
-		add("--allowedTools", "TaskCreate,TaskGet,TaskList,TaskUpdate")
+		allowed := "TaskCreate,TaskGet,TaskList,TaskUpdate"
+		if mcpCommand != "" {
+			if s.Lead {
+				allowed += ",mcp__superiu__memory_read,mcp__superiu__memory_add,mcp__superiu__memory_edit"
+			} else {
+				allowed += ",mcp__superiu__memory_read"
+			}
+			add("--mcp-config", mcpClaudeConfig(mcpCommand))
+		}
+		add("--allowedTools", allowed)
 		if s.Lead {
 			add("--disallowedTools", "Edit,Write,NotebookEdit,Agent,Task")
 		}
@@ -343,6 +360,9 @@ func (s Spec) arguments(path string) (args []string, record string) {
 // hookCommand runs superiud in a shell. The hook adds a subcommand.
 var hookCommand string
 
+// mcpCommand and mcpStateDir configure temporary superiu MCP injection.
+var mcpCommand, mcpStateDir string
+
 func newUUID() string {
 	var id [16]byte
 	rand.Read(id[:])
@@ -352,6 +372,100 @@ func newUUID() string {
 
 // SetHookCommand sets the shell command that starts superiud from a hook.
 func SetHookCommand(command string) { hookCommand = command }
+
+// SetMCPCommand sets the executable path and state directory for temporary MCP injection.
+func SetMCPCommand(command, stateDir string) { mcpCommand, mcpStateDir = command, stateDir }
+
+func mcpClaudeConfig(command string) string {
+	cfg := map[string]any{
+		"mcpServers": map[string]any{
+			"superiu": map[string]any{
+				"command": command,
+				"args":    []string{"mcp"},
+				"env":     map[string]string{"HC_TERMINAL_ID": "${HC_TERMINAL_ID}"},
+			},
+		},
+	}
+	b, _ := json.Marshal(cfg)
+	return string(b)
+}
+
+func codexMCPValue(command string) string {
+	return fmt.Sprintf(`{command=%s,args=["mcp"],env_vars=["HC_TERMINAL_ID"],default_tools_approval_mode="approve"}`, tomlString(command))
+}
+
+func tomlString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func writePiMCPExt(stateDir, command string) (string, error) {
+	if stateDir == "" {
+		stateDir = os.TempDir()
+	}
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		return "", err
+	}
+	cmdJSON, _ := json.Marshal(command)
+	content := fmt.Sprintf(`export default function (pi) {
+  if (typeof pi.registerMcpServer === "function") {
+    pi.registerMcpServer("superiu", {
+      command: %s,
+      args: ["mcp"],
+      env: { HC_TERMINAL_ID: process.env.HC_TERMINAL_ID ?? "" },
+      exposure: "direct",
+    });
+  }
+}
+`, string(cmdJSON))
+	target := filepath.Join(stateDir, "pi-mcp-ext.mjs")
+	f, err := os.CreateTemp(stateDir, "pi-mcp-ext-*.mjs")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	return target, nil
+}
 
 // HCStart launches a local program directly, without a parent shell or keep recovery.
 func HCStart(spec Spec) (string, error) {
@@ -550,6 +664,8 @@ type Observation struct {
 	Size int64
 	// Todos is the agent's own checklist. Nothing is made up without one.
 	Todos []Todo
+	// Ask is a pending structured prompt or permission request (e.g. from ACP).
+	Ask *Ask
 }
 
 // HCObserve looks at every handle with two hc calls in total. An error means

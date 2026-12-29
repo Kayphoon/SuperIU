@@ -53,12 +53,14 @@ type Request struct {
 	// Path names one changed file for output.
 	Path  string `json:",omitempty"`
 	Limit int    `json:",omitempty"`
+	// Old is the existing memory line to replace in mcpEdit.
+	Old string `json:",omitempty"`
 }
 
 // Reads tells which operations change nothing and can be repeated freely.
 func (q Request) Reads() bool {
 	switch q.Op {
-	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output":
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "mcpInfo", "mcpRead":
 		return true
 	}
 	return false
@@ -120,4 +122,10 @@ type Response struct {
 	// Delivery of a send: sent, queued in the CLI, waiting on disk because the
 	// CLI is not ready, or uncertain.
 	Delivery string `json:",omitempty"`
+
+	// MCP memory fields.
+	CanWrite    bool     `json:",omitempty"`
+	Handwritten []string `json:",omitempty"`
+	MemoryNotes []string `json:",omitempty"`
+	DigestLines []string `json:",omitempty"`
 }

@@ -15,7 +15,7 @@ const (
 	reportHead = "[SuperIU 回报 "
 )
 
-var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "codex": "Codex", "pi": "Pi"}
+var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "agy-acp": "agy (ACP)", "codex": "Codex", "pi": "Pi"}
 
 var stateWords = map[string]string{
 	"starting": "正在启动", "working": "正在做", "needs_you": "等用户决定", "done": "有结果",
@@ -69,6 +69,9 @@ func workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id
 	}
 	section(&b, "项目指令", p.Instructions)
 	section(&b, "项目记忆", p.Memory)
+	if t.Agent != "agy" {
+		b.WriteString("\n\n如需查看最新的项目记忆，可随时调用 MCP 工具 `memory_read`。")
+	}
 	b.WriteString("\n\n## 做完时\n")
 	b.WriteString("- 任务里要求的都做到，并跑过这里能跑的验证，才算做完。\n")
 	b.WriteString("- 最后一条回复就是报告：改了什么，验证了什么、结果如何，哪些没验证。\n")
@@ -105,6 +108,12 @@ EOF
 - 用户说了以后都要遵守的规矩或决定，用 remember 记一句。`)
 	section(&b, "项目指令", p.Instructions)
 	section(&b, "项目记忆", p.Memory)
+	if lt, ok := p.Thread(p.PrimaryID); !ok || lt.Agent != "agy" {
+		section(&b, "记忆 MCP 工具", fmt.Sprintf(`- memory_read：随时读取最新的项目记忆
+- memory_add：新增一条项目记忆
+- memory_edit：修改或整理项目记忆
+（也可继续使用 %s lead remember "一句话"）`, command))
+	}
 	section(&b, "现在的线程", s.board(p, false))
 	if n := len(p.Leads); n > 1 {
 		if old, ok := p.Thread(p.Leads[n-2].Thread); ok && old.ID != p.PrimaryID {

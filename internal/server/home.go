@@ -39,6 +39,10 @@ EOF
 	section(&b, "现在的项目", s.overview(s.store.Snapshot()))
 	section(&b, "助手指令", p.Instructions)
 	section(&b, "助手记忆", p.Memory)
+	section(&b, "记忆 MCP 工具", fmt.Sprintf(`- memory_read：随时读取你自己的助手记忆
+- memory_add：新增一条助手记忆
+- memory_edit：修改或整理助手记忆
+（也可继续使用 %s lead remember "一句话"）`, command))
 	if n := len(p.Leads); n > 1 {
 		if old, ok := p.Thread(p.Leads[n-2].Thread); ok && old.ID != p.PrimaryID {
 			section(&b, "你接手之前最近的对话", s.lastWords(p, old, 8, 1500))

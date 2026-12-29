@@ -117,7 +117,12 @@ func (s *Store) Update(id string, rev int64, name, instructions, memory, dispatc
 		p.Name, p.Instructions, p.Memory, p.Dispatch = name, instructions, memory, dispatch
 		p.Rev++
 		// A note whose line was edited away can no longer be taken back.
-		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool { return !hasLine(p.Memory, "- "+n.Text) })
+		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool {
+			if n.Digest {
+				return !hasLine(p.Digest, "- "+n.Text)
+			}
+			return !hasLine(p.Memory, "- "+n.Text)
+		})
 		return nil
 	})
 }

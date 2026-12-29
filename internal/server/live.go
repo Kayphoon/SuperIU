@@ -292,6 +292,12 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 	}
 	// look re-reads the screen at most every quietMS.
 	look := func() (*harness.Ask, bool) {
+		if o.Ask != nil {
+			return o.Ask, false
+		}
+		if t.Agent == "agy-acp" {
+			return nil, false
+		}
 		if now-r.screenAt >= quietMS {
 			text := screen()
 			if text != r.screen {
@@ -366,7 +372,7 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 			return set("unknown", 0)
 		}
 	}
-	if turn.Asks {
+	if o.Ask != nil || turn.Asks {
 		return waits()
 	}
 	switch word {
@@ -397,6 +403,13 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 	// trusting the folder.
 	if r.ready && (!r.sent || o.Program == "idle") {
 		return set("idle", 0)
+	}
+	if t.Agent == "agy-acp" {
+		r.ready = true
+		if !r.sent {
+			return set("idle", 0)
+		}
+		return set("unknown", 0)
 	}
 	ask, terminal := look()
 	if ask != nil || terminal {

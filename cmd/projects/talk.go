@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "codex": "Codex", "pi": "Pi"}
+var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "agy-acp": "agy ACP", "codex": "Codex", "pi": "Pi"}
 
 // talk is one conversation, shared across all windows while the app runs.
 // Showing it again, opening it in another window, or closing a window never
@@ -348,7 +348,12 @@ func (w *window) row(t *talk, r row, hold func()) {
 	case "note":
 		hbox(s.Grow(1), s.Gap(sp8)).Children(func() {
 			icon(icoCheck, 14, colorFaint)
-			ui.Text("记住了："+r.text).Style(typeUI, s.TextColor(colorSoft), s.MinWidth(0))
+			if r.old != "" {
+				ui.Text("改了记忆："+r.old+" → "+r.text).Style(typeUI, s.TextColor(colorSoft), s.MinWidth(0))
+				ui.Text("·").Style(typeUI, s.TextColor(colorFaint))
+			} else {
+				ui.Text("记住了："+r.text).Style(typeUI, s.TextColor(colorSoft), s.MinWidth(0))
+			}
 			textBtn("撤回", func() {
 				w.write("撤回记忆", rpc.Request{Op: "forget", Project: t.project, Item: r.item}, nil)
 			}).Disabled(a.locked)
