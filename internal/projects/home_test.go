@@ -15,7 +15,7 @@ func TestEnsureHome(t *testing.T) {
 	check(t, os.WriteFile(path, []byte(old), 0600))
 	s := openStore(t, path)
 	before := s.Snapshot()
-	if _, ok := before.Home(); ok || before.Version != 3 || !before.Projects[1].Lead().Briefed {
+	if _, ok := before.Home(); ok || before.Version != stateVersion || !before.Projects[1].Lead().Briefed {
 		t.Fatal(before)
 	}
 	check(t, s.EnsureHome())

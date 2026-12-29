@@ -11,7 +11,7 @@ const Endpoint = "/v1/rpc"
 
 // Protocol lets a newer client recognise an older superiud, which rejects
 // fields that it does not know and leaves this at zero.
-const Protocol = 2
+const Protocol = 3
 
 // Request stays comparable, and every field is optional.
 type Request struct {
@@ -31,6 +31,10 @@ type Request struct {
 	Event   string `json:",omitempty"`
 	// Terminal is the caller's HC_TERMINAL_ID, sent by superiud lead.
 	Terminal string `json:",omitempty"`
+	// Project tools use exact strings and a single atomic batch of paths.
+	Old   string    `json:",omitempty"`
+	New   string    `json:",omitempty"`
+	Paths *[]string `json:",omitempty"`
 
 	// Rev is the version of the project or task that an edit began from.
 	Rev int64 `json:",omitempty"`
@@ -47,7 +51,7 @@ type Request struct {
 	Pinned bool `json:",omitempty"`
 	// Choice is the option of an answer, counted from 0.
 	Choice string `json:",omitempty"`
-	// Path names one changed file for output.
+	// Path names one changed file for output or one context reference.
 	Path  string `json:",omitempty"`
 	Limit int    `json:",omitempty"`
 }

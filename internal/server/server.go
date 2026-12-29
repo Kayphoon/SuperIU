@@ -154,6 +154,9 @@ func (s *Server) snapshot() rpc.Response {
 }
 
 func (s *Server) call(q rpc.Request) rpc.Response {
+	if q.Terminal != "" && q.Op != "lead" {
+		return rpc.Response{Error: "终端只能通过 lead 命令操作项目"}
+	}
 	switch q.Op {
 	case "dirs":
 		return directories(q.Root)
@@ -195,6 +198,22 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		err = s.store.Archive(p.ID, q.Archived)
 	case "update":
 		err = s.store.Update(p.ID, q.Rev, q.Name, q.Instructions, q.Memory, q.Dispatch)
+	case "updateContext", "addFile", "pinFile", "removeFile":
+		err = s.store.Change(p.ID, func(current *projects.Project) error {
+			if current.Root != p.Root || q.Root != "" || q.Thread != "" || q.Paths != nil {
+				return errors.New("项目上下文参数无效")
+			}
+			switch q.Op {
+			case "updateContext":
+				return current.UpdateContext(q.Rev, q.Instructions, q.Memory)
+			case "addFile":
+				return current.AddFiles([]string{q.Path}, q.Pinned)
+			case "pinFile":
+				return current.PinFile(q.Path, q.Pinned)
+			default:
+				return current.RemoveFile(q.Path)
+			}
+		})
 	case "addFeature":
 		id, err = s.store.AddFeature(p.ID, q.Title, q.Notes, q.RequestID)
 	case "updateFeature":
@@ -214,7 +233,13 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 	case "resume":
 		err = s.resume(p)
 	case "remember":
-		err = s.store.Change(p.ID, func(p *projects.Project) error { _, err := p.Remember(q.Text); return err })
+		err = s.store.Change(p.ID, func(p *projects.Project) error {
+			if p.Home || p.Archived || q.Thread != "" {
+				return errors.New("project context unavailable")
+			}
+			_, err := p.Remember(q.Text)
+			return err
+		})
 	case "forget":
 		err = s.store.Change(p.ID, func(p *projects.Project) error { return p.Forget(q.Item) })
 	case "task":

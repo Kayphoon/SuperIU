@@ -81,6 +81,7 @@ func (s *fakeServer) cloneState() projects.State {
 		p.Reports = slices.Clone(p.Reports)
 		p.Notes = slices.Clone(p.Notes)
 		p.Asks = slices.Clone(p.Asks)
+		p.Files = slices.Clone(p.Files)
 		p.Features = slices.Clone(p.Features)
 		for j := range p.Features {
 			p.Features[j].Threads = slices.Clone(p.Features[j].Threads)
@@ -321,6 +322,109 @@ func (s *fakeServer) Call(q rpc.Request) (rpc.Response, error) {
 				}
 				p.Name, p.Instructions, p.Memory, p.Dispatch = q.Name, q.Instructions, q.Memory, q.Dispatch
 				p.Rev++
+				s.version++
+				s.cursor++
+				return s.snapLocked(), nil
+			}
+		}
+	case "updateContext":
+		for i := range s.state.Projects {
+			p := &s.state.Projects[i]
+			if p.ID == q.Project {
+				if p.Home || p.Archived {
+					res := s.snapLocked()
+					res.Error = "project context unavailable"
+					return res, nil
+				}
+				if p.Rev != q.Rev {
+					res := s.snapLocked()
+					res.Error = projects.ErrConflict.Error()
+					return res, nil
+				}
+				p.Instructions, p.Memory = q.Instructions, q.Memory
+				p.Rev++
+				s.version++
+				s.cursor++
+				return s.snapLocked(), nil
+			}
+		}
+	case "forget":
+		for i := range s.state.Projects {
+			p := &s.state.Projects[i]
+			if p.ID == q.Project {
+				if err := p.Forget(q.Item); err != nil {
+					res := s.snapLocked()
+					res.Error = err.Error()
+					return res, nil
+				}
+				s.version++
+				s.cursor++
+				return s.snapLocked(), nil
+			}
+		}
+	case "addFile":
+		for i := range s.state.Projects {
+			p := &s.state.Projects[i]
+			if p.ID == q.Project {
+				if p.Home || p.Archived {
+					res := s.snapLocked()
+					res.Error = "项目目录不可用"
+					return res, nil
+				}
+				raw := strings.TrimSpace(q.Path)
+				if raw == "" || strings.HasSuffix(raw, "/") {
+					res := s.snapLocked()
+					res.Error = "请输入有效的文件路径"
+					return res, nil
+				}
+				for part := range strings.SplitSeq(raw, "/") {
+					if part == ".." {
+						res := s.snapLocked()
+						res.Error = "文件路径不能含有上级目录"
+						return res, nil
+					}
+				}
+				cleaned := filepath.Clean(raw)
+				if slices.ContainsFunc(p.Files, func(f projects.ContextFile) bool { return f.Path == cleaned }) {
+					res := s.snapLocked()
+					res.Error = "文件已添加或本次选择有重复"
+					return res, nil
+				}
+				p.Files = append(p.Files, projects.ContextFile{Path: cleaned, Pinned: q.Pinned})
+				s.version++
+				s.cursor++
+				return s.snapLocked(), nil
+			}
+		}
+	case "pinFile":
+		for i := range s.state.Projects {
+			p := &s.state.Projects[i]
+			if p.ID == q.Project {
+				cleaned := filepath.Clean(strings.TrimSpace(q.Path))
+				idx := slices.IndexFunc(p.Files, func(f projects.ContextFile) bool { return f.Path == cleaned })
+				if idx < 0 {
+					res := s.snapLocked()
+					res.Error = "项目中没有这条文件引用"
+					return res, nil
+				}
+				p.Files[idx].Pinned = q.Pinned
+				s.version++
+				s.cursor++
+				return s.snapLocked(), nil
+			}
+		}
+	case "removeFile":
+		for i := range s.state.Projects {
+			p := &s.state.Projects[i]
+			if p.ID == q.Project {
+				cleaned := filepath.Clean(strings.TrimSpace(q.Path))
+				idx := slices.IndexFunc(p.Files, func(f projects.ContextFile) bool { return f.Path == cleaned })
+				if idx < 0 {
+					res := s.snapLocked()
+					res.Error = "项目中没有这条文件引用"
+					return res, nil
+				}
+				p.Files = slices.Delete(p.Files, idx, idx+1)
 				s.version++
 				s.cursor++
 				return s.snapLocked(), nil

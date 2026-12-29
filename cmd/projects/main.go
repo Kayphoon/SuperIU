@@ -193,6 +193,7 @@ type window struct {
 	sidebarOpen    *ui.Signal[bool] // compact overlay sidebar drawer
 	wideTaskOpen   *ui.Signal[bool]
 	narrowTaskOpen *ui.Signal[bool]
+	rightTab       *ui.Signal[rightTab]
 	sidebarAll     *ui.Signal[bool]
 	archivedOpen   *ui.Signal[bool]
 	editing        string // the task in the form, empty for a new one
@@ -203,6 +204,7 @@ type window struct {
 	problem        *ui.Signal[string]
 
 	picks           map[string]*pick
+	contexts        map[string]*contextDraft
 	lists           map[string]*ui.ScrollState
 	opened          map[string]*ui.Signal[bool]
 	terminals       map[string]*ui.Signal[bool]
@@ -339,10 +341,12 @@ func (a *app) newWindow(kind windowKind, project, task string) *window {
 		app: a, kind: kind, fixedProject: project, fixedTask: task,
 		selected: ui.NewSignal(project), page: ui.NewSignal(mainChat), pane: ui.NewSignal(p),
 		sidebarOpen: ui.NewSignal(false), wideTaskOpen: ui.NewSignal(true), narrowTaskOpen: ui.NewSignal(false),
+		rightTab:   ui.NewSignal(tabTasks),
 		sidebarAll: ui.NewSignal(false), archivedOpen: ui.NewSignal(false),
 		form:     form{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
 		formOpen: ui.NewSignal(0), problem: ui.NewSignal(""),
 		picks:           map[string]*pick{},
+		contexts:        map[string]*contextDraft{},
 		lists:           map[string]*ui.ScrollState{},
 		opened:          map[string]*ui.Signal[bool]{},
 		terminals:       map[string]*ui.Signal[bool]{},
@@ -548,6 +552,11 @@ func (a *app) install(res rpc.Response) {
 	if res.Revision != a.revision || first {
 		a.revision = res.Revision
 		a.state.Set(*res.State)
+	}
+	for _, w := range a.windows {
+		if !w.closed {
+			w.syncContexts(*res.State)
+		}
 	}
 	if a.mainWin != nil && !a.mainWin.closed {
 		a.mainWin.reconcileMain(first)
@@ -855,6 +864,10 @@ func explain(err error) string {
 	switch err.Error() {
 	case "revision conflict":
 		return "这一项刚在别处改过。"
+	case "project context unavailable":
+		return "当前项目不可编辑上下文。"
+	case "unknown note":
+		return "这条记忆记录已不存在或已被撤回。"
 	case "thread start failed":
 		return "dev 上的执行器启动失败，请检查它有没有装好和登录。"
 	case "worktree failed":

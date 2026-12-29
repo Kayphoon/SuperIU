@@ -53,7 +53,7 @@ func folder(p projects.Project, t projects.Thread) string {
 }
 
 // workerBrief goes below the words of the task, once.
-func workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id, text string) {
+func (s *Server) workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id, text string) {
 	id = rand.Text()[:10]
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s]\n以下由 SuperIU 自动附上。你在项目「%s」里负责这一件事", briefHead, id, p.Name)
@@ -67,8 +67,7 @@ func workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id
 	case t.Branch != "":
 		fmt.Fprintf(&b, "\n当前目录是单独的 worktree，分支 %s。这里没有装依赖，也没有别处未提交的改动。只在这个目录里改，改完提交到这个分支，不要合并，也不要推送，除非任务里要求。", t.Branch)
 	}
-	section(&b, "项目指令", p.Instructions)
-	section(&b, "项目记忆", p.Memory)
+	s.projectContext(&b, p)
 	b.WriteString("\n\n## 做完时\n")
 	b.WriteString("- 任务里要求的都做到，并跑过这里能跑的验证，才算做完。\n")
 	b.WriteString("- 最后一条回复就是报告：改了什么，验证了什么、结果如何，哪些没验证。\n")
@@ -80,10 +79,7 @@ func workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id
 // happened before it took over.
 func (s *Server) leadBrief(p projects.Project) (id, text string) {
 	id = rand.Text()[:10]
-	command := s.Command
-	if command == "" {
-		command = "superiud"
-	}
+	command := s.leadCommand()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s]\n以下由 SuperIU 自动附上。你是项目「%s」的主对话，只负责指挥：听用户说目标，拆成任务，派给线程，收结果，告诉用户。不要自己改文件、跑构建或派子代理，活都由线程去干。", briefHead, id, p.Name)
 	b.WriteString("\n以 [SuperIU 转交 开头的消息是 SuperIU 助手替用户交给你的目标，做完后最后一条回复会自动送回助手。")
@@ -94,8 +90,7 @@ EOF
 %[1]s lead send 3 "补充或退回的话"   长的话用 --file - 从标准输入读
 %[1]s lead status                  所有线程的状态
 %[1]s lead read 3 --limit 20       看线程的原对话。read main 看你接手之前的主对话
-%[1]s lead stop 3                  停下这一轮
-%[1]s lead remember "一句话"        记进项目记忆，用户能撤回`, command))
+%[1]s lead stop 3                  停下这一轮`, command))
 	section(&b, "派给谁", p.Rules())
 	section(&b, "规矩", `- 不用先问能不能派，直接派。互不相干的活同时派，数量不限。
 - 派完就结束这一轮，不要反复查状态等它。线程停下后，SuperIU 会把回报发给你。
@@ -103,8 +98,7 @@ EOF
 - 线程在等用户决定时，用户自己会在它的任务页回答，你不要代答。
 - 任务算不算完成由用户点，你不能标。
 - 用户说了以后都要遵守的规矩或决定，用 remember 记一句。`)
-	section(&b, "项目指令", p.Instructions)
-	section(&b, "项目记忆", p.Memory)
+	s.projectContext(&b, p)
 	section(&b, "现在的线程", s.board(p, false))
 	if n := len(p.Leads); n > 1 {
 		if old, ok := p.Thread(p.Leads[n-2].Thread); ok && old.ID != p.PrimaryID {
@@ -316,7 +310,7 @@ func (s *Server) attach(p projects.Project, t projects.Thread, text string) (str
 	if len(t.Briefs) > 0 {
 		return text, ""
 	}
-	id, brief := workerBrief(p, p.Owner(t.ID), t)
+	id, brief := s.workerBrief(p, p.Owner(t.ID), t)
 	return text + "\n\n" + brief, id
 }
 
