@@ -434,7 +434,7 @@ func (w *window) taskRow(project string, i item, wide bool) {
 func (w *window) taskListPane(project string) {
 	a := w.app
 	searching := ui.NewSignal(w.search.Peek() != "")
-	w.paneBar(sp16, func() {
+	w.paneBar(sp20, func() {
 		ui.Text("任务").Style(typeUIStrong, oneLine)
 		ui.Spacer()
 		w.searchButton(searching)

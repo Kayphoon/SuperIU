@@ -47,6 +47,20 @@ func (w *window) layout() {
 	ui.Shortcut(ui.Cmd, ui.KeyW, func() { w.close() })
 }
 
+func (w *window) isTaskPaneOpen() bool {
+	if w.widthClass() == widthWide {
+		return w.wideTaskOpen.Get()
+	}
+	return w.narrowTaskOpen.Get()
+}
+
+func (w *window) peekTaskPaneOpen() bool {
+	if w.widthClass() == widthWide {
+		return w.wideTaskOpen.Peek()
+	}
+	return w.narrowTaskOpen.Peek()
+}
+
 func (w *window) mainLayout() {
 	taskWidth := ui.NewSignal[float32](taskPaneW)
 	paneVisible := func() bool {
@@ -56,16 +70,20 @@ func (w *window) mainLayout() {
 		if w.page.Get() == allTasks {
 			return w.pane.Get().task != ""
 		}
-		return w.selected.Get() != "" && w.taskPaneOpen.Get()
+		return w.selected.Get() != "" && w.isTaskPaneOpen()
 	}
 	docked := func() bool { return w.widthClass() == widthWide && paneVisible() }
 
-	ui.Watch(w.widthClass, func(cur, _ widthClass) {
+	ui.Watch(w.widthClass, func(cur, prev widthClass) {
 		if cur != widthCompact {
 			w.sidebarOpen.Set(false)
 		}
-		if !w.taskPaneSet {
-			w.taskPaneOpen.Set(cur == widthWide)
+		hasTask := w.page.Peek() != allTasks && w.pane.Peek().task != ""
+		switch {
+		case prev == widthWide && cur != widthWide:
+			w.narrowTaskOpen.Set(hasTask)
+		case prev != widthWide && cur == widthWide && hasTask:
+			w.wideTaskOpen.Set(true)
 		}
 	})
 	side := s.Of(s.Width(sidebarW), s.NoShrink(true), s.Background(colorSide), s.BorderWidth(0, hair, 0, 0), s.BorderColor(colorLine))
@@ -408,7 +426,7 @@ func (w *window) tasks() {
 	shown := ui.NewSignal(w.pane.Peek())
 	ui.Watch(func() pane {
 		p := w.pane.Get()
-		if w.kind != winMain || (w.page.Get() != allTasks && w.taskPaneOpen.Get()) || p.task != "" {
+		if w.kind != winMain || (w.page.Get() != allTasks && w.isTaskPaneOpen()) || p.task != "" {
 			return p
 		}
 		return shown.Peek()
@@ -440,13 +458,19 @@ func (w *window) tasks() {
 }
 
 func (w *window) openTaskPane() {
-	w.taskPaneSet = true
-	w.taskPaneOpen.Set(true)
+	if w.widthClass() == widthWide {
+		w.wideTaskOpen.Set(true)
+	} else {
+		w.narrowTaskOpen.Set(true)
+	}
 }
 
 func (w *window) closeTaskPane() {
-	w.taskPaneSet = true
-	w.taskPaneOpen.Set(false)
+	if w.widthClass() == widthWide {
+		w.wideTaskOpen.Set(false)
+	} else {
+		w.narrowTaskOpen.Set(false)
+	}
 	w.pane.Set(pane{})
 }
 
@@ -479,7 +503,7 @@ func (w *window) back() {
 		w.pane.Set(pane{task: p.task})
 	case p.task != "" && w.kind != winTask:
 		w.pane.Set(pane{})
-	case w.kind == winMain && w.page.Peek() != allTasks && w.taskPaneOpen.Peek() && w.widthClass() != widthWide:
+	case w.kind == winMain && w.page.Peek() != allTasks && w.peekTaskPaneOpen() && w.widthClass() != widthWide:
 		w.closeTaskPane()
 	}
 }

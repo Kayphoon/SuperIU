@@ -170,10 +170,16 @@ func (a *app) waiting() int {
 // of them.
 func (w *window) inboxRow() {
 	waiting := ui.NewMemo(w.app.waiting)
-	press(inboxTitle, w.goInbox, picked(func() bool { return w.page.Get() == allTasks }),
+	current := func() bool { return w.page.Get() == allTasks }
+	press(inboxTitle, w.goInbox, picked(current),
 		s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).Children(func() {
-		icon(icoChecklist, iconSize, colorInk)
-		ui.Text(inboxTitle).Style(typeUIStrong, flex)
+		icon(icoChecklist, iconSize, colorSoft).Style(s.Dynamic(func() s.Attr {
+			if current() {
+				return s.TextColor(colorInk)
+			}
+			return s.TextColor(colorSoft)
+		}))
+		ui.Text(inboxTitle).Style(tx(14, 20, s.Regular, colorInk), flex)
 		ui.Show(func() bool { return waiting.Get() > 0 }, func() {
 			hbox(s.Height(18), s.MinWidth(18), s.Padding(0, sp6), s.Radius(radFull), s.Justify(s.Center), s.NoShrink(true), s.Background(colorCallFill)).Children(func() {
 				ui.Text(func() string { return strconv.Itoa(waiting.Get()) }).Style(tx(11, 18, s.Medium, colorOnCall), tabular)

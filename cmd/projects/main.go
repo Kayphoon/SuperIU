@@ -180,20 +180,20 @@ type window struct {
 	host                    windowHandle
 	ctx                     *ui.Context
 
-	selected     *ui.Signal[string]
-	page         *ui.Signal[page]
-	pane         *ui.Signal[pane]
-	sidebarOpen  *ui.Signal[bool] // compact overlay sidebar drawer
-	taskPaneOpen *ui.Signal[bool]
-	taskPaneSet  bool
-	sidebarAll   *ui.Signal[bool]
-	archivedOpen *ui.Signal[bool]
-	editing      string // the task in the form, empty for a new one
-	form         form
-	original     [4]string
-	rev          int64
-	formOpen     *ui.Signal[int]
-	problem      *ui.Signal[string]
+	selected       *ui.Signal[string]
+	page           *ui.Signal[page]
+	pane           *ui.Signal[pane]
+	sidebarOpen    *ui.Signal[bool] // compact overlay sidebar drawer
+	wideTaskOpen   *ui.Signal[bool]
+	narrowTaskOpen *ui.Signal[bool]
+	sidebarAll     *ui.Signal[bool]
+	archivedOpen   *ui.Signal[bool]
+	editing        string // the task in the form, empty for a new one
+	form           form
+	original       [4]string
+	rev            int64
+	formOpen       *ui.Signal[int]
+	problem        *ui.Signal[string]
 
 	picks           map[string]*pick
 	lists           map[string]*ui.ScrollState
@@ -245,7 +245,7 @@ func (a *app) newWindow(kind windowKind, project, task string) *window {
 	return &window{
 		app: a, kind: kind, fixedProject: project, fixedTask: task,
 		selected: ui.NewSignal(project), page: ui.NewSignal(mainChat), pane: ui.NewSignal(p),
-		sidebarOpen: ui.NewSignal(false), taskPaneOpen: ui.NewSignal(false),
+		sidebarOpen: ui.NewSignal(false), wideTaskOpen: ui.NewSignal(true), narrowTaskOpen: ui.NewSignal(false),
 		sidebarAll: ui.NewSignal(false), archivedOpen: ui.NewSignal(false),
 		form:     form{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
 		formOpen: ui.NewSignal(0), problem: ui.NewSignal(""),
@@ -494,9 +494,6 @@ func (w *window) mount() {
 	c := ui.Current()
 	w.ctx = c
 	theme(c)
-	if w.kind == winMain {
-		w.taskPaneOpen = ui.NewSignal(c.Size().Peek().Width >= wideAt)
-	}
 	ui.OnCleanup(func() {
 		w.app.unregister(w)
 	})

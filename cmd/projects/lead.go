@@ -102,13 +102,13 @@ func (w *window) sidebarButton() {
 
 func (w *window) taskPaneButton() {
 	waits := func() bool {
-		if w.taskPaneOpen.Get() {
+		if w.isTaskPaneOpen() {
 			return false
 		}
 		return projectTasksMark(w.project(), w.app.live.Get()) != ""
 	}
 	press("任务栏", func() {
-		if w.taskPaneOpen.Peek() {
+		if w.peekTaskPaneOpen() {
 			w.closeTaskPane()
 		} else {
 			w.openTaskPane()

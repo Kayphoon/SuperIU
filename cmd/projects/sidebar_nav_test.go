@@ -240,6 +240,48 @@ func TestTaskPaneDefaultAndPersistenceAcrossWidths(t *testing.T) {
 	}
 }
 
+func TestTaskPaneResizeMemory(t *testing.T) {
+	s := multiWindowFixture(t)
+
+	// 1) 1360 open task -> back to list -> resize to 1000 (chat not covered) -> resize to 1360 (list still open).
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "登录限流")
+	mustClick(t, tt, "登录限流")
+	waitText(t, tt, "返回任务列表")
+	mustClick(t, tt, "返回任务列表")
+	waitText(t, tt, "登录限流")
+
+	tt.Resize(1000, 860)
+	tt.Advance(250 * time.Millisecond)
+	if tt.HasText("收起任务栏") || tt.HasText("登录限流") {
+		t.Fatalf("resizing from 1360 list to 1000 should not cover chat: %q", tt.Texts())
+	}
+	tt.Resize(1360, 860)
+	waitText(t, tt, "登录限流")
+
+	// 2) 1360 with an open task -> resize to 1000 -> task stays open over chat.
+	mustClick(t, tt, "登录限流")
+	waitText(t, tt, "登录每分钟最多 5 次。")
+	tt.Resize(1000, 860)
+	waitText(t, tt, "登录每分钟最多 5 次。")
+
+	// 3) 1360 close task pane -> resize to 1000 -> resize to 1360 -> stays closed.
+	tt2 := openTestUI(t, s, 1360, 860)
+	waitText(t, tt2, "登录限流")
+	mustClick(t, tt2, "收起任务栏")
+	waitGone(t, tt2, "登录限流")
+	tt2.Resize(1000, 860)
+	tt2.Advance(250 * time.Millisecond)
+	if tt2.HasText("收起任务栏") || tt2.HasText("登录限流") {
+		t.Fatalf("closed task pane should stay closed at 1000: %q", tt2.Texts())
+	}
+	tt2.Resize(1360, 860)
+	tt2.Advance(250 * time.Millisecond)
+	if tt2.HasText("收起任务栏") || tt2.HasText("登录限流") {
+		t.Fatalf("closed task pane should stay closed back at 1360: %q", tt2.Texts())
+	}
+}
+
 func TestChatHeaderYellowDot(t *testing.T) {
 	s := multiWindowFixture(t)
 	tt := openTestUI(t, s, 1000, 860)
@@ -308,6 +350,7 @@ func TestSidebarNavScreenshots(t *testing.T) {
 		tt.Resize(1000, 860)
 		mustClick(t, tt, "商店")
 		waitText(t, tt, "主对话已就绪")
+		mustClick(t, tt, "任务栏")
 		waitText(t, tt, "登录限流")
 		saveShot(t, tt, "nav-"+mode+"-1000-overlay")
 
