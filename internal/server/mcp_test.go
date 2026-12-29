@@ -67,7 +67,7 @@ func TestMCPPermissionsAndACPToken(t *testing.T) {
 	}
 
 	// Main chat can read and write.
-	mainTerm := "term-pane-claude"
+	mainTerm := "term-pane-claude-1"
 	info := s.call(rpc.Request{Op: "mcpInfo", Terminal: mainTerm})
 	if info.Error != "" || !info.CanWrite {
 		t.Fatalf("main mcpInfo = %+v", info)

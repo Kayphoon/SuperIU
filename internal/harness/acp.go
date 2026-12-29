@@ -270,16 +270,26 @@ func (m *ACPManager) Send(handle, text string) error {
 		"text": text,
 	})
 
+	waitFn, err := sess.startCall("session/prompt", map[string]any{
+		"sessionId": sess.sessionID,
+		"prompt": []map[string]string{
+			{"type": "text", "text": text},
+		},
+	})
+	if err != nil {
+		now := time.Now().UnixMilli()
+		sess.mu.Lock()
+		sess.turn.State = "error"
+		sess.turn.At = now
+		sess.mu.Unlock()
+		return err
+	}
+
 	go func() {
 		var res struct {
 			StopReason string `json:"stopReason"`
 		}
-		err := sess.call(context.Background(), "session/prompt", map[string]any{
-			"sessionId": sess.sessionID,
-			"prompt": []map[string]string{
-				{"type": "text", "text": text},
-			},
-		}, &res)
+		err := waitFn(context.Background(), &res)
 
 		now := time.Now().UnixMilli()
 		sess.mu.Lock()
@@ -715,7 +725,7 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func (s *acpSession) call(ctx context.Context, method string, params any, dst any) error {
+func (s *acpSession) startCall(method string, params any) (func(context.Context, any) error, error) {
 	s.rpcMu.Lock()
 	s.nextID++
 	id := s.nextID
@@ -724,11 +734,11 @@ func (s *acpSession) call(ctx context.Context, method string, params any, dst an
 	s.pending[key] = ch
 	s.rpcMu.Unlock()
 
-	defer func() {
+	cleanup := func() {
 		s.rpcMu.Lock()
 		delete(s.pending, key)
 		s.rpcMu.Unlock()
-	}()
+	}
 
 	req := map[string]any{
 		"jsonrpc": "2.0",
@@ -737,25 +747,38 @@ func (s *acpSession) call(ctx context.Context, method string, params any, dst an
 		"params":  params,
 	}
 	if err := s.writeJSON(req); err != nil {
-		return err
+		cleanup()
+		return nil, err
 	}
 
-	select {
-	case res := <-ch:
-		if res.err != nil {
-			return res.err
-		}
-		if dst != nil && len(res.result) > 0 {
-			if err := json.Unmarshal(res.result, dst); err != nil {
-				return err
+	wait := func(ctx context.Context, dst any) error {
+		defer cleanup()
+		select {
+		case res := <-ch:
+			if res.err != nil {
+				return res.err
 			}
+			if dst != nil && len(res.result) > 0 {
+				if err := json.Unmarshal(res.result, dst); err != nil {
+					return err
+				}
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.done:
+			return errors.New("acp process exited")
 		}
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-s.done:
-		return errors.New("acp process exited")
 	}
+	return wait, nil
+}
+
+func (s *acpSession) call(ctx context.Context, method string, params any, dst any) error {
+	wait, err := s.startCall(method, params)
+	if err != nil {
+		return err
+	}
+	return wait(ctx, dst)
 }
 
 func (s *acpSession) notify(method string, params any) error {
