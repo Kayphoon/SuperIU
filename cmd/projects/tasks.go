@@ -167,18 +167,18 @@ func (w *window) taskPage(project, id string) {
 	}
 
 	w.paneBar(sp16, func() {
-		switch w.kind {
-		case winTaskList, winAllTasks:
+		hasBack := w.kind == winTaskList || w.kind == winAllTasks || (w.kind == winMain && !w.inInbox())
+		if hasBack {
 			w.backButton("任务", "返回任务列表")
-		case winTask:
+		} else if w.kind == winTask {
 			ui.Text(func() string { return w.project().Name }).Style(typeUI, s.TextColor(colorFaint), oneLine)
 		}
-		if w.kind == winMain {
+		if w.kind == winMain && !hasBack {
 			step(icoChevronLeft, "上一条", "上一条任务", -1)
 			step(icoChevronRight, "下一条", "下一条任务", 1)
 		}
 		ui.Spacer()
-		if w.kind == winTaskList || w.kind == winAllTasks {
+		if hasBack {
 			step(icoChevronLeft, "上一条", "上一条任务", -1)
 			step(icoChevronRight, "下一条", "下一条任务", 1)
 		}
@@ -187,7 +187,13 @@ func (w *window) taskPage(project, id string) {
 		}
 		iconBtn(icoDots, "更多", "更多操作", nil).Menu(func(m *ui.Menu) { w.taskMenu(m, project, id) })
 		if w.kind == winMain {
-			iconBtn(icoClose, "关闭任务", "关闭任务", func() { w.pane.Set(pane{}) })
+			iconBtn(icoClose, "关闭任务", "关闭任务", func() {
+				if w.inInbox() {
+					w.pane.Set(pane{})
+				} else {
+					w.closeTaskPane()
+				}
+			})
 		}
 	})
 

@@ -336,9 +336,9 @@ func TestMultiWindowIndependentScrollExpandAndSelection(t *testing.T) {
 	ta.waitText(main, "任务项-29")
 
 	// Open standalone task list window from the project's menu.
-	mustClick(t, main.tt, "切换项目")
+	mustClick(t, main.tt, "更多")
 	if err := main.tt.ChooseMenuItem("在新窗口中打开任务列表"); err != nil {
-		t.Fatalf("切换项目 ChooseMenuItem: %v", err)
+		t.Fatalf("更多 ChooseMenuItem: %v", err)
 	}
 	listWin := ta.waitWindow(winTaskList, "p", "")
 	ta.waitText(listWin, "任务项-29")

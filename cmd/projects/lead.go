@@ -47,7 +47,7 @@ func (w *window) mainView(project string) {
 	lead := ui.NewMemo(func() string { return w.project().PrimaryID })
 	titleBar(sp24, sp16, w.chatAtEdge, func() {
 		w.sidebarButton()
-		ui.Text("主对话").Style(typeUIStrong, s.NoShrink(true))
+		ui.Text(func() string { return w.project().Name }).Style(typeUIStrong, s.NoShrink(true))
 		ui.Text(func() string {
 			p := w.project()
 			if p.PrimaryID == "" {
@@ -64,6 +64,11 @@ func (w *window) mainView(project string) {
 			if id != "" {
 				w.termSwitch(a.talk(project, id), w.terminal(project, id))
 			}
+		})
+		w.taskPaneButton()
+		iconBtn(icoDots, "更多", "更多操作", nil).Menu(func(m *ui.Menu) {
+			m.Item("项目设置").OnClick(func() { w.show(settings, "") })
+			m.Item("在新窗口中打开任务列表").OnClick(func() { a.openTaskListWindow(project) })
 		})
 	})
 	w.banners()
@@ -82,7 +87,7 @@ func (w *window) mainView(project string) {
 func (w *window) sidebarButton() {
 	waits := func() bool {
 		live := w.app.live.Get()
-		return slices.ContainsFunc(w.app.state.Get().Projects, func(p projects.Project) bool { return !p.Archived && projectWaits(p, live) })
+		return slices.ContainsFunc(w.app.state.Get().Projects, func(p projects.Project) bool { return !p.Archived && projectMark(p, live) != "" })
 	}
 	ui.Show(func() bool { return w.widthClass() == widthCompact }, func() {
 		press("侧栏", func() { w.sidebarOpen.Set(!w.sidebarOpen.Peek()) }, hoverWash, s.Width(iconBtnSize), s.Height(iconBtnSize), s.Justify(s.Center), s.NoShrink(true), s.Margin(0, sp6, 0, -sp6)).
@@ -91,6 +96,28 @@ func (w *window) sidebarButton() {
 			ui.Show(waits, func() {
 				ui.Box().Style(s.Position(s.Absolute), s.Top(sp2), s.Right(sp2), s.Width(sp8), s.Height(sp8), s.Radius(radFull), s.Background(colorCallFill), s.BorderWidth(1), s.BorderColor(colorBg))
 			})
+		})
+	})
+}
+
+func (w *window) taskPaneButton() {
+	waits := func() bool {
+		if w.taskPaneOpen.Get() {
+			return false
+		}
+		return projectTasksMark(w.project(), w.app.live.Get()) != ""
+	}
+	press("任务栏", func() {
+		if w.taskPaneOpen.Peek() {
+			w.closeTaskPane()
+		} else {
+			w.openTaskPane()
+		}
+	}, hoverWash, s.Width(iconBtnSize), s.Height(iconBtnSize), s.Justify(s.Center), s.NoShrink(true)).
+		Tooltip("任务栏").KeepFocus().Children(func() {
+		icon(icoSidebarRight, iconSize, colorSoft)
+		ui.Show(waits, func() {
+			ui.Box().Label("有待处理任务").Style(s.Position(s.Absolute), s.Top(sp2), s.Right(sp2), s.Width(sp8), s.Height(sp8), s.Radius(radFull), s.Background(colorCallFill), s.BorderWidth(1), s.BorderColor(colorBg))
 		})
 	})
 }

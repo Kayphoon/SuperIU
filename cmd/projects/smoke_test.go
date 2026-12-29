@@ -103,7 +103,7 @@ func TestSmoke(t *testing.T) {
 	wait("1 / 2")
 	wait("src/login.go")
 	shot("smoke-task")
-	if err := tt.Click("关闭任务"); err != nil {
+	if err := tt.Click("返回任务列表"); err != nil {
 		t.Fatal(err)
 	}
 	wait("待验收")

@@ -161,7 +161,10 @@ func TestEditConflictProjectAndTask(t *testing.T) {
 	waitText(t, tt, "登录限流")
 
 	// 1) Project settings conflict.
-	mustClick(t, tt, "项目设置")
+	mustClick(t, tt, "更多")
+	if err := tt.ChooseMenuItem("项目设置"); err != nil {
+		t.Fatalf("ChooseMenuItem(项目设置): %v", err)
+	}
 	waitText(t, tt, "保存设置")
 	mustClick(t, tt, "项目指令")
 	tt.Type("，新加一条")
@@ -390,8 +393,15 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 
 				if w < mediumAt {
 					mustClick(t, tt, "侧栏")
-					waitText(t, tt, "为移动端与桌面端登录接口补充")
+					waitText(t, tt, "dev · 已连接")
 					saveShot(t, tt, fmt.Sprintf("%d-%s-sidebar", int(w), mode))
+					tt.Key(0, ui.KeyEscape)
+					tt.Advance(250 * time.Millisecond)
+					waitGone(t, tt, "dev · 已连接")
+				}
+				if w < wideAt {
+					mustClick(t, tt, "任务栏")
+					waitText(t, tt, "为移动端与桌面端登录接口补充")
 				}
 				mustClick(t, tt, "为移动端与桌面端登录接口补充按账号和 IP 维度的滑动窗口限流策略")
 				waitText(t, tt, "旧版 /api/v1/login 入口要保留兼容还是直接下线？")

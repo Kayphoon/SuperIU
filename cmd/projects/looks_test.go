@@ -131,7 +131,10 @@ func TestFormsAndFirstWords(t *testing.T) {
 		mustClick(t, tt, "终端")
 		waitText(t, tt, "等待输入")
 		saveShot(t, tt, "form-"+mode+"-terminal")
-		mustClick(t, tt, "项目设置")
+		mustClick(t, tt, "更多")
+		if err := tt.ChooseMenuItem("项目设置"); err != nil {
+			t.Fatal(err)
+		}
 		waitText(t, tt, "保存设置")
 		saveShot(t, tt, "form-"+mode+"-settings")
 		mustClick(t, tt, "取消")

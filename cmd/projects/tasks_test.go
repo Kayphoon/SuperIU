@@ -53,10 +53,10 @@ func TestTaskListScrollPreservedOnOpenAndBack(t *testing.T) {
 		t.Fatalf("failed to scroll to 任务项-10: %+v %v", before, ok)
 	}
 
-	// Open task page in place, then return with button.
+	// Open task page in place, then return to list with button.
 	mustClick(t, tt, "任务项-10")
-	waitText(t, tt, "关闭任务")
-	mustClick(t, tt, "关闭任务")
+	waitText(t, tt, "返回任务列表")
+	mustClick(t, tt, "返回任务列表")
 	waitText(t, tt, "任务项-10")
 	afterBtn, ok := tt.Find("任务项-10")
 	if !ok || afterBtn.Y != before.Y {
@@ -139,17 +139,26 @@ func TestNarrowWindow(t *testing.T) {
 
 	tt := openTestUI(t, s, 1000, 760)
 	waitText(t, tt, "主对话内容")
+	mustClick(t, tt, "任务栏")
+	waitText(t, tt, "登录限流")
 	mustClick(t, tt, "登录限流")
 	waitText(t, tt, "关闭任务")
 	tt.Key(0, ui.KeyEscape)
-	tt.Advance(250 * time.Millisecond)
 	waitGone(t, tt, "关闭任务")
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(250 * time.Millisecond)
+	waitGone(t, tt, "登录限流")
 	waitText(t, tt, "主对话内容")
 
-	// Compact (<820) opens the sidebar from the left and a task over it all.
+	// Compact (<820) opens the sidebar from the left and the task pane over it all.
 	tt.Resize(760, 760)
 	mustClick(t, tt, "侧栏")
-	waitText(t, tt, "保留旧接口？")
+	waitText(t, tt, "dev · 已连接")
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(250 * time.Millisecond)
+	waitGone(t, tt, "dev · 已连接")
+	mustClick(t, tt, "任务栏")
+	waitText(t, tt, "登录限流")
 	mustClick(t, tt, "登录限流")
 	waitText(t, tt, "关闭任务")
 	mustClick(t, tt, "关闭任务")

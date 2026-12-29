@@ -49,14 +49,23 @@ func (w *window) layout() {
 
 func (w *window) mainLayout() {
 	taskWidth := ui.NewSignal[float32](taskPaneW)
-	hasTask := func() bool {
-		return w.app.ready.Get() && !w.page.Get().form() && w.selected.Get() != "" && w.pane.Get().task != ""
+	paneVisible := func() bool {
+		if !w.app.ready.Get() || w.page.Get().form() {
+			return false
+		}
+		if w.page.Get() == allTasks {
+			return w.pane.Get().task != ""
+		}
+		return w.selected.Get() != "" && w.taskPaneOpen.Get()
 	}
-	docked := func() bool { return w.widthClass() == widthWide && hasTask() }
+	docked := func() bool { return w.widthClass() == widthWide && paneVisible() }
 
 	ui.Watch(w.widthClass, func(cur, _ widthClass) {
 		if cur != widthCompact {
 			w.sidebarOpen.Set(false)
+		}
+		if !w.taskPaneSet {
+			w.taskPaneOpen.Set(cur == widthWide)
 		}
 	})
 	side := s.Of(s.Width(sidebarW), s.NoShrink(true), s.Background(colorSide), s.BorderWidth(0, hair, 0, 0), s.BorderColor(colorLine))
@@ -101,9 +110,9 @@ func (w *window) mainLayout() {
 		})
 	})
 
-	// Medium (820..1179): an open task lies over the chat, and the sidebar
+	// Medium (820..1179): the task pane lies over the chat, and the sidebar
 	// stays in reach. Compact: it takes the window.
-	ui.Show(func() bool { return w.widthClass() != widthWide && hasTask() }, func() {
+	ui.Show(func() bool { return w.widthClass() != widthWide && paneVisible() }, func() {
 		ui.Overlay(func() {
 			full := func() bool { return w.widthClass() == widthCompact }
 			when := func(yes, no s.Attr) s.Attr {
@@ -120,7 +129,13 @@ func (w *window) mainLayout() {
 				motion(drawerTransition), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
 			).Children(func() {
 				ui.Show(func() bool { return !full() }, func() {
-					press("回到对话", func() { w.pane.Set(pane{}) }, flex, s.Radius(0)).Style(s.AlignSelf(s.Stretch))
+					press("回到对话", func() {
+						if w.page.Peek() == allTasks {
+							w.pane.Set(pane{})
+						} else {
+							w.closeTaskPane()
+						}
+					}, flex, s.Radius(0)).Style(s.AlignSelf(s.Stretch))
 				})
 				vbox(
 					motion(drawerTransition), s.Enter(s.X(sp36)), s.Exit(s.X(sp36)),
@@ -386,15 +401,19 @@ func (w *window) middle() {
 	})
 }
 
-// tasks is an open task in the main window, or a whole task list window. The
-// list keeps its place while a task is open.
+// tasks is the right task pane in the main window, or a whole task list window.
+// The list keeps its place while a task is open.
 func (w *window) tasks() {
-	// A task that closes stays on the sheet until the sheet is gone.
+	// A closing sheet keeps its last content until the exit animation finishes.
 	shown := ui.NewSignal(w.pane.Peek())
-	ui.Watch(w.pane.Get, func(p, _ pane) {
-		if p.task != "" || w.kind != winMain {
-			shown.Set(p)
+	ui.Watch(func() pane {
+		p := w.pane.Get()
+		if w.kind != winMain || (w.page.Get() != allTasks && w.taskPaneOpen.Get()) || p.task != "" {
+			return p
 		}
+		return shown.Peek()
+	}, func(p, _ pane) {
+		shown.Set(p)
 	})
 	ui.DynamicOn(w.selected.Get, func(project string) {
 		vbox(flex).Children(func() {
@@ -403,6 +422,8 @@ func (w *window) tasks() {
 					switch {
 					case p.task == "" && w.kind == winAllTasks:
 						w.inbox()
+					case p.task == "" && w.kind == winMain:
+						w.taskListPane(project)
 					case p.task == "":
 						w.listWindow(project)
 					case p.output != "":
@@ -418,6 +439,17 @@ func (w *window) tasks() {
 	})
 }
 
+func (w *window) openTaskPane() {
+	w.taskPaneSet = true
+	w.taskPaneOpen.Set(true)
+}
+
+func (w *window) closeTaskPane() {
+	w.taskPaneSet = true
+	w.taskPaneOpen.Set(false)
+	w.pane.Set(pane{})
+}
+
 func (w *window) openTask(id string) {
 	if w.kind == winMain && w.page.Peek() != mainChat {
 		if !w.leave() {
@@ -427,11 +459,14 @@ func (w *window) openTask(id string) {
 	}
 	w.pane.Set(pane{task: id})
 	w.sidebarOpen.Set(false)
+	if w.kind == winMain {
+		w.openTaskPane()
+	}
 }
 
 // back goes up one level within this window: the sidebar drawer closes first,
-// then an output or conversation goes to its task, and a task to the list or
-// the main chat. It never closes a window.
+// then an output or conversation goes to its task, a task to the list, and an
+// overlay task list collapses. It never closes a window.
 func (w *window) back() {
 	if w.kind == winMain && w.sidebarOpen.Peek() {
 		w.sidebarOpen.Set(false)
@@ -444,6 +479,8 @@ func (w *window) back() {
 		w.pane.Set(pane{task: p.task})
 	case p.task != "" && w.kind != winTask:
 		w.pane.Set(pane{})
+	case w.kind == winMain && w.page.Peek() != allTasks && w.taskPaneOpen.Peek() && w.widthClass() != widthWide:
+		w.closeTaskPane()
 	}
 }
 

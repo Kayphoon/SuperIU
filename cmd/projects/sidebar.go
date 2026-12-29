@@ -1,7 +1,7 @@
 package main
 
 import (
-	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,98 +131,180 @@ func listItems(p projects.Project, live map[string]rpc.Live, query string, now t
 
 func (w *window) sidebar(drawer bool) {
 	a := w.app
-	searching := ui.NewSignal(w.search.Peek() != "")
 	titleBar(sp20, sp12, func() bool { return true }, func() {
 		ui.Spacer()
-		ui.Show(a.ready, func() {
-			w.searchButton(searching)
-			iconBtn(icoEdit, "手动新建", "手动新建任务", func() { w.show(editTask, "") }).Disabled(func() bool { return w.project().ID == "" })
-		})
 		if drawer {
 			iconBtn(icoSidebar, "关闭侧栏", "关闭侧栏", func() { w.sidebarOpen.Set(false) })
 		}
 	})
-	vbox(s.Padding(sp6, sp10, 0, sp10), s.Gap(sp10), s.NoShrink(true)).Children(func() {
+	vbox(s.Padding(sp6, sp10, 0, sp10), s.NoShrink(true)).Children(func() {
 		ui.Show(a.ready, w.inboxRow)
-		w.projectTile()
-		ui.Show(func() bool { return a.ready.Get() && w.project().ID != "" }, w.mainRow)
 	})
-	ui.Show(searching, func() { w.searchField(s.Padding(sp10, sp10, 0, sp10)) })
 	ui.Show(a.ready, func() {
-		ui.DynamicOn(w.selected.Get, func(project string) { w.taskList(project, false) })
+		ui.ScrollView().Style(flex).Children(func() {
+			vbox(s.Padding(sp20, sp10, sp12, sp10), s.Gap(sp2)).Children(func() {
+				hbox(s.Height(btnH), s.Padding(0, sp4, 0, sp10)).Children(func() {
+					ui.Text("项目").Style(tx(12, 18, s.Medium, colorFaint), flex)
+					iconBtn(icoPlus, "新增项目", "新增项目", func() { w.show(createProject, "") }).Disabled(a.locked)
+				})
+				w.projectList()
+			})
+		})
 	}, func() { ui.Spacer() })
 	hline()
-	w.otherProjects()
+	w.connectionBar()
 }
 
-// projectTile names the open project and opens the list of all of them.
-func (w *window) projectTile() {
+func (w *window) projectList() {
 	a := w.app
-	name := func() string {
-		if n := w.project().Name; n != "" {
-			return n
+	activeProjects := func() []projects.Project {
+		var out []projects.Project
+		for _, p := range a.state.Get().Projects {
+			if !p.Archived {
+				out = append(out, p)
+			}
 		}
-		return appName
+		return out
 	}
-	press("切换项目", nil, hoverWash, s.Width(s.Fill), s.Height(44), s.Padding(0, sp10), s.Gap(sp10)).Menu(w.projectMenu).Children(func() {
-		hbox(s.Width(26), s.Height(26), s.Radius(rad8), s.Background(colorMainFill), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-			ui.Text(func() string { return string([]rune(strings.ToUpper(name()))[:1]) }).Style(tx(13, 18, s.Medium, colorOnMain))
+	visibleIDs := func() []string {
+		active := activeProjects()
+		if len(active) <= 8 || w.sidebarAll.Get() {
+			out := make([]string, len(active))
+			for i, p := range active {
+				out[i] = p.ID
+			}
+			return out
+		}
+		live := a.live.Get()
+		selected := w.selected.Get()
+		var out []string
+		for i, p := range active {
+			if i < 8 || p.ID == selected || projectMark(p, live) != "" {
+				out = append(out, p.ID)
+			}
+		}
+		return out
+	}
+	archivedIDs := func() []string {
+		var out []string
+		for _, p := range a.state.Get().Projects {
+			if p.Archived {
+				out = append(out, p.ID)
+			}
+		}
+		return out
+	}
+
+	ui.For(visibleIDs, func(id string) string { return id }, func(id string) {
+		w.projectRow(id)
+	})
+	ui.Show(func() bool {
+		return len(visibleIDs()) < len(activeProjects()) || w.sidebarAll.Get()
+	}, func() {
+		label := func() string {
+			if w.sidebarAll.Get() {
+				return "收起"
+			}
+			return "显示全部"
+		}
+		press("显示全部", func() { w.sidebarAll.Set(!w.sidebarAll.Peek()) }, hoverWash, s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).
+			Label(label).Children(func() {
+			ui.Box().Style(s.Width(iconSize), s.Height(iconSize), s.NoShrink(true))
+			ui.Text(label).Style(tx(13, 20, s.Regular, colorSoft), oneLine)
 		})
-		vbox(flex).Children(func() {
-			ui.Text(name).Style(tx(14, 19, s.Medium, colorInk), oneLine)
-			ui.Text(func() string {
-				switch {
-				case a.offline.Get():
-					return "dev · 已断开"
-				case a.ready.Get():
-					return "dev · 已连接"
-				}
-				return "dev · 连接中"
-			}).Style(tx(11, 15, s.Regular, colorSoft), oneLine, s.Dynamic(func() s.Attr {
-				if a.offline.Get() {
-					return s.TextColor(colorBad)
-				}
-				return s.Attr{}
-			}))
+	})
+	ui.Show(func() bool { return len(archivedIDs()) > 0 }, func() {
+		label := func() string { return fmt.Sprintf("已归档 %d", len(archivedIDs())) }
+		press("已归档", func() { w.archivedOpen.Set(!w.archivedOpen.Peek()) }, hoverWash, s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).
+			Label(label).Children(func() {
+			hbox(s.Width(iconSize), s.Height(iconSize), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				turn(w.archivedOpen.Get, 13)
+			})
+			ui.Text(label).Style(tx(13, 20, s.Regular, colorSoft), tabular, oneLine)
 		})
-		icon(icoSelector, 14, colorFaint)
+		ui.Show(w.archivedOpen, func() {
+			ui.For(archivedIDs, func(id string) string { return id }, func(id string) {
+				name := func() string {
+					p, _ := findAny(a.state.Get(), id)
+					return p.Name
+				}
+				press("恢复项目", func() {
+					if w.leave() {
+						w.write("恢复项目", rpc.Request{Op: "archive", Project: id}, func(rpc.Response) { w.selectProject(id) })
+					}
+				}, hoverWash, s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).
+					Label(name).Tooltip("恢复项目").Children(func() {
+					icon(icoFolder, iconSize, colorFaint)
+					ui.Text(name).Style(tx(14, 20, s.Regular, colorSoft), flex, oneLine).TooltipTruncated()
+				})
+			})
+		})
 	})
 }
 
-func (w *window) projectMenu(m *ui.Menu) {
+func (w *window) projectRow(id string) {
 	a := w.app
-	var archived []projects.Project
-	for _, p := range a.state.Peek().Projects {
-		if p.Archived {
-			archived = append(archived, p)
-			continue
-		}
-		title := p.Name
-		if projectWaits(p, a.live.Peek()) {
-			title += " · 需要你"
-		}
-		m.Item(title).Checked(p.ID == w.selected.Peek()).OnClick(func() { w.selectProject(p.ID) })
+	current := func() bool {
+		return w.page.Get() != allTasks && w.page.Get() != createProject && w.selected.Get() == id
 	}
-	m.Separator()
-	if id := w.selected.Peek(); id != "" {
-		m.Item("在新窗口中打开任务列表").OnClick(func() { a.openTaskListWindow(id) })
+	name := func() string {
+		p, _ := find(a.state.Get(), id)
+		return p.Name
 	}
-	m.Item("新增项目…").OnClick(func() { w.show(createProject, "") })
-	if len(archived) > 0 {
-		m.Submenu("恢复已归档的项目", func(m *ui.Menu) {
-			for _, p := range archived {
-				m.Item(p.Name).OnClick(func() {
-					if w.leave() {
-						w.write("恢复项目", rpc.Request{Op: "archive", Project: p.ID}, func(rpc.Response) { w.selectProject(p.ID) })
-					}
-				})
+	press(id, func() { w.selectProject(id) }, picked(current), s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).
+		Label(name).
+		ContextMenu(func(m *ui.Menu) {
+			m.Item("在新窗口中打开任务列表").OnClick(func() { a.openTaskListWindow(id) })
+			m.Item("项目设置").OnClick(func() {
+				if !w.leave() {
+					return
+				}
+				if w.selected.Peek() != id {
+					w.selected.Set(id)
+					w.pane.Set(pane{})
+				}
+				w.show(settings, "")
+			})
+		}).Children(func() {
+		icon(icoFolder, iconSize, colorSoft).Style(s.Dynamic(func() s.Attr {
+			if current() {
+				return s.TextColor(colorInk)
+			}
+			return s.TextColor(colorSoft)
+		}))
+		ui.Text(name).Style(tx(14, 20, s.Regular, colorInk), flex, oneLine).TooltipTruncated()
+		ui.DynamicOn(func() string {
+			p, ok := find(a.state.Get(), id)
+			if !ok {
+				return ""
+			}
+			return projectMark(p, a.live.Get())
+		}, func(m string) {
+			if m != "" {
+				mark(m, markSize, 0)
 			}
 		})
-	}
+	})
 }
 
-func projectWaits(p projects.Project, live map[string]rpc.Live) bool {
-	return live[p.PrimaryID].State == "needs_you" || slices.ContainsFunc(p.Features, func(f projects.Feature) bool { return groupOf(f, live) == "needs" })
+func (w *window) connectionBar() {
+	a := w.app
+	hbox(s.Height(40), s.Padding(0, sp16), s.NoShrink(true)).Children(func() {
+		ui.Text(func() string {
+			switch {
+			case a.offline.Get():
+				return "dev · 已断开"
+			case a.ready.Get():
+				return "dev · 已连接"
+			}
+			return "dev · 连接中"
+		}).Style(typeCaption, oneLine, s.Dynamic(func() s.Attr {
+			if a.offline.Get() {
+				return s.TextColor(colorBad)
+			}
+			return s.TextColor(colorSoft)
+		}))
+	})
 }
 
 // picked washes what is open in this window.
@@ -233,29 +315,6 @@ func picked(on func() bool) s.Attr {
 		}
 		return hoverWash
 	})
-}
-
-func (w *window) mainRow() {
-	lead := func() rpc.Live { return w.app.status(w.project().PrimaryID) }
-	press("回到主对话", func() { w.goMain() }, picked(func() bool { return w.page.Get() == mainChat && w.pane.Get().task == "" }),
-		s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).Children(func() {
-		icon(icoMessage, iconSize, colorInk)
-		ui.Text("主对话").Style(typeUIStrong, flex)
-		ui.DynamicOn(func() string { return threadMark(lead().State) }, func(state string) {
-			if state == "needs" || state == "error" || state == "doing" {
-				mark(state, markSize, .25)
-			}
-		})
-	})
-}
-
-func (w *window) goMain() {
-	if !w.leave() {
-		return
-	}
-	w.page.Set(mainChat)
-	w.pane.Set(pane{})
-	w.sidebarOpen.Set(false)
 }
 
 func (w *window) searchButton(on *ui.Signal[bool]) {
@@ -371,44 +430,20 @@ func (w *window) taskRow(project string, i item, wide bool) {
 	})
 }
 
-// otherProjects keeps the way to the rest short: those that wait for the user
-// come first, and all of them are in the menu above.
-func (w *window) otherProjects() {
+// taskListPane is the project's task list in the main window's right task pane.
+func (w *window) taskListPane(project string) {
 	a := w.app
-	type entry struct {
-		id, name string
-		waits    bool
-	}
-	hbox(s.Height(48), s.Padding(0, sp12, 0, sp12), s.Gap(sp4), s.NoShrink(true)).Children(func() {
-		hbox(flex, s.Overflow(s.Clip)).Children(func() {
-			ui.For(func() []entry {
-				var out []entry
-				live := a.live.Get()
-				for _, p := range a.state.Get().Projects {
-					if !p.Archived && p.ID != w.selected.Get() {
-						out = append(out, entry{p.ID, p.Name, projectWaits(p, live)})
-					}
-				}
-				slices.SortStableFunc(out, func(a, b entry) int {
-					return cmp.Compare(map[bool]int{false: 1}[a.waits], map[bool]int{false: 1}[b.waits])
-				})
-				return out[:min(3, len(out))]
-			}, func(e entry) entry { return e }, func(e entry) {
-				press(e.name, func() { w.selectProject(e.id) }, hoverWash, s.Height(iconBtnSize), s.Padding(0, sp8), s.Gap(sp6), s.MaxWidth(110)).Children(func() {
-					if e.waits {
-						mark("needs", 13, 0)
-					}
-					ui.Text(e.name).Style(typeCaption, oneLine)
-				})
-			})
-		})
-		ui.Show(a.ready, func() {
-			iconBtn(icoPlus, "新增项目", "新增项目", func() { w.show(createProject, "") }).Disabled(a.locked)
-			ui.Show(func() bool { return w.project().ID != "" }, func() {
-				iconBtn(icoSettings, "项目设置", "项目设置", func() { w.show(settings, "") }).Disabled(a.locked)
-			})
-		})
+	searching := ui.NewSignal(w.search.Peek() != "")
+	w.paneBar(sp16, func() {
+		ui.Text("任务").Style(typeUIStrong, oneLine)
+		ui.Spacer()
+		w.searchButton(searching)
+		iconBtn(icoEdit, "手动新建", "手动新建任务", func() { w.show(editTask, "") }).Disabled(func() bool { return w.project().ID == "" })
+		iconBtn(icoWindow, "在新窗口中打开", "在新窗口中打开", func() { a.openTaskListWindow(project) })
+		iconBtn(icoClose, "关闭任务栏", "关闭任务栏", func() { w.closeTaskPane() })
 	})
+	ui.Show(searching, func() { w.searchField(s.Padding(0, sp12, sp4, sp12)) })
+	w.taskList(project, true)
 }
 
 // listWindow is the task list in a window of its own. A task opens in it.

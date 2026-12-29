@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const inboxTitle = "全部任务"
+const inboxTitle = "任务"
 
 // ref names one task across projects.
 type ref struct{ project, task string }
@@ -31,6 +31,65 @@ type inboxItem struct {
 
 var inboxGroups = []struct{ key, title string }{{"yours", "等你批阅"}, {"doing", "进行中"}, {"todo", "待开始"}, {"done", "已完成"}}
 
+var markRank = map[string]int{"": 3, "needs": 0, "error": 1, "review": 2}
+
+func betterMark(best, next string) string {
+	if markRank[next] < markRank[best] {
+		return next
+	}
+	return best
+}
+
+func chatUrgent(p projects.Project, id string, live map[string]rpc.Live) (m, line string, ok bool) {
+	loop := p.Held == "loop" && id == p.PrimaryID
+	if id == "" || !loop && !threadUrgent(live[id]) {
+		return "", "", false
+	}
+	chat := projects.Feature{Threads: []projects.Thread{{ID: id}}}
+	m, line = markOf(chat, live), inboxLine(chat, live)
+	if loop && m != "needs" {
+		m, line = "needs", "连续多次都是线程回报在推动，等你说一句"
+	}
+	return m, line, true
+}
+
+func featureAttentionMark(f projects.Feature, live map[string]rpc.Live) string {
+	if f.Archived {
+		return ""
+	}
+	switch m := markOf(f, live); m {
+	case "needs", "error", "review":
+		return m
+	}
+	return ""
+}
+
+func projectTasksMark(p projects.Project, live map[string]rpc.Live) string {
+	best := ""
+	for _, f := range p.Features {
+		if m := featureAttentionMark(f, live); m != "" {
+			best = betterMark(best, m)
+			if best == "needs" {
+				return best
+			}
+		}
+	}
+	return best
+}
+
+func projectMark(p projects.Project, live map[string]rpc.Live) string {
+	best := ""
+	for _, id := range []string{p.PrimaryID, p.NextID} {
+		if m, _, ok := chatUrgent(p, id, live); ok {
+			best = betterMark(best, m)
+			if best == "needs" {
+				return best
+			}
+		}
+	}
+	return betterMark(best, projectTasksMark(p, live))
+}
+
 // inboxItems lists the tasks of every project by whose turn it is. What waits
 // for the user comes first: questions, then failures, then results to accept.
 func inboxItems(state projects.State, live map[string]rpc.Live, now time.Time, collapsed func(group string) bool) []inboxItem {
@@ -40,38 +99,31 @@ func inboxItems(state projects.State, live map[string]rpc.Live, now time.Time, c
 		at   int64
 	}
 	byGroup := map[string][]entry{}
-	ranks := map[string]int{"needs": 0, "error": 1, "review": 2}
 	add := func(e entry) { byGroup[e.group] = append(byGroup[e.group], e) }
 	for _, p := range state.Projects {
 		if p.Archived {
 			continue
 		}
 		for _, id := range []string{p.PrimaryID, p.NextID} {
-			loop := p.Held == "loop" && id == p.PrimaryID
-			if id == "" || !loop && !threadUrgent(live[id]) {
+			m, line, ok := chatUrgent(p, id, live)
+			if !ok {
 				continue
 			}
-			// A main chat has no stage, only what its thread says.
-			chat := projects.Feature{Threads: []projects.Thread{{ID: id}}}
-			m, line := markOf(chat, live), inboxLine(chat, live)
-			if loop && m != "needs" {
-				m, line = "needs", "连续多次都是线程回报在推动，等你说一句"
-			}
 			since := live[id].Since
-			add(entry{inboxItem{ref: ref{project: p.ID}, id: "chat:" + id, title: "主对话", name: p.Name, mark: m, line: line, time: ago(now, since), group: "yours"}, ranks[m], since})
+			add(entry{inboxItem{ref: ref{project: p.ID}, id: "chat:" + id, title: "主对话", name: p.Name, mark: m, line: line, time: ago(now, since), group: "yours"}, markRank[m], since})
 		}
 		for _, f := range p.Features {
 			if f.Archived {
 				continue
 			}
 			i := inboxItem{ref: ref{p.ID, f.ID}, id: p.ID + "/" + f.ID, title: f.Title, name: p.Name, mark: markOf(f, live), time: ago(now, f.UpdatedAt), group: f.Status, part: partOf(live[lastThread(f).ID])}
-			if g := groupOf(f, live); g == "needs" || g == "review" {
+			if featureAttentionMark(f, live) != "" {
 				i.group = "yours"
 			}
 			if i.group == "yours" || i.mark == "stopped" {
 				i.line = inboxLine(f, live)
 			}
-			add(entry{i, ranks[i.mark], f.UpdatedAt})
+			add(entry{i, markRank[i.mark], f.UpdatedAt})
 		}
 	}
 	var out []inboxItem

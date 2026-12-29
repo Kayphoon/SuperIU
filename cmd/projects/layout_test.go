@@ -43,19 +43,24 @@ func TestThreeTierBreakpoints(t *testing.T) {
 	tt.ClickAt(ui.Point{X: 400, Y: 300})
 	tt.Advance(250 * time.Millisecond)
 	waitGone(t, tt, inPage)
-	waitText(t, tt, "登录限流") // Still in the sidebar.
+	mustClick(t, tt, "任务栏")
+	waitText(t, tt, "登录限流")
+	tt.ClickAt(ui.Point{X: 400, Y: 300})
+	tt.Advance(250 * time.Millisecond)
+	waitGone(t, tt, "登录限流")
 
-	// Compact (<820): the sidebar is a drawer, and a task takes the window.
+	// Compact (<820): the sidebar is a drawer, and the task pane takes the window.
 	tt.Resize(760, 860)
-	if tt.HasText("登录限流") {
+	if tt.HasText("dev · 已连接") {
 		t.Fatal("compact (760) should not keep the sidebar docked")
 	}
 	mustClick(t, tt, "侧栏")
-	waitText(t, tt, "登录限流")
+	waitText(t, tt, "dev · 已连接")
 	tt.ClickAt(ui.Point{X: 500, Y: 300})
 	tt.Advance(250 * time.Millisecond)
-	waitGone(t, tt, "登录限流")
-	mustClick(t, tt, "侧栏")
+	waitGone(t, tt, "dev · 已连接")
+	mustClick(t, tt, "任务栏")
+	waitText(t, tt, "登录限流")
 	mustClick(t, tt, "登录限流")
 	waitText(t, tt, inPage)
 	page, ok = tt.Find(inPage)
@@ -71,16 +76,20 @@ func TestKeepsClearOfWindowButtons(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: topBarH, Left: 72, Bottom: 34, ControlsLeft: 20})
 	waitText(t, tt, "主对话已就绪")
 	if r, ok := tt.Find("搜索"); !ok || r.X < 92 {
-		t.Errorf("sidebar tools under the window buttons: %+v", r)
+		t.Errorf("task pane tools under the window buttons: %+v", r)
 	}
 	tt.Resize(760, 860)
 	if r, ok := tt.Find("侧栏"); !ok || r.X < 72 {
 		t.Errorf("compact 侧栏 under the window buttons: %+v", r)
 	}
-	mustClick(t, tt, "侧栏")
+	mustClick(t, tt, "任务栏")
+	waitText(t, tt, "登录限流")
+	if r, ok := tt.Find("搜索"); !ok || r.X < 92 {
+		t.Errorf("compact task list tools under the window buttons: %+v", r)
+	}
 	mustClick(t, tt, "登录限流")
 	waitText(t, tt, "登录每分钟最多 5 次。")
-	if r, ok := tt.Find("上一条"); !ok || r.X < 72 {
+	if r, ok := tt.Find("返回任务列表"); !ok || r.X < 92 {
 		t.Errorf("task page tools under the window buttons: %+v", r)
 	}
 }
@@ -123,7 +132,9 @@ func TestDrawerOpenClosePreservesChatScrollDraftFocus(t *testing.T) {
 		t.Fatal("composer not focused before opening drawer")
 	}
 
-	// Open a task over the chat, then close it by clicking beside it.
+	// Open the task pane and a task over the chat, then close by clicking beside it.
+	mustClick(t, tt, "任务栏")
+	waitText(t, tt, "登录限流")
 	mustClick(t, tt, "登录限流")
 	waitText(t, tt, "关闭任务")
 	tt.ClickAt(ui.Point{X: 400, Y: 300})
@@ -189,7 +200,9 @@ func TestEscapeOrderAcrossDrawersAndLevels(t *testing.T) {
 	tt := openTestUI(t, s, 1000, 860)
 	waitText(t, tt, "主对话已就绪")
 
-	// Open f1 -> open its diff -> Esc unwinds one level at a time.
+	// Open task pane -> f1 -> its diff -> Esc unwinds one level at a time.
+	mustClick(t, tt, "任务栏")
+	waitText(t, tt, "登录限流")
 	mustClick(t, tt, "登录限流")
 	waitText(t, tt, "src/login.go")
 	mustClick(t, tt, "src/login.go")
@@ -197,17 +210,20 @@ func TestEscapeOrderAcrossDrawersAndLevels(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	waitText(t, tt, "登录每分钟最多 5 次。")
 	tt.Key(0, ui.KeyEscape)
-	tt.Advance(250 * time.Millisecond)
 	waitGone(t, tt, "登录每分钟最多 5 次。")
+	waitText(t, tt, "登录限流")
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(250 * time.Millisecond)
+	waitGone(t, tt, "登录限流")
 	waitText(t, tt, "主对话已就绪")
 
 	// Compact (<820): Esc closes sidebar drawer.
 	tt.Resize(760, 860)
 	mustClick(t, tt, "侧栏")
-	waitText(t, tt, "项目设置")
+	waitText(t, tt, "dev · 已连接")
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(250 * time.Millisecond)
-	waitGone(t, tt, "项目设置")
+	waitGone(t, tt, "dev · 已连接")
 }
 
 func TestTaskGroupsCollapseAndSearchExpand(t *testing.T) {
@@ -372,7 +388,7 @@ func TestTaskListWindowScreenshots(t *testing.T) {
 
 			ta, main := openTestApp(t, s, ui.TesterOptions{Dark: dark})
 			ta.waitText(main, "登录限流")
-			mustClick(t, main.tt, "切换项目")
+			mustClick(t, main.tt, "更多")
 			if err := main.tt.ChooseMenuItem("在新窗口中打开任务列表"); err != nil {
 				t.Fatal(err)
 			}
@@ -388,17 +404,16 @@ func TestTaskListAlignment(t *testing.T) {
 	s := multiWindowFixture(t)
 	tt := openTestUI(t, s, 1360, 860)
 	waitText(t, tt, "登录限流")
-	main, ok1 := tt.Find("回到主对话")
-	head, ok2 := tt.Find("待验收")
-	first, ok3 := tt.Find("登录限流")
-	second, ok4 := tt.Find("首页改版")
-	if !ok1 || !ok2 || !ok3 || !ok4 {
-		t.Fatalf("missing boxes: %v %v %v %v", ok1, ok2, ok3, ok4)
+	head, ok1 := tt.Find("待验收")
+	first, ok2 := tt.Find("登录限流")
+	second, ok3 := tt.Find("首页改版")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("missing boxes: %v %v %v", ok1, ok2, ok3)
 	}
-	// The main chat, the group titles and the tasks share their edges.
-	for name, r := range map[string]ui.Rect{"待验收": head, "登录限流": first, "首页改版": second} {
-		if math.Abs(float64(r.X-main.X)) > .5 || math.Abs(float64(r.W-main.W)) > .5 {
-			t.Errorf("%s box = %+v, want the edges of %+v", name, r, main)
+	// The group titles and the tasks share their edges.
+	for name, r := range map[string]ui.Rect{"登录限流": first, "首页改版": second} {
+		if math.Abs(float64(r.X-head.X)) > .5 || math.Abs(float64(r.W-head.W)) > .5 {
+			t.Errorf("%s box = %+v, want the edges of %+v", name, r, head)
 		}
 	}
 	// Only what waits for the user takes a second line.
