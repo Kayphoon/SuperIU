@@ -357,7 +357,7 @@ func TestACPManagerLifecycle(t *testing.T) {
 	handle, token, err := mgr.Start(Spec{
 		Root:   root,
 		Agent:  "agy-acp",
-		Model:  "gemini-2.5-pro",
+		Model:  "gemini-4-neon",
 		Effort: "high",
 	})
 	if err != nil {
