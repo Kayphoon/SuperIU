@@ -91,7 +91,7 @@ func (w *window) sidebarButton() {
 		live := w.app.live.Get()
 		return slices.ContainsFunc(w.app.state.Get().Projects, func(p projects.Project) bool { return !p.Archived && projectMark(p, live) != "" })
 	}
-	ui.Show(func() bool { return w.widthClass() == widthCompact }, func() {
+	ui.Show(w.sidebarCollapsed, func() {
 		press("侧栏", func() { w.sidebarOpen.Set(!w.sidebarOpen.Peek()) }, hoverWash, s.Width(iconBtnSize), s.Height(iconBtnSize), s.Justify(s.Center), s.NoShrink(true), s.Margin(0, sp6, 0, -sp6)).
 			Tooltip("打开侧栏").KeepFocus().Children(func() {
 			icon(icoSidebar, iconSize, colorSoft)

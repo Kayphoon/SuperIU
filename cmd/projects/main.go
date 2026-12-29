@@ -882,6 +882,8 @@ func explain(err error) string {
 		return "这一项刚在别处改过。"
 	case "project context unavailable":
 		return "当前项目不可编辑上下文。"
+	case "unknown note":
+		return "这条记忆记录已不存在或已被撤回。"
 	case "thread start failed":
 		return "dev 上的执行器启动失败，请检查它有没有装好和登录。"
 	case "worktree failed":

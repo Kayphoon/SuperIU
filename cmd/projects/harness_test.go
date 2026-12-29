@@ -348,6 +348,20 @@ func (s *fakeServer) Call(q rpc.Request) (rpc.Response, error) {
 				return s.snapLocked(), nil
 			}
 		}
+	case "forget":
+		for i := range s.state.Projects {
+			p := &s.state.Projects[i]
+			if p.ID == q.Project {
+				if err := p.Forget(q.Item); err != nil {
+					res := s.snapLocked()
+					res.Error = err.Error()
+					return res, nil
+				}
+				s.version++
+				s.cursor++
+				return s.snapLocked(), nil
+			}
+		}
 	case "addFile":
 		for i := range s.state.Projects {
 			p := &s.state.Projects[i]

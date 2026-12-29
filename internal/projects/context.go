@@ -16,7 +16,9 @@ func (p *Project) contextPath(path string) (string, error) {
 	if p.Home || p.Archived || !filepath.IsAbs(p.Root) || filepath.Clean(p.Root) != p.Root {
 		return "", errors.New("项目目录不可用")
 	}
-	if strings.TrimSpace(path) == "" || !utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 || strings.HasSuffix(path, string(filepath.Separator)) {
+	// Rel and Clean would turn a directory lookup like f/. into a file.
+	_, leaf := filepath.Split(path)
+	if leaf == "" || leaf == "." || strings.TrimSpace(path) == "" || !utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 		return "", errors.New("请输入有效的文件路径")
 	}
 	for part := range strings.SplitSeq(path, string(filepath.Separator)) {

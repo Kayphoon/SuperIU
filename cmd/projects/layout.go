@@ -64,6 +64,26 @@ func (w *window) peekTaskPaneOpen() bool {
 	return w.narrowTaskOpen.Peek()
 }
 
+// contextPaneOpen reports whether the main window's right pane is showing the
+// project's Context tab (never a task detail, Home, or a full-page form).
+func (w *window) contextPaneOpen() bool {
+	if w.kind != winMain || !w.app.ready.Get() || w.page.Get() != mainChat {
+		return false
+	}
+	if w.pane.Get().task != "" || w.rightTab.Get() != tabContext {
+		return false
+	}
+	p := w.project()
+	return p.ID != "" && !p.Home && w.isTaskPaneOpen()
+}
+
+// sidebarCollapsed reports whether the left sidebar gives up its docked column
+// and becomes an on-demand drawer (always on Compact, or on Medium when Context
+// is docked side-by-side so the main chat is never obscured).
+func (w *window) sidebarCollapsed() bool {
+	return w.widthClass() == widthCompact || (w.widthClass() == widthMedium && w.contextPaneOpen())
+}
+
 func (w *window) mainLayout() {
 	taskWidth := ui.NewSignal[float32](taskPaneW)
 	paneVisible := func() bool {
@@ -76,24 +96,31 @@ func (w *window) mainLayout() {
 		p := w.project()
 		return p.ID != "" && !p.Home && w.isTaskPaneOpen()
 	}
-	docked := func() bool { return w.widthClass() == widthWide && paneVisible() }
+	docked := func() bool { return paneVisible() && (w.widthClass() == widthWide || w.contextPaneOpen()) }
+	overlay := func() bool { return paneVisible() && w.widthClass() != widthWide && !w.contextPaneOpen() }
 
+	ui.Watch(w.sidebarCollapsed, func(collapsed, _ bool) {
+		if !collapsed {
+			w.sidebarOpen.Set(false)
+		}
+	})
 	ui.Watch(w.widthClass, func(cur, prev widthClass) {
-		if cur != widthCompact {
+		if !w.sidebarCollapsed() {
 			w.sidebarOpen.Set(false)
 		}
 		hasTask := w.page.Peek() != allTasks && w.pane.Peek().task != ""
+		keepContext := w.page.Peek() == mainChat && w.pane.Peek().task == "" && w.rightTab.Peek() == tabContext
 		switch {
 		case prev == widthWide && cur != widthWide:
-			w.narrowTaskOpen.Set(hasTask)
-		case prev != widthWide && cur == widthWide && hasTask:
+			w.narrowTaskOpen.Set(hasTask || (w.wideTaskOpen.Peek() && keepContext))
+		case prev != widthWide && cur == widthWide && (hasTask || (w.narrowTaskOpen.Peek() && keepContext)):
 			w.wideTaskOpen.Set(true)
 		}
 	})
 	side := s.Of(s.Width(sidebarW), s.NoShrink(true), s.Background(colorSide), s.BorderWidth(0, hair, 0, 0), s.BorderColor(colorLine))
 
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch), s.Background(colorBg)).Children(func() {
-		ui.Show(func() bool { return w.widthClass() != widthCompact }, func() {
+		ui.Show(func() bool { return !w.sidebarCollapsed() }, func() {
 			vbox(side).Children(func() { w.sidebar(false) })
 		})
 		// Keep Split mounted across all three width tiers so w.middle is
@@ -112,13 +139,21 @@ func (w *window) mainLayout() {
 					vbox(flex, sheet, s.Overflow(s.Clip), motion(drawerTransition), s.Enter(s.Opacity(0), s.X(sp16))).Children(w.tasks)
 				})
 			})
-		}).Second().Reset(taskPaneW).Gap(0).Limits(ui.SplitLimits{
-			FirstMin: chatMinW, SecondMin: taskPaneMinW, SecondMax: taskPaneMaxW,
+		}).Second().Reset(taskPaneW).Gap(0).LimitsFunc(func(room float32) ui.SplitLimits {
+			if room >= chatMinW+taskPaneMinW {
+				return ui.SplitLimits{FirstMin: chatMinW, SecondMin: taskPaneMinW, SecondMax: taskPaneMaxW}
+			}
+			half := room / 2
+			secondMin := min(taskPaneMinW, max(float32(320), room*0.44))
+			firstMin := min(chatMinW, max(float32(320), room-secondMin))
+			secondMax := min(taskPaneMaxW, max(secondMin, half))
+			return ui.SplitLimits{FirstMin: firstMin, SecondMin: secondMin, SecondMax: secondMax}
 		}).Label("任务页宽度").Collapsed(func() bool { return !docked() }).Style(flex)
 	})
 
-	// Compact (<820): the sidebar comes from the left.
-	ui.Show(func() bool { return w.widthClass() == widthCompact && w.sidebarOpen.Get() }, func() {
+	// Collapsed sidebar (Compact, or Medium when Context docks side-by-side):
+	// the sidebar opens on demand as a modal drawer from the left.
+	ui.Show(func() bool { return w.sidebarCollapsed() && w.sidebarOpen.Get() }, func() {
 		ui.Overlay(func() {
 			ui.Row().Modal().Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Background(colorScrim),
@@ -134,7 +169,7 @@ func (w *window) mainLayout() {
 
 	// Medium (820..1179): the task pane lies over the chat, and the sidebar
 	// stays in reach. Compact: it takes the window.
-	ui.Show(func() bool { return w.widthClass() != widthWide && paneVisible() }, func() {
+	ui.Show(overlay, func() {
 		ui.Overlay(func() {
 			full := func() bool { return w.widthClass() == widthCompact }
 			when := func(yes, no s.Attr) s.Attr {
@@ -172,7 +207,7 @@ func (w *window) mainLayout() {
 
 // chatAtEdge reports whether the chat starts at the window's left edge, under
 // the window's own buttons.
-func (w *window) chatAtEdge() bool { return w.widthClass() == widthCompact }
+func (w *window) chatAtEdge() bool { return w.sidebarCollapsed() }
 
 func (w *window) connecting() {
 	w.paneBar(sp16, func() {})

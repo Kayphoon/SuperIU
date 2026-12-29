@@ -121,6 +121,9 @@ type Note struct {
 	Thread   string `json:",omitempty"`
 	Old      string `json:",omitempty"`
 	Offset   int    `json:",omitempty"`
+	// KeepLF marks an append that reused the body's final newline.
+	// Legacy notes default to removing the separator on undo.
+	KeepLF bool `json:",omitempty"`
 }
 
 type Feature struct {

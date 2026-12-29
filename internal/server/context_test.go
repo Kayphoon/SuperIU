@@ -117,6 +117,44 @@ func TestContextToolsAndBriefs(t *testing.T) {
 	}
 }
 
+func TestContextForgetWorkerBeforeLead(t *testing.T) {
+	s, f, id := liveServer(t)
+	d := &desk{T: t, s: s, f: f, project: id}
+	d.call(rpc.Request{Op: "updateContext", Memory: "前文"})
+	worker := d.call(rpc.Request{Op: "start", Agent: "codex", Title: "任务", ReadOnly: true}).ID
+	appendNote := func() string {
+		t.Helper()
+		if out := d.lead("pane-codex", rpc.Request{Event: "remember", Text: "附注"}); out.Error != "" {
+			t.Fatal(out.Error)
+		}
+		p := d.state()
+		if len(p.Notes) == 0 || p.Notes[len(p.Notes)-1].Thread != worker || p.Memory != "前文\n- 附注" && p.Memory != "前文修订\n- 附注" {
+			t.Fatal(p)
+		}
+		return p.Notes[len(p.Notes)-1].ID
+	}
+	first := appendNote()
+	d.call(rpc.Request{Op: "forget", Item: first})
+	if p := d.state(); p.PrimaryID != "" || p.Memory != "前文" || len(p.Notes) != 0 {
+		t.Fatal(p)
+	}
+
+	d.call(rpc.Request{Op: "start", Agent: "claude"})
+	if out := d.lead("pane-claude", rpc.Request{Event: "edit_memory", Old: "前文", New: "前文修订\n"}); out.Error != "" {
+		t.Fatal(out.Error)
+	}
+	before := d.state()
+	second := appendNote()
+	d.call(rpc.Request{Op: "forget", Item: second})
+	if p := d.state(); p.Memory != "前文修订\n" || !slices.Equal(p.Notes, before.Notes) || p.Rev != before.Rev+2 {
+		t.Fatalf("after worker undo got %q, notes %+v, rev %d", p.Memory, p.Notes, p.Rev)
+	}
+	d.call(rpc.Request{Op: "forget", Item: before.Notes[0].ID})
+	if p := d.state(); p.Memory != "前文" || len(p.Notes) != 0 {
+		t.Fatal(p)
+	}
+}
+
 func TestContextPermissions(t *testing.T) {
 	d, home := assistantDesk(t)
 	for _, op := range []string{"updateContext", "addFile", "pinFile", "removeFile"} {

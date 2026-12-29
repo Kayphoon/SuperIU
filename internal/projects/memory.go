@@ -66,11 +66,12 @@ func (p *Project) RememberFrom(thread, text string) (Note, error) {
 			return Note{Text: text}, nil
 		}
 	}
-	if p.Memory != "" && !strings.HasSuffix(p.Memory, "\n") {
+	keepLF := strings.HasSuffix(p.Memory, "\n")
+	if p.Memory != "" && !keepLF {
 		p.Memory += "\n"
 	}
 	p.Memory += "- " + text
-	return p.recordNote(Note{Thread: thread, Text: text}), nil
+	return p.recordNote(Note{Thread: thread, Text: text, KeepLF: keepLF}), nil
 }
 
 // EditMemory compares against the current memory inside the write transaction.
@@ -122,7 +123,18 @@ func (p *Project) Forget(id string) error {
 		end = start + len("- ") + len(n.Text)
 		if end < len(p.Memory) {
 			end++
-		} else if start > 0 {
+			// Removing a non-final bullet consumes the following separator.
+			// The adjacent bullet now inherits the original line boundary.
+			if n.KeepLF {
+				next, _, _ := strings.Cut(p.Memory[end:], "\n")
+				for j, other := range p.Notes {
+					if other.Old == "" && next == "- "+other.Text {
+						p.Notes[j].KeepLF = true
+						break
+					}
+				}
+			}
+		} else if start > 0 && !n.KeepLF {
 			start--
 		}
 	} else if start < 0 || start > len(p.Memory) || !strings.HasPrefix(p.Memory[start:], n.Text) {

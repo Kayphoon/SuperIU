@@ -459,15 +459,13 @@ func TestContextPanelEmptyLongPathsScrollingAndSmallWindow(t *testing.T) {
 			for range 30 {
 				tt.Scroll(p, 0, -120)
 			}
-			// Medium overlay window (1000x760).
+			// Medium window (1000x760): Context stays open side-by-side and yields sidebar.
 			tt.Resize(1000, 760)
 			tt.Frame()
-			// On resize from Wide to Medium without an open task, right pane collapses -> open it via 任务栏.
-			mustClick(t, tt, "任务栏")
 			waitText(t, tt, "置顶文件")
 			saveShot(t, tt, "context-medium-1000x760")
 
-			// Compact small window (760x600).
+			// Compact small window (760x600): Context stays open side-by-side with main chat.
 			tt.Resize(760, 600)
 			tt.Frame()
 			waitText(t, tt, "置顶文件")
@@ -483,4 +481,332 @@ func TestContextPanelEmptyLongPathsScrollingAndSmallWindow(t *testing.T) {
 			saveShot(t, tt, "context-compact-760x600")
 		}
 	})
+}
+func rectsOverlap(a, b ui.Rect) bool {
+	return a.X < b.X+b.W-0.5 && b.X < a.X+a.W-0.5 && a.Y < b.Y+b.H-0.5 && b.Y < a.Y+a.H-0.5
+}
+
+func TestContextPanelNeverObscuresChatOrLeaksClicks(t *testing.T) {
+	sizes := []struct {
+		name string
+		w, h float32
+	}{
+		{"1360x860", 1360, 860},
+		{"1180x860", 1180, 860},
+		{"1179x860", 1179, 860},
+		{"1000x760", 1000, 760},
+		{"820x700", 820, 700},
+		{"760x600", 760, 600},
+		{"740x550", 740, 550},
+	}
+
+	for _, sz := range sizes {
+		t.Run(sz.name, func(t *testing.T) {
+			s := contextFixture(t)
+			tt := openTestUI(t, s, sz.w, sz.h)
+			waitText(t, tt, "主对话已就绪，已派发登录限流任务。")
+
+			// Type a chat draft before opening Context.
+			mustClick(t, tt, "消息草稿")
+			tt.Type("聊天未发送草稿")
+			waitText(t, tt, "聊天未发送草稿")
+
+			// Open Context panel.
+			if _, ok := tt.Find("Context"); !ok {
+				mustClick(t, tt, "任务栏")
+				waitText(t, tt, "Context")
+			}
+			mustClick(t, tt, "Context")
+			waitText(t, tt, "项目指令")
+			waitText(t, tt, "置顶文件")
+
+			// Geometric assertions: main chat message, composer, and Context panel must all
+			// remain inside the window and must NEVER overlap each other.
+			chatMsg, okMsg := tt.Find("主对话已就绪，已派发登录限流任务。")
+			composer, okComp := tt.Find("消息输入区")
+			ctxInstr, okInstr := tt.Find("项目指令")
+			ctxPinned, okPin := tt.Find("置顶文件")
+			ctxClose, okClose := tt.Find("收起任务栏")
+			if !okMsg || !okComp || !okInstr || !okPin || !okClose {
+				t.Fatalf("missing elements at %s: msg=%v comp=%v instr=%v pin=%v close=%v texts=%q",
+					sz.name, okMsg, okComp, okInstr, okPin, okClose, tt.Texts())
+			}
+			for name, r := range map[string]ui.Rect{
+				"chatMsg": chatMsg, "composer": composer, "ctxInstr": ctxInstr, "ctxPinned": ctxPinned, "ctxClose": ctxClose,
+			} {
+				if r.W <= 0 || r.H <= 0 || r.X < -0.5 || r.Y < -0.5 || r.X+r.W > sz.w+0.5 || r.Y+r.H > sz.h+0.5 {
+					t.Errorf("%s out of bounds at %s: %+v", name, sz.name, r)
+				}
+			}
+			// Derive Context panel bounding box from its visible controls.
+			ctxBox := ui.Rect{
+				X: ctxInstr.X,
+				Y: ctxClose.Y,
+				W: (ctxClose.X + ctxClose.W) - ctxInstr.X,
+				H: (ctxPinned.Y + ctxPinned.H) - ctxClose.Y,
+			}
+			if rectsOverlap(chatMsg, ctxBox) {
+				t.Fatalf("Context obscured chat message at %s: chat=%+v ctx=%+v", sz.name, chatMsg, ctxBox)
+			}
+			if rectsOverlap(composer, ctxBox) {
+				t.Fatalf("Context obscured chat composer at %s: composer=%+v ctx=%+v", sz.name, composer, ctxBox)
+			}
+			if composer.W < 240 {
+				t.Errorf("composer too narrow at %s: %+v", sz.name, composer)
+			}
+
+			// Clicking actual content inside Context (non-input area) and typing + Enter must NOT
+			// touch the chat draft or trigger chat send.
+			tt.ClickAt(ui.Point{X: ctxPinned.X + ctxPinned.W/2, Y: ctxPinned.Y + ctxPinned.H/2})
+			tt.Type("不应发给聊天")
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			if len(s.callsOf("send")) != 0 {
+				t.Fatalf("clicking Context content triggered chat send at %s: %+v", sz.name, s.callsOf("send"))
+			}
+			if !tt.HasExactText("聊天未发送草稿") {
+				t.Fatalf("chat draft changed after clicking Context at %s: %q", sz.name, tt.Texts())
+			}
+			// Typing inside Context's own TextArea edits Context only, never chat draft.
+			mustClick(t, tt, "项目指令")
+			tt.Type("·指令")
+			tt.Frame()
+			if len(s.callsOf("send")) != 0 {
+				t.Fatalf("typing in Context triggered chat send at %s: %+v", sz.name, s.callsOf("send"))
+			}
+			if !tt.HasExactText("聊天未发送草稿") {
+				t.Fatalf("typing in Context altered chat draft at %s: %q", sz.name, tt.Texts())
+			}
+			// Clicking back to chat composer still works normally.
+			mustClick(t, tt, "消息草稿")
+			tt.Type("!")
+			waitText(t, tt, "聊天未发送草稿!")
+			// Clicking non-input Context area blurs chat composer again so Enter does not send.
+			tt.ClickAt(ui.Point{X: ctxPinned.X + ctxPinned.W/2, Y: ctxPinned.Y + ctxPinned.H/2})
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			if len(s.callsOf("send")) != 0 {
+				t.Fatalf("Enter after blurring to Context triggered send at %s", sz.name)
+			}
+
+			// Below 1180, sidebar yields space and remains accessible via 侧栏 button.
+			if sz.w < wideAt {
+				if _, ok := tt.Find("侧栏"); !ok {
+					t.Fatalf("expected 侧栏 toggle button when sidebar yields at %s", sz.name)
+				}
+				mustClick(t, tt, "侧栏")
+				waitText(t, tt, "dev · 已连接")
+				tt.Key(0, ui.KeyEscape)
+				tt.Advance(250 * time.Millisecond)
+				waitGone(t, tt, "dev · 已连接")
+			}
+
+			// Switching back to Tasks tab preserves original task overlay layout below 1180.
+			mustClick(t, tt, "任务页")
+			waitText(t, tt, "登录限流")
+			if sz.w == 760 {
+				// On compact (760), task list takes the window (original overlay behavior).
+				taskRow, ok := tt.Find("登录限流")
+				if !ok || taskRow.X > 60 {
+					t.Fatalf("compact task tab should preserve full-width overlay: %+v ok=%v", taskRow, ok)
+				}
+			}
+		})
+	}
+
+	// Explicit regression for the reported 760x600 (82, 516) click-through scenario:
+	// with side-by-side Split, Context sits on the right half so (82, 516) is visibly in the
+	// chat column (not under Context), and clicking any point inside Context never leaks to chat.
+	t.Run("760x600-no-click-through-and-resize", func(t *testing.T) {
+		s := contextFixture(t)
+		tt := openTestUI(t, s, 760, 600)
+		waitText(t, tt, "主对话已就绪，已派发登录限流任务。")
+		mustClick(t, tt, "消息草稿")
+		tt.Type("保留这条草稿")
+		mustClick(t, tt, "任务栏")
+		waitText(t, tt, "Context")
+		mustClick(t, tt, "Context")
+		waitText(t, tt, "项目指令")
+
+		composer, okComp := tt.Find("消息输入区")
+		ctxPinned, okPin := tt.Find("置顶文件")
+		if !okComp || !okPin {
+			t.Fatalf("missing composer=%v ctxPinned=%v", okComp, okPin)
+		}
+		if composer.X+composer.W > ctxPinned.X {
+			t.Fatalf("composer overlapped Context at 760x600: composer=%+v ctxPinned=%+v", composer, ctxPinned)
+		}
+		// Explicitly re-focus chat composer while Context is already open side-by-side,
+		// then click non-input areas inside Context and type + Enter -> 0 sends, draft intact.
+		for range 3 {
+			mustClick(t, tt, "消息草稿")
+			tt.ClickAt(ui.Point{X: ctxPinned.X + 8, Y: ctxPinned.Y + ctxPinned.H/2})
+			tt.Type("穿透测试")
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+		}
+		if len(s.callsOf("send")) != 0 {
+			t.Fatalf("Context clicks leaked to chat send: %+v", s.callsOf("send"))
+		}
+		if !tt.HasExactText("保留这条草稿") {
+			t.Fatalf("chat draft corrupted: %q", tt.Texts())
+		}
+
+		// Verify (82, 516) now lands inside the visible chat column (not under Context),
+		// and clicking inside the Context panel region never hits the composer.
+		ctxPanel, okPanel := tt.Find("Context 面板")
+		if !okPanel {
+			t.Fatalf("missing Context 面板 region")
+		}
+		if rectsOverlap(composer, ctxPanel) {
+			t.Fatalf("composer overlaps Context 面板 at 760x600: composer=%+v panel=%+v", composer, ctxPanel)
+		}
+		if 82 >= ctxPanel.X && 82 <= ctxPanel.X+ctxPanel.W && 516 >= ctxPanel.Y && 516 <= ctxPanel.Y+ctxPanel.H {
+			t.Fatalf("point (82, 516) unexpectedly inside Context panel at 760x600: panel=%+v", ctxPanel)
+		}
+		saveShot(t, tt, "context-small-760x600-split")
+
+		// Resize through 760 -> 820 -> 1000 -> 1179 -> 1180 -> 1360 -> 760:
+		// Context stays open, chat draft survives, and no overlap occurs at any step.
+		for _, rw := range []float32{820, 1000, 1179, 1180, 1360, 760} {
+			tt.Resize(rw, 600)
+			tt.Frame()
+			waitText(t, tt, "置顶文件")
+			comp, ok1 := tt.Find("消息输入区")
+			pnl, ok2 := tt.Find("Context 面板")
+			if !ok1 || !ok2 || rectsOverlap(comp, pnl) {
+				t.Fatalf("overlap or missing after resize to %v: comp=%+v(%v) pnl=%+v(%v)", rw, comp, ok1, pnl, ok2)
+			}
+			if !tt.HasExactText("保留这条草稿") {
+				t.Fatalf("chat draft lost after resize to %v", rw)
+			}
+			if rw == 820 || rw == 1179 {
+				saveShot(t, tt, fmt.Sprintf("context-split-%dx600", int(rw)))
+			}
+		}
+	})
+}
+
+func TestContextPanelMemoryNotesAttributionAndUndo(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UnixMilli()
+	mem := "- 统一使用中文错误文案\n- 导出超时 30 秒\n- 登录限流采用滑动窗口，每分钟 5 次"
+	editOld := "导出超时 10 秒"
+	editNew := "导出超时 30 秒"
+	editOffset := strings.Index(mem, editNew)
+
+	// No main chat started yet (PrimaryID == ""), but workers already wrote and edited shared memory.
+	s := newFakeServer(t, projects.State{
+		Active: "p1",
+		Projects: []projects.Project{{
+			ID: "p1", Name: "商店", Root: "/work/shop", Rev: 5,
+			Instructions: "改动前先看记忆记录",
+			Memory:       mem,
+			Notes: []projects.Note{
+				{ID: "n-lead", Text: "统一使用中文错误文案", At: now - 30*60*1000},
+				{ID: "n-edit", Thread: "t2", Old: editOld, Text: editNew, Offset: editOffset, At: now - 10*60*1000},
+				{ID: "n-worker", Thread: "t1", Text: "登录限流采用滑动窗口，每分钟 5 次", At: now - 2*60*1000},
+			},
+			Features: []projects.Feature{
+				{ID: "f1", Title: "登录限流", Status: "doing", UpdatedAt: now, Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex"}}},
+				{ID: "f2", Title: "导出报表", Status: "review", UpdatedAt: now, Threads: []projects.Thread{{ID: "t2", N: 2, Agent: "pi"}}},
+			},
+		}},
+	}, map[string]rpc.Live{
+		"t1": {Thread: "t1", State: "working", Step: "补单测"},
+		"t2": {Thread: "t2", State: "done", Reply: "已调大超时"},
+	})
+
+	tt := openTestUI(t, s, 1360, 860, ui.TesterOptions{Now: time.Unix(1_000_000, 0)})
+	// Main chat has NOT started yet (firstWords screen).
+	waitText(t, tt, "说目标，主对话来拆")
+	mustClick(t, tt, "Context")
+	waitText(t, tt, "记忆记录")
+
+	// Source attribution and append/edit distinction must be visible.
+	waitText(t, tt, "任务「登录限流」· #1")
+	waitText(t, tt, "任务「导出报表」· #2")
+	waitText(t, tt, "主对话")
+	waitText(t, tt, "追加")
+	waitText(t, tt, "更正")
+	waitText(t, tt, editOld)
+	waitText(t, tt, editNew)
+	saveShot(t, tt, "context-light-notes-no-lead")
+
+	// Write an unsaved local draft, then independently undo worker t2's edit note ->
+	// uses Op: forget AND preserves the unsaved draft!
+	mustClick(t, tt, "共享记忆")
+	tt.Type("\n- 本地未保存草稿")
+	waitText(t, tt, "有未保存改动")
+
+	mustClick(t, tt, "撤回 n-edit")
+	waitCond(t, tt, "forget n-edit RPC", func() bool { return len(s.callsOf("forget")) == 1 })
+	if q := s.callsOf("forget")[0]; q.Project != "p1" || q.Item != "n-edit" {
+		t.Fatalf("unexpected forget request: %+v", q)
+	}
+	waitGone(t, tt, "撤回 n-edit")
+	// Unsaved draft MUST survive forget, with explicit conflict/keep-draft banner.
+	if !tt.HasText("本地未保存草稿") {
+		t.Fatalf("forget lost unsaved draft: %q", tt.Texts())
+	}
+	waitText(t, tt, "载入最新")
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
+	saveShot(t, tt, "context-light-notes-undo-draft")
+
+	// Reload latest -> sees reverted memory ("导出超时 10 秒"), worker t1's note still present.
+	mustClick(t, tt, "载入最新")
+	waitText(t, tt, "导出超时 10 秒")
+	if tt.HasText("本地未保存草稿") {
+		t.Fatalf("reload latest did not discard draft: %q", tt.Texts())
+	}
+
+	// Now with clean state, undo worker t1's append note -> cleanly updates editor without conflict.
+	mustClick(t, tt, "撤回 n-worker")
+	waitCond(t, tt, "forget n-worker RPC", func() bool { return len(s.callsOf("forget")) == 2 })
+	if q := s.callsOf("forget")[1]; q.Project != "p1" || q.Item != "n-worker" {
+		t.Fatalf("unexpected second forget request: %+v", q)
+	}
+	waitGone(t, tt, "撤回 n-worker")
+	waitGone(t, tt, "登录限流采用滑动窗口，每分钟 5 次")
+	if tt.HasText("载入最新") {
+		t.Fatalf("clean forget should not raise conflict banner: %q", tt.Texts())
+	}
+	// Narrow window (760x600) with long task title & long memory edit/append content:
+	// attribution truncates cleanly without squeezing or clipping the 撤回 button.
+	longTaskTitle := "跨端多租户认证登录接口滑动窗口限流与全链路审计日志治理专项"
+	longOld := "默认超时时间固定为 10 秒且不允许按租户单独覆盖，超时后直接中断导出任务"
+	longNew := "默认超时时间调整为 30 秒，允许按租户在配置中心覆盖，超时前保留断点续传状态"
+	longMem := "- " + longNew
+	sNarrow := newFakeServer(t, projects.State{
+		Active: "pn",
+		Projects: []projects.Project{{
+			ID: "pn", Name: "大型工程", Root: "/work/narrow", Rev: 2,
+			Instructions: "窄屏核验长来源与长记忆记录",
+			Memory:       longMem,
+			Notes: []projects.Note{
+				{ID: "n-long", Thread: "tl", Old: longOld, Text: longNew, Offset: strings.Index(longMem, longNew), At: now - 5*60*1000},
+			},
+			Features: []projects.Feature{
+				{ID: "fl", Title: longTaskTitle, Status: "doing", UpdatedAt: now, Threads: []projects.Thread{{ID: "tl", N: 12, Agent: "codex"}}},
+			},
+		}},
+	}, map[string]rpc.Live{"tl": {Thread: "tl", State: "working", Step: "跑单测"}})
+
+	ttNarrow := openTestUI(t, sNarrow, 760, 600, ui.TesterOptions{Now: time.Unix(1_000_000, 0)})
+	waitText(t, ttNarrow, "说目标，主对话来拆")
+	mustClick(t, ttNarrow, "任务栏")
+	waitText(t, ttNarrow, "Context")
+	mustClick(t, ttNarrow, "Context")
+	waitText(t, ttNarrow, "记忆记录")
+	waitText(t, ttNarrow, "任务「"+longTaskTitle+"」· #12")
+	undoBtn, okUndo := ttNarrow.Find("撤回 n-long")
+	if !okUndo || undoBtn.W < 32 || undoBtn.X+undoBtn.W > 760.5 {
+		t.Fatalf("narrow window undo button squeezed or clipped: box=%+v ok=%v", undoBtn, okUndo)
+	}
+	compNarrow, okCN := ttNarrow.Find("消息输入区")
+	pnlNarrow, okPN := ttNarrow.Find("Context 面板")
+	if !okCN || !okPN || rectsOverlap(compNarrow, pnlNarrow) {
+		t.Fatalf("narrow window notes overlapped composer: comp=%+v(%v) pnl=%+v(%v)", compNarrow, okCN, pnlNarrow, okPN)
+	}
+	ttNarrow.MoveTo(ui.Point{X: 10, Y: 10})
+	saveShot(t, ttNarrow, "context-light-notes-760x600")
 }

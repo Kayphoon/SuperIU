@@ -119,7 +119,7 @@ func (w *window) neighbour(id string, step int) (next ref) {
 
 // paneBar is the top of a task, an output or a thread's conversation.
 func (w *window) paneBar(left float32, body func()) {
-	atEdge := func() bool { return w.kind != winMain || w.widthClass() == widthCompact }
+	atEdge := func() bool { return w.kind != winMain || (w.widthClass() == widthCompact && !w.contextPaneOpen()) }
 	titleBar(left, sp12, atEdge, body)
 	if w.kind != winMain {
 		w.banners()

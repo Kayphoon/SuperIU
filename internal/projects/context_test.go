@@ -98,6 +98,97 @@ func TestContextFileBoundaries(t *testing.T) {
 	}
 }
 
+func TestContextFileFinalDot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	check(t, err)
+	for _, name := range []string{"f", "other"} {
+		check(t, os.WriteFile(filepath.Join(root, name), nil, 0600))
+	}
+	for _, path := range []string{"f/.", filepath.Join(root, "f") + "/."} {
+		p := Project{Root: root}
+		if err := p.AddFiles([]string{"other", path}, true); err == nil || len(p.Files) != 0 {
+			t.Errorf("batch accepted %q or partially changed files: %v", path, p.Files)
+		}
+		p.Files = nil
+		check(t, p.AddFiles([]string{"./f"}, false))
+		if err := p.PinFile(path, true); err == nil || p.Files[0].Pinned {
+			t.Errorf("pinned %q", path)
+		}
+		if err := p.RemoveFile(path); err == nil || len(p.Files) != 1 {
+			t.Errorf("removed %q", path)
+		}
+	}
+}
+
+func TestContextAppendUndoOrder(t *testing.T) {
+	for _, body := range []string{"", "前文", "前文\n", "前文\n\n", "前文\r\n", "前文\r\n\r\n"} {
+		for _, order := range [][3]int{{2, 1, 0}, {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}} {
+			t.Run(fmt.Sprintf("%q/%v", body, order), func(t *testing.T) {
+				p := Project{Memory: body}
+				var notes [3]Note
+				for i, text := range []string{"甲", "乙", "丙"} {
+					n, err := p.RememberFrom("worker", text)
+					check(t, err)
+					notes[i] = n
+				}
+				for _, i := range order {
+					check(t, p.Forget(notes[i].ID))
+					notes[i] = Note{}
+					want := body
+					for _, n := range notes {
+						if n.ID == "" {
+							continue
+						}
+						if want != "" && !strings.HasSuffix(want, "\n") {
+							want += "\n"
+						}
+						want += "- " + n.Text
+					}
+					if p.Memory != want {
+						t.Fatalf("after removing %d got %q, want %q", i, p.Memory, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestContextAppendUndoRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects.json")
+	s := openStore(t, path)
+	id, err := s.Create("context", t.TempDir())
+	check(t, err)
+	check(t, s.Update(id, 0, "context", "", "前文", ""))
+	check(t, s.Change(id, func(p *Project) error {
+		_, err := p.EditMemory("lead", "前文", "前文修订\r\n")
+		if err != nil {
+			return err
+		}
+		for _, line := range []string{"甲", "乙"} {
+			if _, err := p.RememberFrom("worker", line); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	notes := s.Snapshot().Projects[0].Notes
+	for _, i := range []int{1, 2, 0} {
+		s = openStore(t, path)
+		check(t, s.Change(id, func(p *Project) error { return p.Forget(notes[i].ID) }))
+		if got := s.Snapshot().Projects[0]; i == 2 && (got.Memory != "前文修订\r\n" || len(got.Notes) != 1 || got.Notes[0].ID != notes[0].ID) {
+			t.Fatalf("after restart got %q, notes %+v", got.Memory, got.Notes)
+		}
+	}
+	if got := openStore(t, path).Snapshot().Projects[0]; got.Memory != "前文" || len(got.Notes) != 0 {
+		t.Fatal(got)
+	}
+	legacy := Project{Memory: "原文\n- 旧记录", Notes: []Note{{ID: "legacy", Text: "旧记录"}}}
+	check(t, legacy.Forget("legacy"))
+	if legacy.Memory != "原文" {
+		t.Fatalf("legacy got %q", legacy.Memory)
+	}
+}
+
 func TestContextEditAndUndo(t *testing.T) {
 	p := Project{Memory: "前言 aaa\n值=5，值=6"}
 	before := p
