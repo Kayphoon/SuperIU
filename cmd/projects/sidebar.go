@@ -420,7 +420,7 @@ func (w *window) connectionBar() {
 				}
 				seg.Label("agent 图标").Style(s.Background(colorWash), s.Radius(rad8), s.Padding(sp2), s.BorderWidth(0), s.Shadow(s.BoxShadow{}))
 			})
-		}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: sp6})
+		}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: sp12})
 	})
 }
 

@@ -718,3 +718,81 @@ func TestAgentColorTogglePersistenceAndMultiWindow(t *testing.T) {
 		t.Fatal("UI should still reflect selected color mode on save failure")
 	}
 }
+
+func TestAgentColorIconsHaveDistinctBrandColors(t *testing.T) {
+	renderIcons := func(colorMode bool) (*ui.Tester, map[string]ui.Rect) {
+		tt := ui.NewTesterWith(func() {
+			theme(ui.Current())
+			hbox(s.Width(s.Fill), s.Height(s.Fill), s.Padding(sp24), s.Gap(sp24), s.Align(s.Center), s.Background(colorBg)).Children(func() {
+				for _, ag := range agents {
+					hbox(s.Width(48), s.Height(48)).Label("icon:" + ag).Children(func() {
+						agentIconMode(ag, 48, colorSoft, colorMode)
+					})
+				}
+			})
+		}, 400, 120, ui.TesterOptions{})
+		t.Cleanup(tt.Close)
+		tt.Advance(time.Second)
+		rects := map[string]ui.Rect{}
+		for _, ag := range agents {
+			r, ok := tt.Find("icon:" + ag)
+			if !ok {
+				t.Fatalf("missing icon:%s", ag)
+			}
+			rects[ag] = r
+		}
+		return tt, rects
+	}
+
+	hasPixel := func(tt *ui.Tester, r ui.Rect, match func(r, g, b uint8) bool) bool {
+		img := tt.Image()
+		b := img.Bounds()
+		x0, y0 := max(b.Min.X, int(r.X)), max(b.Min.Y, int(r.Y))
+		x1, y1 := min(b.Max.X, int(r.X+r.W)), min(b.Max.Y, int(r.Y+r.H))
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				cr, cg, cb, _ := img.At(x, y).RGBA()
+				if match(uint8(cr>>8), uint8(cg>>8), uint8(cb>>8)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	// Mono mode must not contain saturated brand colors.
+	monoTT, monoRects := renderIcons(false)
+	for _, ag := range agents {
+		if hasPixel(monoTT, monoRects[ag], func(r, g, b uint8) bool {
+			mx := max(r, max(g, b))
+			mn := min(r, min(g, b))
+			return mx-mn > 40
+		}) {
+			t.Fatalf("mono icon %s unexpectedly contains saturated color", ag)
+		}
+	}
+
+	// Color mode must render each agent's actual brand colors.
+	colorTT, colorRects := renderIcons(true)
+	if !hasPixel(colorTT, colorRects["claude"], func(r, g, b uint8) bool { return r > 195 && g > 100 && g < 145 && b > 70 && b < 110 }) {
+		t.Fatal("claude color icon missing #D97757")
+	}
+	if !hasPixel(colorTT, colorRects["codex"], func(r, g, b uint8) bool { return b > 180 && b > r+30 && b > g+30 }) {
+		t.Fatal("codex color icon missing blue-violet")
+	}
+	for name, pred := range map[string]func(r, g, b uint8) bool{
+		"pi-yellow": func(r, g, b uint8) bool { return r > 210 && g > 170 && b < 120 },
+		"pi-coral":  func(r, g, b uint8) bool { return r > 210 && g > 120 && g < 170 && b > 110 && b < 165 },
+		"pi-blue":   func(r, g, b uint8) bool { return b > 165 && r < 110 && g > 130 },
+	} {
+		if !hasPixel(colorTT, colorRects["pi"], pred) {
+			t.Fatalf("pi color icon missing %s", name)
+		}
+	}
+	if !hasPixel(colorTT, colorRects["agy"], func(r, g, b uint8) bool { return r > 190 && g < 100 && b < 100 }) {
+		t.Fatal("agy color icon missing red")
+	}
+	if !hasPixel(colorTT, colorRects["agy"], func(r, g, b uint8) bool { return b > 180 && r < 110 }) {
+		t.Fatal("agy color icon missing blue")
+	}
+}

@@ -258,14 +258,10 @@ func readAgentColor(configDir string) bool {
 	return false
 }
 
-func (a *app) setAgentColor(color bool, problem *ui.Signal[string]) {
-	a.agentColor.Set(color)
-	p := clientConfigPath(a.configDir)
+func writeClientConfig(dir string, color bool) error {
+	p := clientConfigPath(dir)
 	if p == "" {
-		if problem != nil {
-			problem.Set("设置没存上")
-		}
-		return
+		return errors.New("config dir unavailable")
 	}
 	val := "mono"
 	if color {
@@ -273,54 +269,42 @@ func (a *app) setAgentColor(color bool, problem *ui.Signal[string]) {
 	}
 	data, err := json.Marshal(clientConfig{AgentIcons: val})
 	if err != nil {
-		if problem != nil {
-			problem.Set("设置没存上")
-		}
-		return
+		return err
 	}
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		if problem != nil {
-			problem.Set("设置没存上")
-		}
-		return
+	parent := filepath.Dir(p)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return err
 	}
-	tmp, err := os.CreateTemp(dir, "client.*.json")
+	tmp, err := os.CreateTemp(parent, "client.*.json")
 	if err != nil {
-		if problem != nil {
-			problem.Set("设置没存上")
-		}
-		return
+		return err
 	}
 	tmpPath := tmp.Name()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
-		if problem != nil {
-			problem.Set("设置没存上")
-		}
-		return
+		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
-		if problem != nil {
-			problem.Set("设置没存上")
-		}
-		return
+		return err
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		if problem != nil {
-			problem.Set("设置没存上")
-		}
-		return
+		return err
 	}
 	if err := os.Rename(tmpPath, p); err != nil {
 		_ = os.Remove(tmpPath)
-		if problem != nil {
-			problem.Set("设置没存上")
-		}
+		return err
+	}
+	return nil
+}
+
+func (a *app) setAgentColor(color bool, problem *ui.Signal[string]) {
+	a.agentColor.Set(color)
+	if err := writeClientConfig(a.configDir, color); err != nil && problem != nil {
+		problem.Set("设置没存上")
 	}
 }
 

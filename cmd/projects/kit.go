@@ -110,11 +110,11 @@ func agentIconMode(agent string, size float32, c s.Color, colorMode bool) {
 	if colorMode {
 		switch agent {
 		case "claude":
-			ui.Icon(icoAgentClaudeColor).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+			ui.Image(icoAgentClaudeColor).Fit(ui.Contain).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 		case "codex":
-			ui.Icon(icoAgentCodexColor).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+			ui.Image(icoAgentCodexColor).Fit(ui.Contain).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 		case "pi":
-			ui.Icon(icoAgentPiColor).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+			ui.Image(icoAgentPiColor).Fit(ui.Contain).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 		case "agy":
 			ui.Image(bmpAgentAgyColor).Fit(ui.Contain).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 		default:
