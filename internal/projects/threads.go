@@ -48,11 +48,14 @@ type NewThread struct {
 // AddThread records a thread before its program runs, so that nothing is lost
 // if superiud stops in between. A repeated Request returns the first thread.
 func (s *Store) AddThread(projectID string, n NewThread) (t Thread, existed bool, err error) {
-	n.Title = strings.TrimSpace(n.Title)
 	err = s.Change(projectID, func(p *Project) error {
 		if p.Archived {
 			return errors.New("project archived")
 		}
+		if p.Home && (n.Feature != "" || n.Title != "") {
+			return errors.New("assistant cannot have tasks")
+		}
+		n.Title = strings.TrimSpace(n.Title)
 		if n.Thread.Request != "" {
 			p.EachThread(func(old *Thread) {
 				if old.Request == n.Thread.Request {
@@ -137,7 +140,7 @@ func (p *Project) Report(id string) *Report {
 }
 
 // SetLead makes a thread the main chat. Messages that wait for the old one,
-// reports among them, go on to the new one.
+// reports and requests from the assistant, go on to the new one.
 func (p *Project) SetLead(id string, soft bool) error {
 	if _, ok := p.Thread(id); !ok || p.Archived {
 		return errors.New("unknown thread in active project")
@@ -152,7 +155,7 @@ func (p *Project) SetLead(id string, soft bool) error {
 		}
 		t.Busy, t.Said = false, nil // What it did as a main chat is no result.
 		t.Queue = slices.DeleteFunc(t.Queue, func(m Outgoing) bool {
-			if m.State != "queued" || p.Report(m.ID) == nil {
+			if m.State != "queued" || p.Report(m.ID) == nil && p.Ask(m.ID) == nil {
 				return false
 			}
 			moved = append(moved, m)

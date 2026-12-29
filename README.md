@@ -31,6 +31,10 @@ superiud lead stop 1
 superiud lead remember "登录限流按账号统计"
 ```
 
+在「SuperIU 助手」的终端里，用 `superiud lead projects` 看项目一览，`superiud lead status` 看未完成任务，附上项目名可看该项目的完整状态。用 `superiud lead tell "项目名" "目标、范围和完成标准"` 转交给项目主对话，长说明同样支持 `--file -`。项目还没有主对话时默认启动 claude，只有这时可指定 `--agent`、`--model` 和 `--effort`。项目忙完后，最后一条回复会自动送回助手。
+
+助手用 `superiud lead read "项目名" --limit 20` 看主对话，用 `superiud lead read "项目名#3"` 看第 3 号线程。`superiud lead stop "项目名"` 会全部停止，需用户点「继续」。`superiud lead remember "一句话"` 记进助手自己的记忆。
+
 只读线程使用项目目录。写代码的线程从项目当前提交建立独立 worktree，默认放在 `~/.local/share/superiu-next/worktrees/<项目名短名>-<项目 ID 前六位>/<线程编号>`，分支为 `superiu/<编号>-<标题短名>`。同名时追加数字。未提交的文件和本地依赖不会跟过去。没有可用的 Git 提交时，写代码的派工会报错。归档保留会话和工作目录，不自动合并或推送。
 
 线程停下后，服务等 8 秒收集其他结果。每有新结果就重新计时，主对话空闲时一起送达。有明确结果的任务可以进入待验收，没有依据时不推断完成。连续送出 10 份回报且用户没有在主对话说话，下一份会暂停，用户在主对话发言或点继续后再送。

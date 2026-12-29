@@ -58,12 +58,114 @@ func (s *Server) advance(state projects.State, all map[string]news, now int64) {
 		// Look at a copy first. Most of the time nothing has to be written.
 		if !step(&state.Projects[i], all, now) {
 			s.flush(state.Projects[i], all, now)
+			s.reportHome(state.Projects[i], all)
 			continue
 		}
 		s.store.Change(state.Projects[i].ID, func(p *projects.Project) error {
 			step(p, all, now)
 			return nil
 		})
+		s.live.bump()
+		s.live.poke()
+	}
+}
+
+// A bare idle prompt is not a reply. BusyAt also moves when a worker
+// report is delivered, so the lead must finish its summary before we report.
+func (s *Server) projectResult(p *projects.Project, all map[string]news) (projects.Result, bool) {
+	var result projects.Result
+	if p.Home || p.Archived || p.Held != "" || p.NextID != "" || len(p.Asks) == 0 {
+		return result, false
+	}
+	var pending bool
+	var latest int64
+	for _, a := range p.Asks {
+		if !a.Done {
+			pending = true
+			latest = max(latest, a.At)
+		}
+	}
+	lead, ok := p.Thread(p.PrimaryID)
+	if !pending || !ok {
+		return result, false
+	}
+	n := all[lead.ID]
+	result = projects.Result{Project: p.ID, Thread: lead.ID, Title: p.Name, State: n.state}
+	// An exited lead cannot drain its queue or collect any more reports.
+	if n.state == "ended" || n.state == "error" && len(lead.Queue) == 0 && n.over(&lead) && n.turnEnd >= latest {
+		return result, true
+	}
+	if !resting(n.state) || n.interrupted || lead.StoppedAt != 0 || len(lead.Queue) != 0 ||
+		!n.over(&lead) || n.turnEnd < latest {
+		return result, false
+	}
+	for _, r := range p.Reports {
+		if !r.Sent {
+			return result, false
+		}
+	}
+	// A launch interrupted by a daemon restart leaves an empty pane.
+	// Only a launch still in progress can produce a new terminal.
+	waiting := func(t projects.Thread, worker bool) bool {
+		if t.ID == lead.ID {
+			return false
+		}
+		if t.Pane == "" {
+			return s.live.isStarting(t.ID)
+		}
+		// StoppedAt persists after an interruption. Wait for the
+		// lead to finish a later turn before reporting the result.
+		if worker && (t.Busy || t.StoppedAt >= n.turnEnd) {
+			return true
+		}
+		return active(all[t.ID].state) || len(t.Queue) != 0
+	}
+	for _, f := range p.Features {
+		if f.Archived {
+			continue
+		}
+		for _, t := range f.Threads {
+			if waiting(t, true) {
+				return result, false
+			}
+		}
+	}
+	for _, t := range p.ProjectThreads {
+		if waiting(t, false) {
+			return result, false
+		}
+	}
+	result.State, result.Text = "done", n.reply
+	return result, true
+}
+
+func (s *Server) reportHome(p projects.Project, all map[string]news) {
+	if _, ok := s.projectResult(&p, all); !ok {
+		return
+	}
+	lead, _ := p.Thread(p.PrimaryID)
+	err := s.store.ChangeWithHome(p.ID, func(current, home *projects.Project) error {
+		// A send, switch or revival may have raced this observation.
+		t, ok := current.Thread(current.PrimaryID)
+		if !ok || t.ID != lead.ID || t.Pane != lead.Pane || t.BusyAt != lead.BusyAt || !slices.Equal(current.Asks, p.Asks) {
+			return nil
+		}
+		result, ok := s.projectResult(current, all)
+		if !ok {
+			return nil
+		}
+		home.AddResult(result)
+		for i := range current.Asks {
+			current.Asks[i].Done = true
+		}
+		if result.State != "done" {
+			return current.ChangeThread(t.ID, func(t *projects.Thread) {
+				t.Queue = slices.DeleteFunc(t.Queue, func(m projects.Outgoing) bool { return m.State == "queued" && current.Ask(m.ID) != nil })
+			})
+		}
+		return nil
+	})
+	if err == nil {
 		s.live.bump()
 		s.live.poke()
 	}
@@ -161,11 +263,11 @@ func (s *Server) flush(p projects.Project, all map[string]news, now int64) {
 	if !ok || !resting(all[lead.ID].state) || len(lead.Queue) > 0 {
 		return
 	}
-	id := p.Reports[n-1].ID
+	id, count := p.Reports[n-1].ID, len(p.Reports[n-1].Items)
 	text, brief := s.attach(p, lead, reportText(p.Reports[n-1]))
 	s.store.Change(p.ID, func(p *projects.Project) error {
 		n := len(p.Reports)
-		if n == 0 || p.Reports[n-1].ID != id || p.Reports[n-1].Sent || p.PrimaryID != lead.ID || p.Held != "" || p.NextID != "" {
+		if n == 0 || p.Reports[n-1].ID != id || len(p.Reports[n-1].Items) != count || p.Reports[n-1].Sent || p.PrimaryID != lead.ID || p.Held != "" || p.NextID != "" {
 			return nil
 		}
 		if p.Loops >= maxLoops {

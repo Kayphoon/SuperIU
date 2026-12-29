@@ -33,7 +33,7 @@ func (state *State) checkName(id, name string) error {
 		return errors.New("project name required")
 	}
 	for _, p := range state.Projects {
-		if p.ID != id && strings.EqualFold(p.Name, name) {
+		if !p.Home && p.ID != id && strings.EqualFold(p.Name, name) {
 			return errors.New("duplicate project name")
 		}
 	}
@@ -82,6 +82,9 @@ func (s *Store) Select(id string) error {
 		if err != nil {
 			return err
 		}
+		if p.Home {
+			return errors.New("cannot select assistant as active project")
+		}
 		if p.Archived {
 			return errors.New("cannot select archived project")
 		}
@@ -103,7 +106,9 @@ func (s *Store) Update(id string, rev int64, name, instructions, memory, dispatc
 		if p.Rev != rev {
 			return ErrConflict
 		}
-		if err := state.checkName(id, name); err != nil {
+		if p.Home {
+			name = p.Name
+		} else if err := state.checkName(id, name); err != nil {
 			return err
 		}
 		if strings.TrimSpace(dispatch) == strings.TrimSpace(DefaultDispatch) {
@@ -123,19 +128,50 @@ func (s *Store) Archive(id string, archived bool) error {
 		if err != nil {
 			return err
 		}
+		if p.Home {
+			return errors.New("cannot archive assistant")
+		}
 		p.Archived = archived
 		if !archived {
 			state.Active = id
+			return nil
 		}
-		if archived && state.Active == id {
-			state.Active = ""
-			for _, other := range state.Projects {
-				if !other.Archived {
-					state.Active = other.ID
-					break
-				}
+		p.Pinned = false
+		if len(p.Asks) > 0 {
+			for i := range p.Asks {
+				p.Asks[i].Done = true
 			}
+			// A queued request must not start work when the project is restored.
+			p.EachThread(func(t *Thread) {
+				t.Queue = slices.DeleteFunc(t.Queue, func(m Outgoing) bool {
+					return m.State == "queued" && p.Ask(m.ID) != nil
+				})
+			})
 		}
+		if state.Active == id {
+			state.selectFirst()
+		}
+		return nil
+	})
+}
+
+func (state *State) selectFirst() {
+	state.Active = ""
+	for _, p := range state.Projects {
+		if !p.Archived && !p.Home {
+			state.Active = p.ID
+			return
+		}
+	}
+}
+
+// Pin changes only the sidebar preference, leaving open forms valid.
+func (s *Store) Pin(id string, pinned bool) error {
+	return s.Change(id, func(p *Project) error {
+		if p.Home || p.Archived {
+			return errors.New("cannot pin assistant or archived project")
+		}
+		p.Pinned = pinned
 		return nil
 	})
 }
@@ -159,6 +195,9 @@ func (s *Store) AddFeature(projectID, title, notes, request string) (string, err
 		p, err := state.project(projectID)
 		if err != nil {
 			return err
+		}
+		if p.Home {
+			return errors.New("assistant cannot have tasks")
 		}
 		for _, f := range p.Features {
 			if request != "" && f.Request == request {
@@ -210,6 +249,9 @@ func (s *Store) SetStatus(projectID, featureID, status string) error {
 		return errors.New("invalid feature status")
 	}
 	return s.Change(projectID, func(p *Project) error {
+		if p.Home {
+			return errors.New("assistant cannot have tasks")
+		}
 		f, err := p.feature(featureID)
 		if err == nil {
 			f.Status, f.UpdatedAt = status, time.Now().UnixMilli()

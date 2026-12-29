@@ -14,13 +14,25 @@ import (
 )
 
 const leadUsage = `用法（只能在 SuperIU 主对话的终端里用）：
+项目主对话
   superiud lead start --agent codex|agy|claude|pi [--model M] [--effort low|medium|high|xhigh|max] [--read-only] "标题" "说明"
   superiud lead start ... "标题" --file -      说明从标准输入读
   superiud lead send 编号 "话"                 长的话用 --file -
   superiud lead status
   superiud lead read 编号|main [--limit 20]
   superiud lead stop 编号
-  superiud lead remember "一句话"`
+  superiud lead remember "一句话"
+
+SuperIU 助手
+  superiud lead projects
+  superiud lead status ["项目名"]
+  superiud lead tell "项目名" "话"              长的话用 --file -
+  superiud lead tell "项目名" --file - [--agent A] [--model M] [--effort E]
+  superiud lead read "项目名" [--limit 20]
+  superiud lead read "项目名#3" [--limit 20]
+  superiud lead stop "项目名"                   全部停止，由用户点继续
+  superiud lead remember "一句话"
+tell 只在新建主对话时可指定 agent、model 和 effort，默认用 claude。`
 
 // parseLead turns a command line into a request. Anything unknown is an error,
 // because a typo must not start work with other settings.
@@ -32,6 +44,7 @@ func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
 	q := rpc.Request{Op: "lead", Event: args[0]}
 	allowed := map[string]string{
 		"start": "--agent --model --effort --read-only --file", "send": "--file", "status": "", "read": "--limit", "stop": "", "remember": "",
+		"projects": "", "tell": "--agent --model --effort --file",
 	}
 	flags, ok := allowed[q.Event]
 	if !ok {
@@ -62,6 +75,9 @@ func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
 			}
 			value = args[i]
 		}
+		if strings.TrimSpace(value) == "" {
+			return usage(name + " 后面缺内容")
+		}
 		switch name {
 		case "--agent":
 			q.Agent = value
@@ -91,7 +107,10 @@ func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
 			q.Text, fromFile = strings.TrimSuffix(string(b), "\n"), true
 		}
 	}
-	need := map[string]int{"start": 2, "send": 2, "status": 0, "read": 1, "stop": 1, "remember": 1}[q.Event]
+	need := map[string]int{"start": 2, "send": 2, "status": 0, "read": 1, "stop": 1, "remember": 1, "projects": 0, "tell": 2}[q.Event]
+	if q.Event == "status" && len(words) > 0 {
+		need = 1
+	}
 	if fromFile {
 		need--
 	}
@@ -104,11 +123,22 @@ func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
 		if q.Agent == "" {
 			return usage("缺少 --agent")
 		}
-	case "send", "read", "stop":
+	case "status":
+		if len(words) == 0 {
+			return q, nil
+		}
+		fallthrough
+	case "send", "read", "stop", "tell":
 		q.Item = words[0]
+		if strings.TrimSpace(q.Item) == "" {
+			return usage("缺少项目名或线程编号")
+		}
 	}
 	if q.Event == "remember" || need == 2 {
 		q.Text = words[len(words)-1]
+	}
+	if q.Event == "tell" && strings.TrimSpace(q.Text) == "" {
+		return usage("缺少要转交的话")
 	}
 	return q, nil
 }

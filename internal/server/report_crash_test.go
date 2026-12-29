@@ -173,3 +173,60 @@ func TestReportCrash(t *testing.T) {
 		})
 	}
 }
+
+// A crash after hc accepted the relay but before the acknowledgement
+// reached disk must neither lose the Ask nor type the relay a second time.
+func TestTellCrash(t *testing.T) {
+	q := rpc.Request{Op: "lead", Terminal: "t-pane-codex", Event: "tell", Item: "p", RequestID: "relay-request", Text: "请查入口"}
+	if dir := os.Getenv("SUPERIU_TEST_TELL_DIR"); dir != "" {
+		s := reportServer(t, dir, func(stage string) {
+			if stage == "after-send" {
+				syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			}
+		})
+		id, err := s.store.Create("p", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.store.EnsureHome(); err != nil {
+			t.Fatal(err)
+		}
+		home, _ := s.store.Snapshot().Home()
+		s.startForTest(t, home.ID, "codex", "")
+		s.startForTest(t, id, "claude", "")
+		s.sweep()
+		if out := s.once(q); out.Error != "" {
+			t.Fatal(out.Error)
+		}
+		s.sweep()
+		s.Wait()
+		t.Fatal("relay was never sent")
+	}
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTellCrash$")
+	cmd.Env = append(os.Environ(), "SUPERIU_TEST_TELL_DIR="+dir)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("expected SIGKILL, got %v\n%s", err, out)
+	}
+	s := reportServer(t, dir, func(string) {})
+	s.recoverQueues()
+	q.Retry = true
+	if got := s.once(q); got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	for range 3 {
+		s.sweep()
+		s.Wait()
+	}
+	p := s.store.Snapshot().Projects[0]
+	queue := s.thread(p.PrimaryID).Queue
+	if len(p.Asks) != 1 || p.Asks[0].ID != q.RequestID || p.Asks[0].Done || len(queue) != 1 || queue[0].ID != q.RequestID || queue[0].State != "uncertain" {
+		t.Fatal(p, queue)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "terminal"))
+	if err != nil || strings.Count(string(b), relayText(p.Asks[0])) != 1 || strings.Count(string(b), "pane-claude:") != 1 {
+		t.Fatal(err, string(b))
+	}
+}

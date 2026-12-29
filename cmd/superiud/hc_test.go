@@ -39,6 +39,12 @@ for line in sys.stdin:
     if line == 'check':
         r = subprocess.run([home / '.local/bin/superiud', 'lead', 'status'], capture_output=True)
         print('STATUS', r.returncode, (r.stdout + r.stderr).decode(), flush=True)
+    if line == 'relay':
+        state('working')
+        r = subprocess.run([home / '.local/bin/superiud', 'lead', 'tell', 'p', '--agent', 'codex', '--file', '-'], input=b'begin\n', capture_output=True)
+        if r.returncode:
+            print('tell failed:', r.stderr.decode(), file=sys.stderr)
+        state('idle')
     if line.startswith('dispatch'):
         state('working')
         r = subprocess.run([home / '.local/bin/superiud', 'lead', 'start', '--agent', 'codex', '做一件事', '--file', '-'], input=(home / 'task').read_bytes(), capture_output=True)
@@ -223,14 +229,57 @@ func (h *hcTest) wait(what string, ok func(projects.Project, map[string]rpc.Live
 	var out rpc.Response
 	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(300 * time.Millisecond) {
 		out = call(rpc.Request{Op: "snapshot"})
-		if ok(out.State.Projects[0], out.Live) {
-			return out.State.Projects[0]
+		p := activeProject(t, out.State)
+		if ok(p, out.Live) {
+			return p
 		}
 	}
-	p := out.State.Projects[0]
+	p := activeProject(t, out.State)
 	screen := call(rpc.Request{Op: "screen", Project: p.ID, Thread: p.PrimaryID})
 	t.Fatalf("no %s\n%+v\n%+v\n%s", what, p, out.Live, screen.Text)
 	return p
+}
+
+func TestHCAssistant(t *testing.T) {
+	h := newHCTest(t)
+	created := h.call(rpc.Request{Op: "create", Name: "p", Root: h.root})
+	if created.Error != "" {
+		t.Fatal(created.Error)
+	}
+	home, ok := created.State.Home()
+	if !ok {
+		t.Fatal("assistant missing")
+	}
+	start := h.call(rpc.Request{Op: "start", Project: home.ID, Agent: "claude", Text: "relay"})
+	if start.Error != "" {
+		t.Fatal(start.Error)
+	}
+	reply := "finished in " + h.root
+	p := h.wait("project reply in assistant terminal", func(p projects.Project, live map[string]rpc.Live) bool {
+		b, _ := os.ReadFile(filepath.Join(h.tmp, "claude.input"))
+		return len(p.Asks) == 1 && p.Asks[0].Done && strings.Contains(string(b), reply) && len(live[start.ID].Queue) == 0
+	})
+	if p.ID != created.ID || p.Asks[0].Text != "begin" || len(p.ProjectThreads) != 1 || !p.ProjectThreads[0].Led || p.PrimaryID != p.ProjectThreads[0].ID {
+		t.Fatal(p)
+	}
+	projectInput, err := os.ReadFile(filepath.Join(h.tmp, "codex.input"))
+	if err != nil || !strings.HasPrefix(string(projectInput), "[SuperIU 转交 "+p.Asks[0].ID+"]\n") ||
+		!strings.Contains(string(projectInput), "\n\nbegin\n\n[SuperIU 说明 ") || strings.Count(string(projectInput), "[SuperIU 转交 "+p.Asks[0].ID+"]") != 1 {
+		t.Fatal(err, string(projectInput))
+	}
+	home, ok = h.call(rpc.Request{Op: "snapshot"}).State.Home()
+	if !ok || len(home.Reports) != 1 || !home.Reports[0].Sent || len(home.Reports[0].Items) != 1 {
+		t.Fatal(home)
+	}
+	result := home.Reports[0].Items[0]
+	if result.Project != p.ID || result.Title != p.Name || result.Thread != p.PrimaryID || result.N != 0 || result.State != "done" {
+		t.Fatal(result)
+	}
+	input, err := os.ReadFile(filepath.Join(h.tmp, "claude.input"))
+	if err != nil || !strings.HasPrefix(string(input), "relay\n\n[SuperIU 说明 ") || !strings.Contains(string(input), "lead tell") ||
+		strings.Count(string(input), "[SuperIU 回报 "+home.Reports[0].ID+"]") != 1 || !strings.Contains(string(input), "项目「p」做完了") || strings.Count(string(input), reply) != 1 {
+		t.Fatal(err, string(input))
+	}
 }
 
 func TestHCLead(t *testing.T) {
@@ -271,7 +320,7 @@ func TestHCLead(t *testing.T) {
 	h.up()
 	time.Sleep(12 * time.Second)
 	screen = call(rpc.Request{Op: "screen", Project: project, Thread: p.PrimaryID}).Text
-	p = call(rpc.Request{Op: "snapshot"}).State.Projects[0]
+	p = activeProject(t, call(rpc.Request{Op: "snapshot"}).State)
 	if strings.Count(screen, "SuperIU 回报") != before || len(p.Reports) != 1 {
 		t.Fatal("reported again after a restart", screen)
 	}
@@ -293,7 +342,7 @@ func TestHCLead(t *testing.T) {
 
 func TestHCRevive(t *testing.T) {
 	h := newHCTest(t)
-	p := h.call(rpc.Request{Op: "create", Name: "p", Root: h.root}).State.Projects[0]
+	p := activeProject(t, h.call(rpc.Request{Op: "create", Name: "p", Root: h.root}).State)
 	call := func(q rpc.Request) rpc.Response {
 		t.Helper()
 		q.Project = p.ID

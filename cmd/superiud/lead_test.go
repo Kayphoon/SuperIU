@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Kayphoon/SuperIU/internal/harness"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
+	"github.com/Kayphoon/SuperIU/internal/server"
 )
 
 func TestParseLead(t *testing.T) {
@@ -33,10 +36,69 @@ func TestParseLead(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"done", "3"}, {"answer", "3", "1"}, {"start", "--agent", "codex", "标题"}, {"start", "标题", "说明"}, {"start", "--agent"},
 		{"start", "--agent", "codex", "--yolo", "标题", "说明"}, {"start", "--agent", "codex", "没加 引号", "的", "标题"},
-		{"status", "x"}, {"read", "3", "--limit", "0"}, {"send", "3", "--file", "/etc/passwd"}, {"remember"},
+		{"status", "x", "y"}, {"read", "3", "--limit", "0"}, {"send", "3", "--file", "/etc/passwd"}, {"remember"},
+		{"projects", "x"}, {"projects", "--limit", "3"}, {"status", ""}, {"status", "--file", "-"},
+		{"tell"}, {"tell", "p"}, {"tell", "p", "a", "b"}, {"tell", "", "a"}, {"tell", "p", " "},
+		{"tell", "p", "--file", "path"}, {"tell", "p", "--file", "-"}, {"tell", "p", "a", "--file", "-"},
+		{"tell", "p", "a", "--read-only"}, {"tell", "p", "a", "--agent="}, {"tell", "p", "a", "--model"},
+		{"read", "p#3", "--limit", "x"}, {"stop", "p", "3"}, {"remember", "a", "b"},
 	} {
 		if q, err := parse("", args...); err == nil {
 			t.Errorf("%q accepted as %+v", args, q)
+		}
+	}
+}
+
+// The caller's terminal determines whether a named status is allowed.
+func TestLeadProjectCommands(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dev")
+	launch(t, dir, server.Runner{
+		Start:    func(spec harness.Spec) (string, error) { return spec.Root, nil },
+		Terminal: func(handle string) string { return handle },
+	})
+	root := t.TempDir()
+	p := local(t, dir, rpc.Request{Op: "create", Name: "x", Root: root})
+	local(t, dir, rpc.Request{Op: "start", Project: p.ID, Agent: "claude"})
+	t.Setenv("HC_TERMINAL_ID", root)
+	for _, args := range [][]string{{"status", "x"}, {"projects"}, {"tell", "x", "任务"}} {
+		var out bytes.Buffer
+		err := lead(dir, args, strings.NewReader(""), &out)
+		if err == nil || !strings.Contains(err.Error(), "只有 SuperIU 助手") || out.Len() != 0 {
+			t.Fatalf("%q in project: %v %q", args, err, out.String())
+		}
+	}
+	assistant, ok := p.State.Home()
+	if !ok {
+		t.Fatal("assistant missing")
+	}
+	local(t, dir, rpc.Request{Op: "start", Project: assistant.ID, Agent: "claude"})
+	t.Setenv("HC_TERMINAL_ID", assistant.Root)
+	var out bytes.Buffer
+	if err := lead(dir, []string{"status", "x"}, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "还没有任务") {
+		t.Fatal(err, out.String())
+	}
+}
+
+func TestParseAssistantCommands(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want rpc.Request
+	}{
+		{[]string{"projects"}, rpc.Request{Event: "projects"}},
+		{[]string{"status"}, rpc.Request{Event: "status"}},
+		{[]string{"status", "x"}, rpc.Request{Event: "status", Item: "x"}},
+		{[]string{"tell", "项目 A", "做完"}, rpc.Request{Event: "tell", Item: "项目 A", Text: "做完"}},
+		{[]string{"tell", "--agent", "codex", "项目 A", "--model=M", "--effort", "high", "--file", "-"},
+			rpc.Request{Event: "tell", Item: "项目 A", Agent: "codex", Model: "M", Effort: "high", Text: "目标\n  细节\n"}},
+		{[]string{"read", "项目 A", "--limit", "20"}, rpc.Request{Event: "read", Item: "项目 A", Limit: 20}},
+		{[]string{"read", "A#B#3"}, rpc.Request{Event: "read", Item: "A#B#3"}},
+		{[]string{"stop", "项目 A"}, rpc.Request{Event: "stop", Item: "项目 A"}},
+		{[]string{"remember", "记住"}, rpc.Request{Event: "remember", Text: "记住"}},
+	} {
+		tc.want.Op = "lead"
+		got, err := parseLead(tc.args, strings.NewReader("目标\n  细节\n\n"))
+		if err != nil || got != tc.want {
+			t.Errorf("%q: %+v %v, want %+v", tc.args, got, err, tc.want)
 		}
 	}
 }
@@ -47,6 +109,10 @@ func TestGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	for command, want := range map[string]verdict{
+		"superiud lead tell \"项目 A\" --file - <<'EOF'\n做完再回报\nEOF": dispatching,
+		"superiud lead tell p --file=- <<\"EOF\"\n多行\n目标\nEOF":     dispatching,
+		"superiud lead tell p --file - <<EOF\n目标\nEOF":             refused,
+		"superiud lead tell p 目标 <<'EOF'\n目标\nEOF":                 refused,
 		`superiud lead status`:                  dispatching,
 		`superiud lead send 3 "再快点；不要停 && 'x'"`: dispatching,
 		`'` + exe + `' lead stop 3`:             dispatching,

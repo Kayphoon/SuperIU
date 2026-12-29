@@ -11,6 +11,7 @@ import (
 
 const (
 	briefHead  = "[SuperIU 说明 "
+	relayHead  = "[SuperIU 转交 "
 	reportHead = "[SuperIU 回报 "
 )
 
@@ -85,6 +86,7 @@ func (s *Server) leadBrief(p projects.Project) (id, text string) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s]\n以下由 SuperIU 自动附上。你是项目「%s」的主对话，只负责指挥：听用户说目标，拆成任务，派给线程，收结果，告诉用户。不要自己改文件、跑构建或派子代理，活都由线程去干。", briefHead, id, p.Name)
+	b.WriteString("\n以 [SuperIU 转交 开头的消息是 SuperIU 助手替用户交给你的目标，做完后最后一条回复会自动送回助手。")
 	section(&b, "派工命令（在终端里运行）", fmt.Sprintf(`%[1]s lead start --agent codex --model M --effort high "标题" --file - <<'EOF'
 写清目标、范围、完成标准和怎么验证。线程看不到这段对话，它需要知道的都写进来。
 EOF
@@ -155,6 +157,11 @@ func (s *Server) lastWords(p projects.Project, t projects.Thread, count, each in
 			who = "用户"
 		case m.Role == "user" && m.Kind == "report":
 			who = "线程回报"
+			if p.Home {
+				who = "项目回报"
+			}
+		case m.Role == "user" && m.Kind == "relay":
+			who = "SuperIU 助手"
 		case m.Role == "assistant":
 			who = "回复"
 		default:
@@ -166,6 +173,27 @@ func (s *Server) lastWords(p projects.Project, t projects.Thread, count, each in
 		lines = lines[len(lines)-count:]
 	}
 	return strings.Join(lines, "\n\n")
+}
+
+func relayText(a projects.Ask) string {
+	return relayHead + a.ID + "]\nSuperIU 助手替用户转来的，当作用户交给你的目标来做。都做完后你的最后一条回复会自动送回给它。\n\n" + a.Text
+}
+
+// relayBody removes the daemon's introduction only for a known transfer.
+func relayBody(p *projects.Project, text string) (id, body string) {
+	rest, ok := strings.CutPrefix(text, relayHead)
+	if !ok {
+		return "", text
+	}
+	id, rest, ok = strings.Cut(rest, "]")
+	if !ok || id == "" || p.Ask(id) == nil {
+		return "", text
+	}
+	_, body, ok = strings.Cut(rest, "\n\n")
+	if !ok {
+		return "", text
+	}
+	return id, body
 }
 
 // fold marks the texts that superiud itself typed. Only IDs that it gave out
@@ -184,6 +212,9 @@ func fold(p projects.Project, t projects.Thread, in []harness.Message) []harness
 					m.Kind, m.Title = "report", reportTitle(r)
 				}
 			}
+		}
+		if id, body := relayBody(&p, m.Text); id != "" {
+			m.Kind, m.Title, m.Text = "relay", "SuperIU 助手", body
 		}
 		at := briefAt(t, m.Text)
 		if at < 0 {
@@ -220,15 +251,34 @@ func unbrief(t projects.Thread, text string) string {
 func reportTitle(r projects.Report) string {
 	var parts []string
 	for _, i := range r.Items {
-		parts = append(parts, fmt.Sprintf("#%d %s", i.N, i.Title))
+		if i.N == 0 {
+			parts = append(parts, i.Title)
+		} else {
+			parts = append(parts, fmt.Sprintf("#%d %s", i.N, i.Title))
+		}
 	}
 	return strings.Join(parts, "、")
 }
 
 func reportText(r projects.Report) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s%s]\n%d 条线程停下了。这是 SuperIU 发的，不是用户说的话。", reportHead, r.ID, len(r.Items))
+	if len(r.Items) > 0 && r.Items[0].N == 0 {
+		fmt.Fprintf(&b, "%s%s]\n这是 SuperIU 自动送回的项目回报，不是用户说的话。", reportHead, r.ID)
+	} else {
+		fmt.Fprintf(&b, "%s%s]\n%d 条线程停下了。这是 SuperIU 发的，不是用户说的话。", reportHead, r.ID, len(r.Items))
+	}
 	for _, i := range r.Items {
+		if i.N == 0 {
+			status := "做完了"
+			if i.State == "ended" || i.State == "error" {
+				status = stateWords[i.State]
+			}
+			fmt.Fprintf(&b, "\n\n## 项目「%s」%s\n用 lead read %q 看原对话。", i.Title, status, i.Title)
+			if i.Text != "" {
+				b.WriteString("\n主对话的最后一条回复：\n" + shorten(i.Text, 4000))
+			}
+			continue
+		}
 		fmt.Fprintf(&b, "\n\n## #%d %s：%s", i.N, i.Title, stateWords[i.State])
 		if len(i.Said) > 0 {
 			b.WriteString("\n用户在这条线程里直接说过：")
@@ -254,7 +304,11 @@ func (s *Server) attach(p projects.Project, t projects.Thread, text string) (str
 		if lead.Briefed {
 			return text, ""
 		}
-		id, brief := s.leadBrief(p)
+		compose := s.leadBrief
+		if p.Home {
+			compose = s.homeBrief
+		}
+		id, brief := compose(p)
 		return text + "\n\n" + brief, id
 	case t.ID == p.NextID:
 		return text, ""

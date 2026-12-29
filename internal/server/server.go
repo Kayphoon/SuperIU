@@ -106,6 +106,10 @@ func (s *Server) snapshot() rpc.Response {
 	state := s.store.Snapshot()
 	for i := range state.Projects {
 		p := &state.Projects[i]
+		for j := range p.Asks {
+			line, _, _ := strings.Cut(p.Asks[j].Text, "\n")
+			p.Asks[j].Text = shorten(line, 120)
+		}
 		p.EachThread(func(t *projects.Thread) {
 			v, ok := view[t.ID]
 			if t.Pane == "" {
@@ -118,9 +122,16 @@ func (s *Server) snapshot() rpc.Response {
 			// The queue on disk is newer than the last look.
 			if len(t.Queue) > 0 && !ok {
 				v, ok = rpc.Live{Thread: t.ID, State: "starting"}, true
+				if f := p.Owner(t.ID); p.Archived || f != nil && f.Archived {
+					v.State = "ended"
+				}
 			}
 			for i := range t.Queue {
-				t.Queue[i].Text = unbrief(*t, t.Queue[i].Text)
+				m := &t.Queue[i]
+				m.Text = unbrief(*t, m.Text)
+				if id, body := relayBody(p, m.Text); id != "" && id == m.ID {
+					m.Text = body
+				}
 			}
 			if v.Queue = t.Queue; ok {
 				view[t.ID] = v
@@ -178,6 +189,8 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 	switch q.Op {
 	case "create":
 		id, err = s.store.Create(q.Name, q.Root)
+	case "pin":
+		err = s.store.Pin(p.ID, q.Pinned)
 	case "archive":
 		err = s.store.Archive(p.ID, q.Archived)
 	case "update":
