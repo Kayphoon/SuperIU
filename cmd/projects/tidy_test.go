@@ -166,6 +166,7 @@ func TestMemoryTidyScreenshots(t *testing.T) {
 		mustClick(t, tt, "看改动")
 		waitText(t, tt, "整理出的记忆")
 		waitText(t, tt, "- 过期接口限制")
+		tt.Scroll(ui.Point{X: 800, Y: 400}, 0, -400)
 		saveShot(t, tt, "tidy-"+mode+"-1360-settings")
 	})
 }

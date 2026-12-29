@@ -244,7 +244,7 @@ func (w *window) digestSection(projectID string) {
 						if id == "" {
 							return
 						}
-						tidies := w.project().Tidies
+						tidies := w.peek().Tidies
 						last := tidies[len(tidies)-1]
 						vbox(s.Padding(sp10, sp12), s.Radius(rad8), s.Background(colorWash), s.Gap(sp4)).Children(func() {
 							for _, ln := range last.Added {
