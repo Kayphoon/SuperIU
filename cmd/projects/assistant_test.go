@@ -106,7 +106,7 @@ func TestAssistantExcludedFromCountsAndNoTaskPane(t *testing.T) {
 	mustClick(t, tt, "SuperIU 助手")
 	waitText(t, tt, "有什么要做的，直接说")
 	mustClick(t, tt, "项目1")
-	waitText(t, tt, "说目标，主对话来拆")
+	waitText(t, tt, "任务栏")
 	if tt.HasExactText("手动新建") {
 		t.Fatal("task pane state should be preserved when switching via assistant")
 	}
@@ -225,7 +225,7 @@ func TestAssistantRelayReportAndAsks(t *testing.T) {
 		}
 	}
 	// Two asks for p1 must not be merged.
-	if countSubstring(tt.Texts(), "转给 项目甲") != 2 {
+	if !tt.HasExactText("检查限流阈值") || !tt.HasExactText("顺便看下日志") {
 		t.Fatalf("expected 2 separate ask rows for p1, got %q", tt.Texts())
 	}
 	// Archived ask row must not navigate on click.
@@ -305,9 +305,9 @@ func TestInboxAssistantNeedsYou(t *testing.T) {
 		"h1": {Thread: "h1", State: "needs_you", Ask: &harness.Ask{ID: "q1", Question: "先做哪个项目？"}, Since: 1000},
 	})
 	tt := openTestUI(t, s, 1360, 860)
-	waitText(t, tt, "有什么要做的，直接说")
-	mustClick(t, tt, "任务")
 	waitText(t, tt, "先做哪个项目？")
+	mustClick(t, tt, "任务")
+	waitText(t, tt, "等你批阅")
 	if tt.HasExactText("主对话") {
 		t.Fatal("assistant in inbox must not show duplicate 主对话 title")
 	}
@@ -376,6 +376,7 @@ func TestAssistantScreenshots(t *testing.T) {
 			{ID: "lm2", Role: "assistant", Text: "我有两个配色方案，等你确认。", At: now + 2500},
 		}
 		s.push(func() {
+			s.version++
 			s.state.Projects[0].PrimaryID = "h1"
 			s.state.Projects[0].ProjectThreads = []projects.Thread{{ID: "h1", Agent: "claude"}}
 			s.state.Projects[0].Reports = []projects.Report{{
