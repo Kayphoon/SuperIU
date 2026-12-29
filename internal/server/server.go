@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Kayphoon/SuperIU/internal/harness"
@@ -54,6 +55,13 @@ type Server struct {
 	calls      calls
 	background sync.WaitGroup
 	tidier     tidyState
+
+	// Update answers selfUpdate. A development build has none.
+	Update func() (string, error)
+	// Writes hold gate for reading. Quiesce shuts it before superiud is
+	// replaced, so that nothing new starts meanwhile.
+	gate     sync.RWMutex
+	draining atomic.Bool
 }
 
 func New(store *projects.Store, run Runner) *Server {
@@ -91,7 +99,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Once accepted, execution belongs to the daemon even if SSH disconnects.
-	resp := s.once(*req)
+	var resp rpc.Response
+	if req.Op == "selfUpdate" {
+		// Outside the gate, which this check itself may shut.
+		resp = s.selfUpdate()
+	} else {
+		resp = s.admit(*req)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(resp)

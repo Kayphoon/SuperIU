@@ -63,10 +63,18 @@ jobs:
         run: |
           tar -xzf dist/SuperIU-Projects-mac-arm64.tar.gz -C "$RUNNER_TEMP"
           app="$RUNNER_TEMP/SuperIU Projects.app"
-          test -x "$app/Contents/MacOS/superiu-projects"
+          test -x "$app/Contents/MacOS/SuperIU Projects"
           codesign --verify --strict "$app"
       - uses: actions/upload-artifact@v4
         with:
           name: SuperIU-Projects-mac-arm64
           path: dist/SuperIU-Projects-mac-arm64.tar.gz
           if-no-files-found: error
+
+  # The release pipeline, without publishing: a change that would only fail on a
+  # tag fails here.
+  release-rehearsal:
+    name: Release rehearsal
+    uses: ./.github/workflows/build.yml
+    with:
+      rehearsal: true

@@ -56,6 +56,28 @@ sh packaging/dev.sh
 systemctl --user status superiu-next.service
 ```
 
+## 发版和自动更新
+
+版本号只在 `packages/desktop/package.json`。在 `master` 上改版本号、补 `CHANGELOG.md`，推 `v<版本>` 标签，[发版流水线](.github/workflows/release.yml) 会测试、构建、签名，全部文件到齐后发布到 GitHub Releases。`claude/**` 和 `master` 的每次推送都会用一次性密钥把同一套文件构建一遍（不发布）。
+
+签名密钥只需生成一次，私钥放进仓库 secret `MYGO_UPDATER_PRIVATE_KEY`，公钥由构建时从私钥推出。私钥丢了或换了，已装好的版本会拒绝新版，只能手动重装。
+
+```sh
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.17 keygen -o ~/superiu-update-keys
+gh secret set MYGO_UPDATER_PRIVATE_KEY -R kayphoon/superiu < ~/superiu-update-keys/mygo-update.key
+```
+
+第一个带更新功能的版本要手动装一次。dev 上下载 release 里的 `superiud-linux-amd64` 后运行 `sh packaging/dev.sh ./superiud-linux-amd64`。Mac 上运行下面的命令，它会校验签名再装进「应用程序」。
+
+```sh
+curl -fsSL https://github.com/kayphoon/superiu/releases/latest/download/install.sh | sh
+```
+
+之后两边自己更新：
+
+- **superiud**：只有发版构建、由 systemd 启动时才更新。启动 1 分钟后查一次，之后每小时。新版下载并验签后，等所有 agent 停下、没有正在投递的消息和整理任务时换上并重启。终端里的 agent 不受影响，agy ACP 会话会断开，需要点「恢复」。旧程序留在 `superiud.previous`。新版启动 30 秒内退出的，下次启动自动换回，且不再装这个版本；如果它已经升级了 `projects.json` 的格式，则不换回，只记日志。`superiud update` 立即查一次，`superiud version` 看版本。要关掉自动检查，用 `systemctl --user edit superiu-next.service` 加 `Environment=SUPERIU_AUTO_UPDATE=0`。日志看 `journalctl --user -u superiu-next.service`。
+- **Mac 客户端**：由 Mygo 的更新器完成，只认同一把密钥签名的包。
+
 服务只监听 `~/.local/share/superiu-next/control.sock`，项目状态存入同目录的 `projects.json`。私有文件 `hc.key` 用于校验终端引用，应与项目状态一同妥善保管。服务重启后会重新核对原终端身份。若 Core 或执行器已重启，旧引用会被拒绝。详见 [hc 适配说明](internal/harness/HC.md)。
 
 ## 第二台设备接管

@@ -27,3 +27,6 @@ coverage/
 *.tsbuildinfo
 .slim/deepwork/
 
+
+# Written by packaging/macos.sh while it runs
+/mygo.json

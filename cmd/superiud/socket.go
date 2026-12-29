@@ -17,6 +17,7 @@ import (
 
 	"github.com/Kayphoon/SuperIU/internal/projects"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
+	"github.com/Kayphoon/SuperIU/internal/selfupdate"
 	"github.com/Kayphoon/SuperIU/internal/server"
 )
 
@@ -46,7 +47,9 @@ func privateDir(dir string) error {
 	return nil
 }
 
-func serve(ctx context.Context, dir string, runner server.Runner) error {
+// serve runs the daemon until ctx ends, or an update asks for a restart. up is
+// nil for a build that does not replace itself.
+func serve(ctx context.Context, dir string, runner server.Runner, up ...*selfupdate.Updater) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
@@ -80,6 +83,15 @@ func serve(ctx context.Context, dir string, runner server.Runner) error {
 	if app.Command, err = os.Executable(); err != nil {
 		return err
 	}
+	ctx, restart := context.WithCancelCause(ctx)
+	defer restart(nil)
+	var updating *selfupdate.Updater
+	if len(up) > 0 {
+		updating = up[0]
+	}
+	if updating != nil {
+		attach(ctx, updating, app, restart)
+	}
 	// The sweep ends before Shutdown, which would wait for open watches.
 	sweep, stop := context.WithCancel(ctx)
 	swept := make(chan struct{})
@@ -93,9 +105,19 @@ func serve(ctx context.Context, dir string, runner server.Runner) error {
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
+	if updating != nil {
+		go watchUpdates(ctx, dir, updating)
+	}
 	select {
 	case <-ctx.Done():
-		return srv.Shutdown(context.Background())
+		err := srv.Shutdown(context.Background())
+		if errors.Is(context.Cause(ctx), errRestart) {
+			return errors.Join(errRestart, err)
+		}
+		if updating != nil {
+			err = errors.Join(err, updating.Stopped())
+		}
+		return err
 	case err := <-done:
 		stop()
 		srv.Shutdown(context.Background())

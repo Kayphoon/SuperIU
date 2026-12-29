@@ -22,6 +22,20 @@ type State struct {
 
 const stateVersion = 4
 
+// StateVersion is the format that this build writes.
+const StateVersion = stateVersion
+
+// VersionOf reads the format of the state file without touching it. It is 0
+// when there is none or it cannot be read.
+func VersionOf(path string) int {
+	var state struct{ Version int }
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &state) != nil {
+		return 0
+	}
+	return state.Version
+}
+
 type Project struct {
 	ID, Name, Root, Instructions, Memory string
 	Archived                             bool

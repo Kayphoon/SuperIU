@@ -58,6 +58,7 @@ type liveState struct {
 	closed  chan struct{}
 	locks   map[string]*sync.Mutex
 	started map[string]bool // threads whose program is being started
+	looks   uint64          // sweeps that saw the threads
 }
 
 func newLive() liveState {
@@ -178,8 +179,11 @@ func threads(state projects.State) []projects.Thread {
 func (s *Server) sweep() {
 	if s.run.Observe == nil {
 		if s.run.Tidy != nil {
-			s.scanTidy(s.store.Snapshot())
+			if !s.draining.Load() {
+				s.scanTidy(s.store.Snapshot())
+			}
 		}
+		s.live.looked()
 		return
 	}
 	state := s.store.Snapshot()
@@ -232,7 +236,7 @@ func (s *Server) sweep() {
 		}
 		switch view.State {
 		case "idle", "done", "working", "error":
-			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && canDeliver(byThread[t.ID], t, view.State) {
+			if !s.draining.Load() && len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && canDeliver(byThread[t.ID], t, view.State) {
 				kept.delivering = true
 				deliver = append(deliver, t)
 			}
@@ -251,7 +255,9 @@ func (s *Server) sweep() {
 	}
 	s.live.mu.Unlock()
 	s.advance(state, news, now)
-	s.scanTidy(state)
+	if !s.draining.Load() {
+		s.scanTidy(state)
+	}
 	for _, t := range deliver {
 		s.background.Add(1)
 		go func() {
@@ -259,6 +265,13 @@ func (s *Server) sweep() {
 			s.deliver(byThread[t.ID].ID, t)
 		}()
 	}
+	s.live.looked()
+}
+
+func (l *liveState) looked() {
+	l.mu.Lock()
+	l.looks++
+	l.mu.Unlock()
 }
 
 // judge turns the evidence into one state. The order is the order of trust:

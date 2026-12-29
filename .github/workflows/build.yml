@@ -1,0 +1,46 @@
+name: Release build
+
+on:
+  workflow_call:
+    inputs:
+      # A rehearsal signs with a key made for this run and nobody keeps.
+      rehearsal:
+        type: boolean
+        default: false
+    secrets:
+      MYGO_UPDATER_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  assets:
+    name: Signed release files
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Make a throwaway key
+        if: inputs.rehearsal
+        run: |
+          go run "github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)" keygen -o "$RUNNER_TEMP/keys" > /dev/null
+          echo "MYGO_UPDATER_PRIVATE_KEY=$(cat "$RUNNER_TEMP/keys/mygo-update.key")" >> "$GITHUB_ENV"
+          echo "SUPERIU_DELTAS=0" >> "$GITHUB_ENV"
+      - name: Take the repository's key
+        if: ${{ !inputs.rehearsal }}
+        env:
+          KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: echo "MYGO_UPDATER_PRIVATE_KEY=$KEY" >> "$GITHUB_ENV"
+      - name: Build, sign and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh packaging/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.rehearsal && 'release-rehearsal' || 'release' }}
+          path: dist/
+          if-no-files-found: error

@@ -4,17 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/Kayphoon/SuperIU/internal/harness"
+	"github.com/Kayphoon/SuperIU/internal/projects"
 	"github.com/Kayphoon/SuperIU/internal/server"
 )
 
 func main() {
 	if err := run(); err != nil {
+		if errors.Is(err, errRestart) {
+			os.Exit(restartStatus)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -26,6 +32,20 @@ func run() error {
 		return err
 	}
 	if len(os.Args) == 1 {
+		up, err := updater(dir)
+		if err != nil {
+			return err
+		}
+		if up != nil {
+			// First of all: a new version that did not stay up is put back here.
+			again, err := up.Boot(projects.VersionOf(filepath.Join(dir, "projects.json")))
+			if err != nil {
+				log.Print("update: ", err)
+			}
+			if again {
+				return errRestart
+			}
+		}
 		if key, ok := os.LookupEnv("SUPERIU_KEY_FILE"); ok {
 			if err := harness.LoadHCKey(key); err != nil {
 				return err
@@ -44,7 +64,7 @@ func run() error {
 		acp := harness.NewACPManager(dir, exe)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return serve(ctx, dir, newRunner(acp))
+		return serve(ctx, dir, newRunner(acp), up)
 	}
 	if os.Args[1] == "lead" {
 		return lead(dir, os.Args[2:], os.Stdin, os.Stdout)
@@ -62,9 +82,14 @@ func run() error {
 			return guard(os.Stdin, os.Stdout)
 		case "mcp":
 			return mcpCmd(dir, os.Stdin, os.Stdout)
+		case "version":
+			fmt.Println(version())
+			return nil
+		case "update":
+			return update(dir, os.Stdout)
 		}
 	}
-	return errors.New("usage: superiud [bridge|rpc|hook|guard|lead|mcp]")
+	return errors.New("usage: superiud [bridge|rpc|hook|guard|lead|mcp|version|update]")
 }
 
 func newRunner(acp *harness.ACPManager) server.Runner {
