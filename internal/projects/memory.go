@@ -74,13 +74,77 @@ func appendAt(memory string, at int, notes []Note) *Note {
 
 // Record which bytes belong to the preceding body, including a literal CR
 // that would otherwise look like part of a CRLF after appending.
-func (n *Note) separator(body string) string {
-	n.KeepLF = strings.HasSuffix(body, "\n")
-	n.KeepCR = strings.HasSuffix(body, "\r")
-	if body == "" || n.KeepLF {
+func appendSeparator(body string, next *Note) string {
+	reuse := strings.HasSuffix(body, "\n")
+	if next != nil {
+		next.KeepLF = reuse
+		next.KeepCR = strings.HasSuffix(body, "\r")
+	}
+	if body == "" || reuse {
 		return ""
 	}
 	return "\n"
+}
+
+type memoryJoin string
+
+const (
+	joinNative memoryJoin = "native" // exact text, including explicit separator edits
+	joinAdded  memoryJoin = "added"  // append inserted one LF after the edit
+	joinReused memoryJoin = "reused" // append reused the edit's last LF
+)
+
+// The boundary moves with the edit's byte offset, even if a later edit
+// supersedes the entire appended line. Return the successor's byte offset.
+func (n Note) successor(memory string) int {
+	end := n.Offset + len(n.Text)
+	if n.Old == "" || n.Offset < 0 || end < n.Offset || end >= len(memory) {
+		return -1
+	}
+	switch n.Join {
+	case joinAdded:
+		if memory[end] == '\n' && end+1 < len(memory) {
+			return end + 1
+		}
+	case joinReused:
+		if strings.HasSuffix(n.Text, "\n") {
+			return end
+		}
+	}
+	return -1
+}
+
+func (n *Note) linkAppend() {
+	n.Join = joinAdded
+	if strings.HasSuffix(n.Text, "\n") {
+		n.Join = joinReused
+	}
+}
+
+// Upgrade before a splice can remove the evidence. A later, intact append
+// must confirm ownership. Bullet-shaped native text alone proves nothing.
+func (p *Project) upgradeJoins() {
+	for i, n := range p.Notes {
+		if n.Old == "" || n.Join != "" {
+			continue
+		}
+		p.Notes[i].Join = joinNative
+		n.linkAppend()
+		if at := n.successor(p.Memory); at >= 0 {
+			next := appendAt(p.Memory, at, p.Notes[i+1:])
+			if next != nil && next.KeepLF == (n.Join == joinReused) {
+				p.Notes[i].Join = n.Join
+			}
+		}
+	}
+}
+
+func (p *Project) markTailEdit(end int) {
+	for i, n := range p.Notes {
+		if n.Old != "" && n.Offset+len(n.Text) == end {
+			p.Notes[i].linkAppend()
+		}
+	}
 }
 
 func (p *Project) recordNote(n Note) Note {
@@ -102,7 +166,8 @@ func (p *Project) RememberFrom(thread, text string) (Note, error) {
 		return Note{Text: text}, nil
 	}
 	n := Note{Thread: thread, Text: text}
-	p.Memory += n.separator(p.Memory) + "- " + text
+	p.markTailEdit(len(p.Memory))
+	p.Memory += appendSeparator(p.Memory, &n) + "- " + text
 	return p.recordNote(n), nil
 }
 
@@ -116,8 +181,15 @@ func (p *Project) EditMemory(thread, old, replacement string) (Note, error) {
 	if at < 0 || at != strings.LastIndex(p.Memory, old) {
 		return Note{}, errors.New("记忆原文不存在或有多处匹配，请提供唯一的原文")
 	}
+	p.upgradeJoins()
+	note := Note{Thread: thread, Old: old, Text: replacement, Offset: at, Join: joinNative}
+	for _, n := range p.Notes {
+		if n.Join == joinAdded && n.Offset+len(n.Text) == at && n.successor(p.Memory) >= 0 {
+			note.ReplacesLF = true
+		}
+	}
 	p.replaceMemory(at, at+len(old), replacement)
-	return p.recordNote(Note{Thread: thread, Old: old, Text: replacement, Offset: at}), nil
+	return p.recordNote(note), nil
 }
 
 // Preserve independent undo operations as other threads edit the memory.
@@ -141,6 +213,12 @@ func (p *Project) replaceMemory(start, end int, replacement string) {
 			n.Offset += len(replacement) - (end - start)
 		case n.Offset+len(n.Text) > start:
 			continue // Superseded by this edit.
+		case n.Offset+len(n.Text) == start:
+			// The last successor disappeared, or an edit consumed the LF.
+			// Changing only the successor's text leaves its join intact.
+			if start == len(p.Memory) || n.Join == joinAdded {
+				n.Join = joinNative
+			}
 		}
 		kept = append(kept, n)
 	}
@@ -159,6 +237,7 @@ func (p *Project) Forget(id string) error {
 		if line.matches != 1 {
 			return ErrConflict
 		}
+		p.upgradeJoins()
 		start, end = line.start, line.end
 		if p.Memory[end-1] == '\n' {
 			// Consume the following terminator, leaving our original boundary
@@ -175,21 +254,28 @@ func (p *Project) Forget(id string) error {
 	} else if start < 0 || start > len(p.Memory) || !strings.HasPrefix(p.Memory[start:], n.Text) {
 		return ErrConflict
 	} else {
-		// A later append either reused the edit's final LF or inserted one.
-		// Replace that boundary together with the edit, before replaceMemory
-		// checks the remaining lines and adjusts independent edit offsets.
-		reused := strings.HasSuffix(n.Text, "\n")
-		at := end
-		if !reused && at < len(p.Memory) && p.Memory[at] == '\n' {
-			at++
+		p.upgradeJoins()
+		if boundary := p.Notes[i].successor(p.Memory); boundary >= 0 {
+			// Rebuild the join even if the successor no longer has an undo row.
+			end = boundary
+			next := appendAt(p.Memory, end, p.Notes[i+1:])
+			n.Old += appendSeparator(n.Old, next)
 		}
-		if next := appendAt(p.Memory, at, p.Notes[i+1:]); next != nil && next.KeepLF == reused {
-			end = at
-			n.Old += next.separator(n.Old)
-		}
+	}
+	// Undoing an explicit separator edit reconnects the original append to
+	// the current prefix, which might itself have been undone meanwhile.
+	restoreAt := -1
+	if n.ReplacesLF && strings.HasPrefix(n.Old, "\n") {
+		sep := appendSeparator(p.Memory[:start], nil)
+		n.Old = sep + n.Old[1:]
+		restoreAt = start + len(sep)
 	}
 	p.Notes = slices.Delete(p.Notes, i, i+1)
 	p.replaceMemory(start, end, n.Old)
+	if restoreAt >= 0 {
+		p.markTailEdit(start)
+		appendSeparator(p.Memory[:start], appendAt(p.Memory, restoreAt, p.Notes))
+	}
 	p.Rev++
 	return nil
 }

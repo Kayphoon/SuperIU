@@ -51,8 +51,17 @@ func TestMemoryUndoReplay(t *testing.T) {
 						if slices.Contains(removed, i) {
 							continue
 						}
+						if n.Old != "" {
+							n.Join = joinNative
+						}
 						if i == 0 {
 							body, n.Offset = prefix+newText, len(prefix)
+							if !slices.Contains(removed, 1) || !slices.Contains(removed, 3) || !slices.Contains(removed, 4) {
+								n.Join = joinAdded
+								if strings.HasSuffix(newText, "\n") {
+									n.Join = joinReused
+								}
+							}
 						} else if n.Old == "" {
 							n.KeepLF = strings.HasSuffix(body, "\n")
 							n.KeepCR = strings.HasSuffix(body, "\r")

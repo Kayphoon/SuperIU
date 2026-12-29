@@ -126,6 +126,11 @@ type Note struct {
 	KeepLF bool `json:",omitempty"`
 	// A pre-existing lone CR must survive removal of the generated LF.
 	KeepCR bool `json:",omitempty"`
+	// Join tracks a following append independently of its visible note.
+	// Only older edits lack this field. See memory.go.
+	Join memoryJoin `json:",omitempty"`
+	// ReplacesLF marks an explicit edit that consumed an append's own LF.
+	ReplacesLF bool `json:",omitempty"`
 }
 
 type Feature struct {

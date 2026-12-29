@@ -181,6 +181,39 @@ func TestContextForgetEditBeforeWorkerAppend(t *testing.T) {
 	}
 }
 
+func TestContextUndoBeforeEditedAppend(t *testing.T) {
+	d := newDesk(t)
+	d.call(rpc.Request{Op: "start", Agent: "codex", Title: "追加", ReadOnly: true})
+	editor := d.call(rpc.Request{Op: "start", Agent: "pi", Title: "更正", ReadOnly: true}).ID
+	for _, tc := range [][3]string{{"old", "new\n", "old\n"}, {"old", "new\r\n", "old\n"}, {"old\r\n", "new", "old\r\n"}} {
+		d.call(rpc.Request{Op: "updateContext", Rev: d.state().Rev, Memory: tc[0]})
+		tool := func(pane string, q rpc.Request) {
+			t.Helper()
+			if out := d.lead(pane, q); out.Error != "" {
+				t.Fatal(out.Error)
+			}
+		}
+		tool("pane-claude", rpc.Request{Event: "edit_memory", Old: tc[0], New: tc[1]})
+		tool("pane-codex", rpc.Request{Event: "remember", Text: "端口 8080"})
+		tool("pane-pi", rpc.Request{Event: "edit_memory", Old: "8080", New: "8081"})
+		p := d.state()
+		if len(p.Notes) != 2 || p.Notes[1].Thread != editor {
+			t.Fatal(p.Notes)
+		}
+		for i, port := range []string{"8081", "8080"} {
+			d.call(rpc.Request{Op: "forget", Item: p.Notes[i].ID})
+			tool("pane-codex", rpc.Request{Event: "remember", Text: "端口 " + port})
+			got := d.state()
+			if got.Memory != tc[2]+"- 端口 "+port || got.Rev != p.Rev+int64(i+1) || len(got.Notes) != 1-i {
+				t.Fatalf("undo %d %q: %q rev %d notes %+v", i, tc, got.Memory, got.Rev, got.Notes)
+			}
+			if i == 0 && (got.Notes[0].ID != p.Notes[1].ID || got.Notes[0].Thread != editor) {
+				t.Fatal(got.Notes)
+			}
+		}
+	}
+}
+
 func TestContextPermissions(t *testing.T) {
 	d, home := assistantDesk(t)
 	for _, op := range []string{"updateContext", "addFile", "pinFile", "removeFile"} {
