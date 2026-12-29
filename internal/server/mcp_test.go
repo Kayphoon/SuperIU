@@ -186,7 +186,7 @@ func TestMCPSetsTidyDueAndACPTriggersTidy(t *testing.T) {
 
 	// 1. User message to ACP main chat sets TidyDue.
 	setDueZero()
-	if r := s.call(rpc.Request{Op: "send", Thread: start.ID, Text: "follow up"}); r.Error != "" {
+	if r := s.call(rpc.Request{Op: "send", Project: projID, Thread: start.ID, Text: "follow up"}); r.Error != "" {
 		t.Fatal(r.Error)
 	}
 	if p := s.project(projID); p.TidyDue == 0 {
