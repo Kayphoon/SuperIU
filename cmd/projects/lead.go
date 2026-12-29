@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -47,7 +48,13 @@ func (w *window) mainView(project string) {
 	lead := ui.NewMemo(func() string { return w.project().PrimaryID })
 	titleBar(sp24, sp16, w.chatAtEdge, func() {
 		w.sidebarButton()
-		ui.Text(func() string { return w.project().Name }).Style(typeUIStrong, s.NoShrink(true))
+		ui.Text(func() string {
+			if p := w.project(); p.Home {
+				return "SuperIU 助手"
+			} else {
+				return p.Name
+			}
+		}).Style(typeUIStrong, s.NoShrink(true))
 		ui.Text(func() string {
 			p := w.project()
 			if p.PrimaryID == "" {
@@ -65,8 +72,12 @@ func (w *window) mainView(project string) {
 				w.termSwitch(a.talk(project, id), w.terminal(project, id))
 			}
 		})
-		w.taskPaneButton()
+		ui.Show(func() bool { return !w.project().Home }, w.taskPaneButton)
 		iconBtn(icoDots, "项目更多", "更多操作", nil).Menu(func(m *ui.Menu) {
+			if w.peek().Home {
+				m.Item("助手设置").OnClick(func() { w.show(settings, "") })
+				return
+			}
 			m.Item("项目设置").OnClick(func() { w.show(settings, "") })
 			m.Item("在新窗口中打开任务列表").OnClick(func() { a.openTaskListWindow(project) })
 		})
@@ -160,7 +171,13 @@ func (w *window) notices(project string) {
 	}
 	bar(func() bool { return w.project().Held != "" }, func() string {
 		if w.project().Held == "loop" {
+			if w.project().Home {
+				return "连续 10 次都是项目回报在推动，先停下来问你。点继续，或直接说一句。"
+			}
 			return "连续 10 次都是线程回报在推动，先停下来问你。点继续，或直接说一句。"
+		}
+		if w.project().Home {
+			return "已全部停止。项目的回报先留着，点继续才送给主对话。"
 		}
 		return "已全部停止。线程的回报先留着，点继续才送给主对话。"
 	}, "继续", func() { w.write("继续", rpc.Request{Op: "resume", Project: project}, nil) })
@@ -202,7 +219,12 @@ func (w *window) switcher(project string) {
 		vbox(s.Width(s.Fill), s.Padding(sp16, sp20), s.Gap(sp12), s.Radius(rad12), s.Background(colorWash)).Children(func() {
 			ui.Text("换主对话的 agent").Style(typeHeading)
 			p.fields()
-			ui.Text("新会话会拿到项目指令、记忆、所有线程的状态和最近几轮对话。线程照常跑，回报送给新的主对话。").Style(typeUI, s.TextColor(colorSoft))
+			ui.Text(func() string {
+				if w.project().Home {
+					return "新会话会拿到助手的指令、记忆、所有项目的状态和最近几轮对话。"
+				}
+				return "新会话会拿到项目指令、记忆、所有线程的状态和最近几轮对话。线程照常跑，回报送给新的主对话。"
+			}).Style(typeUI, s.TextColor(colorSoft))
 			busy := func() bool {
 				p := w.project()
 				return a.locked() || a.status(p.PrimaryID).State == "working" || p.NextID != ""
@@ -256,13 +278,46 @@ func (w *window) firstWords(project string) {
 	a := w.app
 	p := w.pick(project)
 	t := a.talk(project, "first")
+	home := w.peek().Home
+	var input *ui.TextAreaElement
 	vbox(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(sp24)).Children(func() {
-		ui.Text("说目标，主对话来拆").Style(typeTitle)
-		ui.Text("它只负责派活和收结果，代码由线程去写。").Style(typeBody, s.TextColor(colorSoft), s.Margin(sp6, 0, sp24, 0))
+		if home {
+			ui.Text("有什么要做的，直接说").Style(typeTitle)
+			ui.Text("它看得到所有项目，替你问进展，把活转给对应的项目。").Style(typeBody, s.TextColor(colorSoft), s.Margin(sp6, 0, sp24, 0))
+		} else {
+			ui.Text("说目标，主对话来拆").Style(typeTitle)
+			ui.Text("它只负责派活和收结果，代码由线程去写。").Style(typeBody, s.TextColor(colorSoft), s.Margin(sp6, 0, sp24, 0))
+		}
 		p.fields()
-		ui.Text(func() string { return w.project().Root }).Selectable().Style(typeCaption, s.TextColor(colorFaint), oneLine, s.Margin(sp16, 0, 0, 0))
+		if home {
+			vbox(s.Align(s.Center), s.Gap(sp12), s.Margin(sp20, 0, 0, 0)).Children(func() {
+				ui.DynamicOn(a.waiting, func(n int) {
+					if n > 0 {
+						lineBtn(fmt.Sprintf("%d 件等你批阅", n), w.goInbox)
+					}
+				})
+				hbox(s.Gap(sp8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
+					for _, ex := range []string{"各个项目现在进展怎么样", "有什么在等我定"} {
+						sideBtn(ex, func() {
+							if strings.TrimSpace(t.draft.Peek()) == "" {
+								t.draft.Set(ex)
+							}
+							if input != nil {
+								input.Focus()
+							}
+						})
+					}
+				})
+			})
+		} else {
+			ui.Text(func() string { return w.project().Root }).Selectable().Style(typeCaption, s.TextColor(colorFaint), oneLine, s.Margin(sp16, 0, 0, 0))
+		}
 	})
-	w.composer(t, always("说目标，主对话来拆"), func() string {
+	hint := always("说目标，主对话来拆")
+	if home {
+		hint = always("问进展，或者说要做什么")
+	}
+	input = w.composer(t, hint, func() string {
 		switch {
 		case a.offline.Get():
 			return "和 dev 断开了，可以先写着，连上后再发。"
@@ -292,6 +347,16 @@ func (w *window) firstWords(project string) {
 func (w *window) mainTalk(project string, lead *ui.Memo[string]) {
 	a := w.app
 	messages := w.leadMessages(project)
+	empty := "说目标，主对话来拆。"
+	if w.peek().Home {
+		empty = "问进展，或者说要做什么。"
+	}
+	hint := func() string {
+		if w.project().Home {
+			return "问进展，或者说要做什么"
+		}
+		return "说目标，主对话来拆"
+	}
 	ui.DynamicOn(lead.Get, func(id string) {
 		if id == "" {
 			return
@@ -299,9 +364,10 @@ func (w *window) mainTalk(project string, lead *ui.Memo[string]) {
 		t := a.talk(project, id)
 		term := w.terminal(project, id)
 		w.conversation(t, func() []row {
-			p, _ := find(a.state.Get(), project)
-			return append(withTimeLabels(mainRows(p, messages)), waitingRows(id, t.bubbles.Get(), a.status(id).Queue, p.Reports)...)
-		}, "说目标，主对话来拆。", true)
+			st := a.state.Get()
+			p, _ := find(st, project)
+			return append(withTimeLabels(mainRowsIn(st, p, messages)), waitingRowsIn(id, t.bubbles.Get(), a.status(id).Queue, p.Reports, p.Home)...)
+		}, empty, true)
 		hbox(s.Width(s.Fill), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 			vbox(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Padding(0, sp36), s.Gap(sp8)).Children(func() {
 				show := func() { term.Set(true); t.fetchScreen() }
@@ -310,7 +376,7 @@ func (w *window) mainTalk(project string, lead *ui.Memo[string]) {
 				w.switcher(project)
 			})
 		})
-		w.composer(t, always("说目标，主对话来拆"), func() string { return w.whyNot(id) }, t.say, func() { w.agentPicker(project) })
+		w.composer(t, hint, func() string { return w.whyNot(id) }, t.say, func() { w.agentPicker(project) })
 		ui.Watch(func() bool { return a.status(id).State == "done" && w.ctx.WindowActive().Get() }, func(done, _ bool) {
 			if done {
 				a.seen(project, id)

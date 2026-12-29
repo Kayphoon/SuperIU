@@ -11,18 +11,24 @@ import (
 	"github.com/Kayphoon/SuperIU/internal/projects"
 )
 
-// row is one entry of a conversation. Kind is user, assistant, notice, tools,
-// report, brief, divider, time, task, note, pending, waiting or earlier.
+type reportTarget struct {
+	id, name string
+}
+
+// row is one entry of a conversation. Kind is user, relay, assistant, notice,
+// tools, report, homeReport, brief, divider, time, task, ask, note, pending,
+// waiting or earlier.
 type row struct {
 	key, kind, title, text string
 	at                     int64
 	thread                 string
-	item                   string // the queued message, task, note or bubble
+	item                   string // the queued message, task, project, note or bubble
 	calls                  []harness.Message
+	targets                []reportTarget
 }
 
 func (a row) equal(b row) bool {
-	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls)
+	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls) && slices.Equal(a.targets, b.targets)
 }
 
 // bubble is a message that was sent and the record does not show yet.
@@ -132,7 +138,7 @@ func messageRows(thread string, messages []harness.Message, marks []row) []row {
 		}
 		flush()
 		r := row{key: m.ID, kind: m.Role, text: m.Text, title: m.Title, at: m.At, thread: thread}
-		if m.Kind == "report" || m.Kind == "brief" {
+		if m.Kind == "report" || m.Kind == "brief" || m.Kind == "relay" {
 			r.kind = m.Kind
 		}
 		rows = append(rows, r)
@@ -167,8 +173,28 @@ func between(messages []harness.Message, from, to int64) []harness.Message {
 // marks are the cards of a project's main chat: tasks that it dispatched and
 // lines that it remembered.
 func marks(p projects.Project, from, to int64) []row {
+	return marksIn(projects.State{}, p, from, to)
+}
+
+func marksIn(st projects.State, p projects.Project, from, to int64) []row {
 	var out []row
 	in := func(at int64) bool { return at >= from && (to == 0 || at < to) }
+	if p.Home {
+		for _, proj := range regularProjects(st) {
+			for _, ask := range proj.Asks {
+				if in(ask.At) {
+					out = append(out, row{
+						key:   "ask:" + proj.ID + ":" + ask.ID,
+						kind:  "ask",
+						item:  proj.ID,
+						title: ask.ID,
+						text:  ask.Text,
+						at:    ask.At,
+					})
+				}
+			}
+		}
+	}
 	for _, f := range p.Features {
 		if len(f.Threads) > 0 && f.Threads[0].Parent != "" && in(f.Threads[0].CreatedAt) {
 			out = append(out, row{key: "task:" + f.ID, kind: "task", item: f.ID, at: f.Threads[0].CreatedAt})
@@ -186,11 +212,18 @@ func marks(p projects.Project, from, to int64) []row {
 // waitingRows shows what is on its way: this window's bubbles, and messages
 // that superiud keeps until the CLI can take them.
 func waitingRows(thread string, bubbles []bubble, queue []projects.Outgoing, reports []projects.Report) []row {
+	return waitingRowsIn(thread, bubbles, queue, reports, false)
+}
+
+func waitingRowsIn(thread string, bubbles []bubble, queue []projects.Outgoing, reports []projects.Report, home bool) []row {
 	var out []row
 	for _, m := range queue {
 		r := row{key: "queue:" + m.ID, kind: "waiting", item: m.ID, text: m.Text, title: m.State, thread: thread}
 		if slices.ContainsFunc(reports, func(r projects.Report) bool { return r.ID == m.ID }) {
 			r.text = "线程回报"
+			if home {
+				r.text = "项目回报"
+			}
 		}
 		out = append(out, r)
 	}
@@ -203,8 +236,45 @@ func waitingRows(thread string, bubbles []bubble, queue []projects.Outgoing, rep
 	return out
 }
 
+const reportHead = "[SuperIU 回报 "
+
+func homeReport(r *row, p projects.Project) {
+	r.kind = "homeReport"
+	if rest, ok := strings.CutPrefix(r.text, reportHead); ok {
+		id, _, _ := strings.Cut(rest, "]")
+		for _, rep := range p.Reports {
+			if rep.ID == id {
+				var names []string
+				for _, it := range rep.Items {
+					if it.Title != "" {
+						names = append(names, it.Title)
+					}
+					if it.Project != "" {
+						r.targets = append(r.targets, reportTarget{id: it.Project, name: it.Title})
+					}
+				}
+				if len(names) > 0 {
+					r.title = strings.Join(names, "、")
+				}
+				return
+			}
+		}
+	}
+	if r.title != "" {
+		parts := strings.Split(r.title, "、")
+		for i, part := range parts {
+			parts[i] = strings.TrimPrefix(part, "#0 ")
+		}
+		r.title = strings.Join(parts, "、")
+	}
+}
+
 // lead conversations read as one. Earlier stretches show once they are loaded.
 func mainRows(p projects.Project, messages func(thread string) ([]harness.Message, bool)) []row {
+	return mainRowsIn(projects.State{}, p, messages)
+}
+
+func mainRowsIn(st projects.State, p projects.Project, messages func(thread string) ([]harness.Message, bool)) []row {
 	var rows []row
 	leads := p.Leads
 	if len(leads) == 0 && p.PrimaryID != "" {
@@ -241,7 +311,14 @@ func mainRows(p projects.Project, messages func(thread string) ([]harness.Messag
 			start = 0
 		}
 		m, _ := messages(l.Thread)
-		part := messageRows(l.Thread, between(m, from, msgTo), marks(p, start, to))
+		part := messageRows(l.Thread, between(m, from, msgTo), marksIn(st, p, start, to))
+		if p.Home {
+			for j := range part {
+				if part[j].kind == "report" {
+					homeReport(&part[j], p)
+				}
+			}
+		}
 		if from != 0 {
 			// The same record can hold two stretches.
 			for j := range part {

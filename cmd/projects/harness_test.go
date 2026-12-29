@@ -80,6 +80,7 @@ func (s *fakeServer) cloneState() projects.State {
 		p.Leads = slices.Clone(p.Leads)
 		p.Reports = slices.Clone(p.Reports)
 		p.Notes = slices.Clone(p.Notes)
+		p.Asks = slices.Clone(p.Asks)
 		p.Features = slices.Clone(p.Features)
 		for j := range p.Features {
 			p.Features[j].Threads = slices.Clone(p.Features[j].Threads)
@@ -295,6 +296,15 @@ func (s *fakeServer) Call(q rpc.Request) (rpc.Response, error) {
 		for i := range s.state.Projects {
 			if s.state.Projects[i].ID == q.Project {
 				s.state.Projects[i].Archived = q.Archived
+				s.version++
+				s.cursor++
+			}
+		}
+		return s.snapLocked(), nil
+	case "pin":
+		for i := range s.state.Projects {
+			if s.state.Projects[i].ID == q.Project {
+				s.state.Projects[i].Pinned = q.Pinned
 				s.version++
 				s.cursor++
 			}

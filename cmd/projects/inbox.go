@@ -48,7 +48,11 @@ func chatUrgent(p projects.Project, id string, live map[string]rpc.Live) (m, lin
 	chat := projects.Feature{Threads: []projects.Thread{{ID: id}}}
 	m, line = markOf(chat, live), inboxLine(chat, live)
 	if loop && m != "needs" {
-		m, line = "needs", "连续多次都是线程回报在推动，等你说一句"
+		if p.Home {
+			m, line = "needs", "连续多次都是项目回报在推动，等你说一句"
+		} else {
+			m, line = "needs", "连续多次都是线程回报在推动，等你说一句"
+		}
 	}
 	return m, line, true
 }
@@ -110,7 +114,11 @@ func inboxItems(state projects.State, live map[string]rpc.Live, now time.Time, c
 				continue
 			}
 			since := live[id].Since
-			add(entry{inboxItem{ref: ref{project: p.ID}, id: "chat:" + id, title: "主对话", name: p.Name, mark: m, line: line, time: ago(now, since), group: "yours"}, markRank[m], since})
+			title, name := "主对话", p.Name
+			if p.Home {
+				title, name = "SuperIU 助手", ""
+			}
+			add(entry{inboxItem{ref: ref{project: p.ID}, id: "chat:" + id, title: title, name: name, mark: m, line: line, time: ago(now, since), group: "yours"}, markRank[m], since})
 		}
 		for _, f := range p.Features {
 			if f.Archived {
@@ -318,13 +326,17 @@ func (w *window) inboxCard(i inboxItem) {
 		}
 		return hoverWash
 	})
+	cardLabel := i.title
+	if i.name != "" {
+		cardLabel += "，" + i.name
+	}
 	hbox(s.Width(s.Fill), s.Margin(0, 0, sp8, 0), sheet, s.Padding(sp4), s.Gap(sp4), s.Dynamic(func() s.Attr {
 		if open() {
 			return s.Of(s.Background(colorPick), s.BorderColor(colorPick))
 		}
 		return s.Attr{}
 	})).Children(func() {
-		press(i.title+"，"+i.name, func() { w.openInboxItem(i) }, wash, flex, s.Padding(sp8, sp8, sp8, sp12), s.Gap(sp12), s.Align(s.Start)).
+		press(cardLabel, func() { w.openInboxItem(i) }, wash, flex, s.Padding(sp8, sp8, sp8, sp12), s.Gap(sp12), s.Align(s.Start)).
 			ContextMenu(func(m *ui.Menu) { w.inboxMenu(m, i) }).Children(func() {
 			hbox(s.Height(22), s.NoShrink(true)).Children(func() { mark(i.mark, 17, i.part) })
 			vbox(flex, s.Gap(sp2)).Children(func() {
@@ -335,7 +347,9 @@ func (w *window) inboxCard(i inboxItem) {
 				if i.line != "" {
 					ui.Text(i.line).Style(typeUI, s.TextColor(colorBody), s.MaxLines(2), s.Ellipsis("…"), s.MinWidth(0))
 				}
-				ui.Text(i.name).Style(typeCaption, oneLine)
+				if i.name != "" {
+					ui.Text(i.name).Style(typeCaption, oneLine)
+				}
 			})
 		})
 		if i.mark == "review" {
@@ -373,7 +387,11 @@ func (w *window) inboxMenu(m *ui.Menu, i inboxItem) {
 	if i.task != "" {
 		m.Item("在新窗口中打开").OnClick(func() { a.openTaskWindow(i.project, i.task) })
 	}
-	m.Item("去「" + i.name + "」的主对话").OnClick(func() {
+	menuLabel := "去「" + i.name + "」的主对话"
+	if i.name == "" {
+		menuLabel = "打开 SuperIU 助手"
+	}
+	m.Item(menuLabel).OnClick(func() {
 		if w.kind == winMain {
 			w.selectProject(i.project)
 		} else if p, ok := find(a.state.Peek(), i.project); ok {

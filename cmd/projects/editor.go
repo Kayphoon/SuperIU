@@ -64,6 +64,18 @@ func (w *window) editor() {
 					})
 				}
 			case settings:
+				if p.Home {
+					ui.Text("助手设置").Style(typeTitle)
+					field("指令", "约定工作方式、代码规范或验收步骤", d.notes, fieldAreaH)
+					field("记忆", "记录决策与需要保留的上下文", d.memory, fieldAreaH)
+					ui.Text("指令和记忆会附在每条会话的第一条消息里。主对话也能往记忆里加，加过的会在对话里显示，可以撤回。").Style(typeUI, s.TextColor(colorSoft))
+					submit = "保存设置"
+					save = func() {
+						q := rpc.Request{Op: "update", Project: p.ID, Name: p.Name, Instructions: d.notes.Peek(), Memory: d.memory.Peek()}
+						w.save("保存设置", q, func(st projects.State) int64 { now, _ := find(st, p.ID); return now.Rev }, func(rpc.Response) { home() })
+					}
+					break
+				}
 				ui.Text("项目设置").Style(typeTitle)
 				ui.Text(p.Root).Selectable().Style(typeCaption)
 				field("项目名称", "输入项目名称", d.name, 0)
@@ -99,7 +111,7 @@ func (w *window) editor() {
 				}
 			}
 			hbox(s.Gap(sp6), s.Padding(sp4, 0, 0, 0)).Children(func() {
-				if page == settings {
+				if page == settings && !p.Home {
 					sideBtn("归档项目", func() {
 						if w.leave() {
 							w.write("归档项目", rpc.Request{Op: "archive", Project: p.ID, Archived: true}, nil)
@@ -111,7 +123,7 @@ func (w *window) editor() {
 					sideBtn("取消", func() { w.problem.Set(""); home() }).Disabled(a.locked)
 				}
 				fillBtn(always(submit), save).Disabled(func() bool {
-					return a.locked() || page != createProject && strings.TrimSpace(d.name.Get()) == ""
+					return a.locked() || page != createProject && !p.Home && strings.TrimSpace(d.name.Get()) == ""
 				})
 			})
 		})

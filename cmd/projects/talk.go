@@ -222,13 +222,13 @@ const longText = 3000
 // rowPad is the room above and below one entry of a conversation.
 func rowPad(kind string) (top, bottom float32) {
 	switch kind {
-	case "user", "pending", "waiting":
+	case "user", "relay", "pending", "waiting":
 		return 20, sp10
 	case "assistant":
 		return sp12, sp6
-	case "tools", "report", "brief", "note":
+	case "tools", "report", "homeReport", "brief", "note":
 		return sp2, sp2
-	case "task":
+	case "task", "ask":
 		return 0, 0
 	case "time":
 		return sp24, sp2
@@ -256,8 +256,11 @@ func (w *window) row(t *talk, r row, hold func()) {
 			})
 		})
 	}
-	mine := func(words string, note func()) {
+	mine := func(head, words string, note func()) {
 		vbox(s.Grow(1), s.Align(s.End), s.Gap(sp4)).Children(func() {
+			if head != "" {
+				ui.Text(head).Style(typeCaption)
+			}
 			vbox(s.MaxWidth(bubbleMaxW), s.Padding(sp10, sp16), s.Radius(rad12), s.Background(colorWash), s.Gap(sp8)).Children(func() {
 				w.long(t, r.key, words, hold, func(words string) { ui.Text(words).Selectable().Style(typeInput) })
 			})
@@ -270,7 +273,9 @@ func (w *window) row(t *talk, r row, hold func()) {
 	case "time":
 		ui.Text(r.text).Style(typeCaption, s.TextColor(colorFaint), tabular, s.Grow(1), s.TextAlign(s.Center))
 	case "user":
-		mine(r.text, nil)
+		mine("", r.text, nil)
+	case "relay":
+		mine("SuperIU 助手转来", r.text, nil)
 	case "assistant":
 		vbox(s.Grow(1), s.Basis(0), s.Overflow(s.Clip)).Children(func() { markdown.View(r.text, &prose) })
 	case "notice":
@@ -293,6 +298,28 @@ func (w *window) row(t *talk, r row, hold func()) {
 			title += "：" + r.title
 		}
 		fold(title, func() { ui.Text(r.text).Selectable().Style(typeUI) })
+	case "homeReport":
+		title := "项目回报"
+		if r.title != "" {
+			title += "：" + r.title
+		}
+		fold(title, func() {
+			ui.Text(r.text).Selectable().Style(typeUI)
+			var open []reportTarget
+			st := a.state.Get()
+			for _, target := range r.targets {
+				if proj, ok := find(st, target.id); ok && !proj.Archived {
+					open = append(open, target)
+				}
+			}
+			if len(open) > 0 {
+				hbox(s.Gap(sp6), s.Wrap(true)).Children(func() {
+					for _, target := range open {
+						sideBtn("打开 "+target.name, func() { w.selectProject(target.id) })
+					}
+				})
+			}
+		})
 	case "brief":
 		fold("自动附上的说明，里面有项目指令和记忆", func() { ui.Text(r.text).Selectable().Style(typeUI) })
 	case "earlier":
@@ -301,6 +328,8 @@ func (w *window) row(t *talk, r row, hold func()) {
 		})
 	case "task":
 		w.dispatchLine(t.project, r.item)
+	case "ask":
+		w.askLine(r.item, r.title, r.text)
 	case "note":
 		hbox(s.Grow(1), s.Gap(sp8)).Children(func() {
 			icon(icoCheck, 14, colorFaint)
@@ -310,7 +339,7 @@ func (w *window) row(t *talk, r row, hold func()) {
 			}).Disabled(a.locked)
 		})
 	case "pending":
-		mine(r.text, func() {
+		mine("", r.text, func() {
 			ui.Text(func() string {
 				for _, b := range t.bubbles.Get() {
 					if b.id == r.item {
@@ -332,7 +361,7 @@ func (w *window) row(t *talk, r row, hold func()) {
 			}
 		})
 	case "waiting":
-		mine(r.text, func() {
+		mine("", r.text, func() {
 			ui.Text(map[string]string{"queued": "等它能收的时候发", "sending": "正在发…", "uncertain": "未确认送达，没有自动重发"}[r.title]).Style(typeCaption, s.TextColor(deliveryInk(r.title)))
 			act := func(op string) func() {
 				return func() {
@@ -351,6 +380,58 @@ func (w *window) row(t *talk, r row, hold func()) {
 			}
 		})
 	}
+}
+
+func (w *window) askLine(projectID, askID, text string) {
+	type line struct {
+		name, mark, status string
+		clickable          bool
+	}
+	ui.DynamicOn(func() line {
+		st := w.app.state.Get()
+		proj, ok := findAny(st, projectID)
+		if !ok {
+			return line{name: "已删除项目", mark: "archived", status: "已归档"}
+		}
+		if proj.Archived {
+			return line{name: proj.Name, mark: "archived", status: "已归档"}
+		}
+		done := false
+		for _, ask := range proj.Asks {
+			if ask.ID == askID {
+				done = ask.Done
+				break
+			}
+		}
+		if done {
+			return line{name: proj.Name, mark: "done", status: "已回报", clickable: true}
+		}
+		live := w.app.live.Get()
+		switch {
+		case projectMark(proj, live) == "needs":
+			return line{name: proj.Name, mark: "needs", status: "等你定", clickable: true}
+		case proj.Held != "":
+			return line{name: proj.Name, mark: "stopped", status: "已暂停", clickable: true}
+		default:
+			return line{name: proj.Name, mark: "doing", status: "进行中", clickable: true}
+		}
+	}, func(l line) {
+		body := func() {
+			mark(l.mark, markSize, 0)
+			ui.Text("转给 "+l.name).Style(typeUIStrong, s.NoShrink(true), s.NoWrap(true))
+			if text != "" {
+				ui.Text(text).Style(typeCaption, flex, oneLine).TooltipTruncated()
+			} else {
+				ui.Spacer()
+			}
+			ui.Text(l.status).Style(typeCaption, s.TextColor(stateInk(l.mark)), s.NoShrink(true), s.NoWrap(true))
+		}
+		if l.clickable {
+			press("转给 "+l.name, func() { w.selectProject(projectID) }, hoverWash, s.Width(s.Fill), s.Height(iconBtnSize), s.Padding(0, sp8), s.Gap(sp10)).Children(body)
+			return
+		}
+		hbox(s.Width(s.Fill), s.Height(iconBtnSize), s.Padding(0, sp8), s.Gap(sp10)).Children(body)
+	})
 }
 
 // deliveryInk is rose for a message that may not have arrived.
@@ -497,7 +578,7 @@ func (w *window) keys(t *talk) {
 
 // draftArea is where a message is written. Enter sends it and Shift+Enter
 // breaks the line; the input method keeps its own Enter while it composes.
-func (w *window) draftArea(t *talk, label string, hint, blocked func() string, send func(string), look s.Attr) {
+func (w *window) draftArea(t *talk, label string, hint, blocked func() string, send func(string), look s.Attr) *ui.TextAreaElement {
 	var area *ui.TextAreaElement
 	area = ui.TextArea(t.draft).Placeholder(hint).Lines(1, composerMaxLines).OnSubmit(func() { submit(t, blocked, send) }).OnTextKey(func(k ui.TextKey) bool {
 		if k.Key != ui.KeyEnter || k.Mods != 0 || area.Composing() {
@@ -510,6 +591,7 @@ func (w *window) draftArea(t *talk, label string, hint, blocked func() string, s
 		return true
 	})
 	area.Label(label).Style(bare, s.PlaceholderColor(colorFaint), look)
+	return area
 }
 
 func submit(t *talk, blocked func() string, send func(string)) {
@@ -556,12 +638,13 @@ func (w *window) sendButton(t *talk, blocked func() string, send func(string)) {
 }
 
 // composer is where the main chat is written to. tools stand at its lower left.
-func (w *window) composer(t *talk, hint, blocked func() string, send func(string), tools func()) {
+func (w *window) composer(t *talk, hint, blocked func() string, send func(string), tools func()) *ui.TextAreaElement {
+	var area *ui.TextAreaElement
 	hbox(s.Width(s.Fill), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 		vbox(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Padding(sp12, sp36, sp24, sp36), s.Gap(sp8)).Children(func() {
 			whyLine(blocked)
 			vbox(sheet, s.Padding(sp12, sp10, sp10, sp16), s.Gap(sp8), s.Width(s.Fill)).Role(ui.RoleGroup).Label("消息输入区").Children(func() {
-				w.draftArea(t, "消息草稿", hint, blocked, send, s.Of(typeInput, s.Width(s.Fill)))
+				area = w.draftArea(t, "消息草稿", hint, blocked, send, s.Of(typeInput, s.Width(s.Fill)))
 				hbox(s.Gap(sp4)).Children(func() {
 					if tools != nil {
 						tools()
@@ -572,6 +655,7 @@ func (w *window) composer(t *talk, hint, blocked func() string, send func(string
 			})
 		})
 	})
+	return area
 }
 
 // replyBox is one line to a thread, along the bottom of its page.

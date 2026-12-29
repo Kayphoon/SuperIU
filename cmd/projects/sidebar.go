@@ -137,8 +137,11 @@ func (w *window) sidebar(drawer bool) {
 			iconBtn(icoSidebar, "关闭侧栏", "关闭侧栏", func() { w.sidebarOpen.Set(false) })
 		}
 	})
-	vbox(s.Padding(sp6, sp10, 0, sp10), s.NoShrink(true)).Children(func() {
-		ui.Show(a.ready, w.inboxRow)
+	vbox(s.Padding(sp6, sp10, 0, sp10), s.Gap(sp2), s.NoShrink(true)).Children(func() {
+		ui.Show(a.ready, func() {
+			w.assistantRow()
+			w.inboxRow()
+		})
 	})
 	ui.Show(a.ready, func() {
 		ui.ScrollView().Style(flex).Children(func() {
@@ -155,16 +158,68 @@ func (w *window) sidebar(drawer bool) {
 	w.connectionBar()
 }
 
+func assistantMark(p projects.Project, live map[string]rpc.Live) string {
+	if m := projectMark(p, live); m != "" {
+		return m
+	}
+	if threadMark(live[p.PrimaryID].State) == "doing" {
+		return "doing"
+	}
+	return ""
+}
+
+func (w *window) assistantRow() {
+	a := w.app
+	ui.Show(func() bool {
+		_, ok := a.state.Get().Home()
+		return ok
+	}, func() {
+		current := func() bool {
+			home, ok := a.state.Get().Home()
+			return ok && w.page.Get() != allTasks && w.page.Get() != createProject && w.selected.Get() == home.ID
+		}
+		press("SuperIU 助手", func() {
+			if home, ok := a.state.Peek().Home(); ok {
+				w.selectProject(home.ID)
+			}
+		}, picked(current), s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).Children(func() {
+			icon(icoMessageCircle, iconSize, colorSoft).Style(s.Dynamic(func() s.Attr {
+				if current() {
+					return s.TextColor(colorInk)
+				}
+				return s.TextColor(colorSoft)
+			}))
+			ui.Text("SuperIU 助手").Style(tx(14, 20, s.Regular, colorInk), flex, oneLine)
+			ui.DynamicOn(func() string {
+				home, ok := a.state.Get().Home()
+				if !ok {
+					return ""
+				}
+				return assistantMark(home, a.live.Get())
+			}, func(m string) {
+				if m != "" {
+					mark(m, markSize, 0)
+				}
+			})
+		})
+	})
+}
+
 func (w *window) projectList() {
 	a := w.app
 	activeProjects := func() []projects.Project {
-		var out []projects.Project
-		for _, p := range a.state.Get().Projects {
-			if !p.Archived {
-				out = append(out, p)
+		var pinned, rest []projects.Project
+		for _, p := range regularProjects(a.state.Get()) {
+			if p.Archived {
+				continue
+			}
+			if p.Pinned {
+				pinned = append(pinned, p)
+			} else {
+				rest = append(rest, p)
 			}
 		}
-		return out
+		return append(pinned, rest...)
 	}
 	visibleIDs := func() []string {
 		active := activeProjects()
@@ -179,7 +234,7 @@ func (w *window) projectList() {
 		selected := w.selected.Get()
 		var out []string
 		for i, p := range active {
-			if i < 8 || p.ID == selected || projectMark(p, live) != "" {
+			if i < 8 || p.Pinned || p.ID == selected || projectMark(p, live) != "" {
 				out = append(out, p.ID)
 			}
 		}
@@ -187,7 +242,7 @@ func (w *window) projectList() {
 	}
 	archivedIDs := func() []string {
 		var out []string
-		for _, p := range a.state.Get().Projects {
+		for _, p := range regularProjects(a.state.Get()) {
 			if p.Archived {
 				out = append(out, p.ID)
 			}
@@ -254,6 +309,16 @@ func (w *window) projectRow(id string) {
 	press(id, func() { w.selectProject(id) }, picked(current), s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).
 		Label(name).
 		ContextMenu(func(m *ui.Menu) {
+			if _, ok := a.state.Peek().Home(); ok {
+				p, _ := find(a.state.Peek(), id)
+				label := "置顶"
+				if p.Pinned {
+					label = "取消置顶"
+				}
+				m.Item(label).OnClick(func() {
+					w.write(label, rpc.Request{Op: "pin", Project: id, Pinned: !p.Pinned}, nil)
+				})
+			}
 			m.Item("在新窗口中打开任务列表").OnClick(func() { a.openTaskListWindow(id) })
 			m.Item("项目设置").OnClick(func() {
 				if !w.leave() {
@@ -273,6 +338,12 @@ func (w *window) projectRow(id string) {
 			return s.TextColor(colorSoft)
 		}))
 		ui.Text(name).Style(tx(14, 20, s.Regular, colorInk), flex, oneLine).TooltipTruncated()
+		ui.Show(func() bool {
+			p, ok := find(a.state.Get(), id)
+			return ok && p.Pinned
+		}, func() {
+			icon(icoPin, 13, colorFaint)
+		})
 		ui.DynamicOn(func() string {
 			p, ok := find(a.state.Get(), id)
 			if !ok {

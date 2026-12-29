@@ -1,0 +1,406 @@
+package main
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/Kayphoon/SuperIU/internal/harness"
+	"github.com/Kayphoon/SuperIU/internal/projects"
+	"github.com/Kayphoon/SuperIU/internal/rpc"
+	"github.com/egoist/mygo/ui"
+)
+
+func assistantFixture(t *testing.T) *fakeServer {
+	t.Helper()
+	now := time.Unix(1_000_000, 0).UnixMilli()
+	return newFakeServer(t, projects.State{
+		Active: "p1",
+		Projects: []projects.Project{
+			{
+				ID: "home", Name: "SuperIU 助手", Home: true,
+				Instructions: "先看全局再转交。", Memory: "默认用中文汇报。",
+			},
+			{
+				ID: "p1", Name: "项目甲", Root: "/p1", PrimaryID: "l1", Pinned: true,
+				ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}},
+				Features: []projects.Feature{
+					{ID: "f1", Title: "登录限流", Status: "review", UpdatedAt: now, Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex"}}},
+				},
+			},
+			{
+				ID: "p2", Name: "项目乙", Root: "/p2", PrimaryID: "l2",
+				ProjectThreads: []projects.Thread{{ID: "l2", Agent: "codex"}},
+			},
+		},
+	}, map[string]rpc.Live{
+		"l1": {Thread: "l1", State: "idle", Size: 1},
+		"l2": {Thread: "l2", State: "idle", Size: 1},
+		"t1": {Thread: "t1", State: "done"},
+	})
+}
+
+func TestAssistantDefaultAndEmptyProjects(t *testing.T) {
+	// With assistant, default page is assistant even if Active is a regular project.
+	s := assistantFixture(t)
+	s.messages["l1"] = []harness.Message{{ID: "m1", Role: "assistant", Text: "项目甲已就绪", At: 1}}
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "有什么要做的，直接说")
+
+	// Without assistant, default page is Active project as before.
+	sNoHome := newFakeServer(t, projects.State{
+		Active: "p1",
+		Projects: []projects.Project{
+			{ID: "p1", Name: "项目甲", Root: "/p1", PrimaryID: "l1", ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}}},
+		},
+	}, map[string]rpc.Live{"l1": {Thread: "l1", State: "idle", Size: 1}})
+	sNoHome.messages["l1"] = []harness.Message{{ID: "m1", Role: "assistant", Text: "项目甲已就绪", At: 1}}
+	ttNoHome := openTestUI(t, sNoHome, 1360, 860)
+	waitText(t, ttNoHome, "项目甲已就绪")
+	if _, ok := ttNoHome.Find("SuperIU 助手"); ok {
+		t.Fatal("assistant row should not appear without Home project")
+	}
+
+	// Only assistant, no regular projects: opens assistant page, not createProject.
+	sOnlyHome := newFakeServer(t, projects.State{
+		Projects: []projects.Project{{ID: "home", Name: "SuperIU 助手", Home: true}},
+	}, nil)
+	ttOnly := openTestUI(t, sOnlyHome, 1360, 860)
+	waitText(t, ttOnly, "有什么要做的，直接说")
+	if ttOnly.HasExactText("添加 dev 项目") {
+		t.Fatal("should not jump directly to createProject when assistant exists")
+	}
+	mustClick(t, ttOnly, "新增项目")
+	waitText(t, ttOnly, "添加 dev 项目")
+}
+
+func TestAssistantExcludedFromCountsAndNoTaskPane(t *testing.T) {
+	var projs []projects.Project
+	projs = append(projs, projects.Project{ID: "home", Name: "SuperIU 助手", Home: true})
+	for i := 1; i <= 8; i++ {
+		projs = append(projs, projects.Project{
+			ID: fmt.Sprintf("p%d", i), Name: fmt.Sprintf("项目%d", i), Root: fmt.Sprintf("/p%d", i),
+			PrimaryID: fmt.Sprintf("l%d", i), ProjectThreads: []projects.Thread{{ID: fmt.Sprintf("l%d", i), Agent: "claude"}},
+		})
+	}
+	s := newFakeServer(t, projects.State{Active: "p1", Projects: projs}, nil)
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "有什么要做的，直接说")
+	if tt.HasExactText("显示全部") {
+		t.Fatal("assistant must not be counted toward the 8-project limit")
+	}
+	if _, ok := tt.Find("任务栏"); ok {
+		t.Fatal("assistant page must not show task pane toggle")
+	}
+	if tt.HasExactText("手动新建") {
+		t.Fatal("assistant page must not show task pane")
+	}
+
+	// Switch to regular project: task pane is open by default.
+	mustClick(t, tt, "项目1")
+	waitText(t, tt, "手动新建")
+	mustClick(t, tt, "收起任务栏")
+	waitCond(t, tt, "task pane closed", func() bool { return !tt.HasExactText("手动新建") })
+
+	// Switch to assistant and back: task pane remains closed.
+	mustClick(t, tt, "SuperIU 助手")
+	waitText(t, tt, "有什么要做的，直接说")
+	mustClick(t, tt, "项目1")
+	waitText(t, tt, "说目标，主对话来拆")
+	if tt.HasExactText("手动新建") {
+		t.Fatal("task pane state should be preserved when switching via assistant")
+	}
+}
+
+func TestAssistantSettingsSave(t *testing.T) {
+	s := assistantFixture(t)
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "有什么要做的，直接说")
+	mustClick(t, tt, "项目更多")
+	if err := tt.ChooseMenuItem("助手设置"); err != nil {
+		t.Fatal(err)
+	}
+	waitText(t, tt, "助手设置")
+	if tt.HasExactText("项目名称") || tt.HasExactText("派工规则") || tt.HasExactText("归档项目") {
+		t.Fatalf("unexpected project fields in assistant settings: %q", tt.Texts())
+	}
+	mustClick(t, tt, "指令")
+	tt.Type("只问关键进展")
+	mustClick(t, tt, "记忆")
+	tt.Type("保留上下文")
+	mustClick(t, tt, "保存设置")
+	waitText(t, tt, "有什么要做的，直接说")
+	calls := s.callsOf("update")
+	if len(calls) != 1 || calls[0].Project != "home" || calls[0].Dispatch != "" {
+		t.Fatalf("unexpected update call: %+v", calls)
+	}
+}
+
+func TestAssistantExamplesFillNotSend(t *testing.T) {
+	s := assistantFixture(t)
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "1 件等你批阅")
+	mustClick(t, tt, "各个项目现在进展怎么样")
+	waitText(t, tt, "各个项目现在进展怎么样")
+	if len(s.callsOf("start")) != 0 {
+		t.Fatal("clicking example must not send")
+	}
+	// Clicking second example must not overwrite non-empty draft.
+	mustClick(t, tt, "有什么在等我定")
+	if !tt.HasExactText("各个项目现在进展怎么样") {
+		t.Fatal("second example overwrote existing draft")
+	}
+	mustClick(t, tt, "1 件等你批阅")
+	waitText(t, tt, "登录限流")
+}
+
+func TestAssistantRelayReportAndAsks(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UnixMilli()
+	s := newFakeServer(t, projects.State{
+		Active: "p1",
+		Projects: []projects.Project{
+			{
+				ID: "home", Name: "SuperIU 助手", Home: true, PrimaryID: "h1",
+				ProjectThreads: []projects.Thread{{ID: "h1", Agent: "claude"}},
+				Reports: []projects.Report{{
+					ID: "r1", At: now + 5000, Sent: true,
+					Items: []projects.Result{
+						{Project: "p1", Thread: "l1", Title: "项目甲", N: 0, Text: "已完成"},
+						{Project: "p5", Thread: "l5", Title: "项目戊", N: 0, Text: "已归档"},
+					},
+				}},
+			},
+			{
+				ID: "p1", Name: "项目甲", Root: "/p1", PrimaryID: "l1",
+				ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}},
+				Asks: []projects.Ask{
+					{ID: "a1", At: now + 2000, Text: "检查限流阈值"},
+					{ID: "a2", At: now + 2100, Text: "顺便看下日志"},
+				},
+			},
+			{
+				ID: "p2", Name: "项目乙", Root: "/p2", PrimaryID: "l2", Held: "user",
+				ProjectThreads: []projects.Thread{{ID: "l2", Agent: "codex"}},
+				Asks:           []projects.Ask{{ID: "a3", At: now + 2500, Text: "补齐单测"}},
+			},
+			{
+				ID: "p3", Name: "项目丙", Root: "/p3", PrimaryID: "l3",
+				ProjectThreads: []projects.Thread{{ID: "l3", Agent: "pi"}},
+				Asks:           []projects.Ask{{ID: "a4", At: now + 3000, Text: "跑通构建"}},
+			},
+			{
+				ID: "p4", Name: "项目丁", Root: "/p4", PrimaryID: "l4",
+				ProjectThreads: []projects.Thread{{ID: "l4", Agent: "agy"}},
+				Asks:           []projects.Ask{{ID: "a5", At: now + 3500, Text: "整理文档", Done: true}},
+			},
+			{
+				ID: "p5", Name: "项目戊", Root: "/p5", PrimaryID: "l5", Archived: true,
+				ProjectThreads: []projects.Thread{{ID: "l5", Agent: "claude"}},
+				Asks:           []projects.Ask{{ID: "a6", At: now + 3800, Text: "旧任务"}},
+			},
+		},
+	}, map[string]rpc.Live{
+		"h1": {Thread: "h1", State: "idle", Size: 1},
+		"l1": {Thread: "l1", State: "needs_you", Ask: &harness.Ask{ID: "q1", Question: "选阈值"}},
+		"l2": {Thread: "l2", State: "idle", Size: 1},
+		"l3": {Thread: "l3", State: "working", Step: "编译中"},
+		"l4": {Thread: "l4", State: "idle", Size: 1},
+	})
+	s.messages["h1"] = []harness.Message{
+		{ID: "m1", Role: "user", Text: "帮我问下各项目进度", At: now + 1000},
+		{ID: "m2", Role: "user", Kind: "report", Text: "[SuperIU 回报 r1]\n项目甲已完成。", At: now + 5000},
+	}
+	s.messages["l1"] = []harness.Message{
+		{ID: "lm1", Role: "user", Kind: "relay", Title: "SuperIU 助手", Text: "请检查限流阈值", At: now + 2000},
+	}
+
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "项目回报：项目甲、项目戊")
+	if tt.HasText("#0") {
+		t.Fatalf("project report must not contain #0: %q", tt.Texts())
+	}
+	for _, want := range []string{"等你定", "已暂停", "进行中", "已回报", "已归档"} {
+		if !tt.HasExactText(want) {
+			t.Fatalf("missing ask status %q in %q", want, tt.Texts())
+		}
+	}
+	// Two asks for p1 must not be merged.
+	if countSubstring(tt.Texts(), "转给 项目甲") != 2 {
+		t.Fatalf("expected 2 separate ask rows for p1, got %q", tt.Texts())
+	}
+	// Archived ask row must not navigate on click.
+	mustClick(t, tt, "转给 项目戊")
+	if !tt.HasExactText("项目回报：项目甲、项目戊") {
+		t.Fatal("clicking archived ask row must not navigate")
+	}
+
+	// Expand report and verify open buttons (archived p5 omitted).
+	mustClick(t, tt, "项目回报：项目甲、项目戊")
+	waitText(t, tt, "打开 项目甲")
+	if tt.HasExactText("打开 项目戊") {
+		t.Fatal("archived project must not have open button in report")
+	}
+	mustClick(t, tt, "打开 项目甲")
+	waitText(t, tt, "SuperIU 助手转来")
+	waitText(t, tt, "请检查限流阈值")
+}
+
+func TestSidebarPinOrderMenuAndOverflow(t *testing.T) {
+	var projs []projects.Project
+	projs = append(projs, projects.Project{ID: "home", Name: "SuperIU 助手", Home: true})
+	for i := 1; i <= 11; i++ {
+		pinned := i >= 3 // 9 pinned projects (p03..p11), 2 unpinned (p01, p02)
+		projs = append(projs, projects.Project{
+			ID: fmt.Sprintf("p%02d", i), Name: fmt.Sprintf("项目%02d", i), Root: fmt.Sprintf("/p%02d", i),
+			Pinned: pinned, PrimaryID: fmt.Sprintf("l%02d", i),
+			ProjectThreads: []projects.Thread{{ID: fmt.Sprintf("l%02d", i), Agent: "claude"}},
+		})
+	}
+	s := newFakeServer(t, projects.State{Projects: projs}, nil)
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "项目11")
+	if !tt.HasExactText("显示全部") {
+		t.Fatal("expected 显示全部 for unpinned overflow projects")
+	}
+	// All 9 pinned projects must be visible without clicking 显示全部.
+	for i := 3; i <= 11; i++ {
+		if _, ok := tt.Find(fmt.Sprintf("项目%02d", i)); !ok {
+			t.Fatalf("pinned project%02d should never be collapsed", i)
+		}
+	}
+	// Unpinned p01, p02 are collapsed until 显示全部.
+	if _, ok := tt.Find("项目01"); ok {
+		t.Fatal("unpinned project01 should be collapsed when >8 projects")
+	}
+
+	// Unpin p03 via context menu.
+	tt.RightClick("项目03")
+	if err := tt.ChooseMenuItem("取消置顶"); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(t, tt, "unpin call", func() bool { return len(s.callsOf("pin")) == 1 })
+	if got := s.callsOf("pin")[0]; got.Project != "p03" || got.Pinned {
+		t.Fatalf("unexpected pin request: %+v", got)
+	}
+
+	// Show all and pin p01 via context menu.
+	mustClick(t, tt, "显示全部")
+	waitText(t, tt, "项目01")
+	tt.RightClick("项目01")
+	if err := tt.ChooseMenuItem("置顶"); err != nil {
+		t.Fatal(err)
+	}
+	waitCond(t, tt, "pin call", func() bool { return len(s.callsOf("pin")) == 2 })
+	if got := s.callsOf("pin")[1]; got.Project != "p01" || !got.Pinned {
+		t.Fatalf("unexpected pin request: %+v", got)
+	}
+}
+
+func TestInboxAssistantNeedsYou(t *testing.T) {
+	s := newFakeServer(t, projects.State{
+		Projects: []projects.Project{
+			{ID: "home", Name: "SuperIU 助手", Home: true, PrimaryID: "h1", ProjectThreads: []projects.Thread{{ID: "h1", Agent: "claude"}}},
+		},
+	}, map[string]rpc.Live{
+		"h1": {Thread: "h1", State: "needs_you", Ask: &harness.Ask{ID: "q1", Question: "先做哪个项目？"}, Since: 1000},
+	})
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "有什么要做的，直接说")
+	mustClick(t, tt, "任务")
+	waitText(t, tt, "先做哪个项目？")
+	if tt.HasExactText("主对话") {
+		t.Fatal("assistant in inbox must not show duplicate 主对话 title")
+	}
+	tt.RightClick("先做哪个项目？")
+	if err := tt.ChooseMenuItem("打开 SuperIU 助手"); err != nil {
+		t.Fatal(err)
+	}
+	waitText(t, tt, "选一项")
+}
+
+func TestAssistantScreenshots(t *testing.T) {
+	bothModes(t, func(t *testing.T, mode string, opt ui.TesterOptions) {
+		now := time.Unix(1_000_000, 0).UnixMilli()
+		s := newFakeServer(t, projects.State{
+			Active: "p1",
+			Projects: []projects.Project{
+				{
+					ID: "home", Name: "SuperIU 助手", Home: true,
+					Instructions: "先看全局再转交。", Memory: "默认用中文汇报。",
+				},
+				{
+					ID: "p1", Name: "前端改版", Root: "/web", PrimaryID: "l1", Pinned: true,
+					ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}},
+					Features: []projects.Feature{
+						{ID: "f1", Title: "导航栏样式", Status: "review", UpdatedAt: now, Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex"}}},
+					},
+				},
+				{
+					ID: "p2", Name: "接口网关", Root: "/api", PrimaryID: "l2", Pinned: true,
+					ProjectThreads: []projects.Thread{{ID: "l2", Agent: "codex"}},
+				},
+				{
+					ID: "p3", Name: "文档站点", Root: "/docs", PrimaryID: "l3",
+					ProjectThreads: []projects.Thread{{ID: "l3", Agent: "pi"}},
+				},
+			},
+		}, map[string]rpc.Live{
+			"l1": {Thread: "l1", State: "idle", Size: 1},
+			"l2": {Thread: "l2", State: "idle", Size: 1},
+			"l3": {Thread: "l3", State: "idle", Size: 1},
+			"t1": {Thread: "t1", State: "done"},
+		})
+
+		// 1. 1360 助手第一次打开
+		tt := openTestUI(t, s, 1360, 860, opt)
+		waitText(t, tt, "有什么要做的，直接说")
+		saveShot(t, tt, "assistant-"+mode+"-1360-first")
+
+		// 2. 助手设置
+		mustClick(t, tt, "项目更多")
+		if err := tt.ChooseMenuItem("助手设置"); err != nil {
+			t.Fatal(err)
+		}
+		waitText(t, tt, "助手设置")
+		saveShot(t, tt, "assistant-"+mode+"-settings")
+		mustClick(t, tt, "取消")
+
+		// 3. 1360 助手有对话、三行不同状态的转交和项目回报
+		s.messages["h1"] = []harness.Message{
+			{ID: "m1", Role: "user", Text: "帮我安排前端改版、接口网关和文档站点的任务", At: now + 1000},
+			{ID: "m2", Role: "assistant", Text: "好的，我把三件事分别转给对应项目：", At: now + 1500},
+			{ID: "m3", Role: "user", Kind: "report", Text: "[SuperIU 回报 r1]\n文档站点已完成构建。", At: now + 4000},
+		}
+		s.messages["l1"] = []harness.Message{
+			{ID: "lm1", Role: "user", Kind: "relay", Title: "SuperIU 助手", Text: "请确认导航栏配色方案", At: now + 2000},
+			{ID: "lm2", Role: "assistant", Text: "我有两个配色方案，等你确认。", At: now + 2500},
+		}
+		s.push(func() {
+			s.state.Projects[0].PrimaryID = "h1"
+			s.state.Projects[0].ProjectThreads = []projects.Thread{{ID: "h1", Agent: "claude"}}
+			s.state.Projects[0].Reports = []projects.Report{{
+				ID: "r1", At: now + 4000, Sent: true,
+				Items: []projects.Result{{Project: "p3", Thread: "l3", Title: "文档站点", N: 0, Text: "已完成构建"}},
+			}}
+			s.state.Projects[1].Asks = []projects.Ask{{ID: "a1", At: now + 2000, Text: "确认导航栏配色方案"}}
+			s.state.Projects[2].Asks = []projects.Ask{{ID: "a2", At: now + 2200, Text: "压测限流接口"}}
+			s.state.Projects[3].Asks = []projects.Ask{{ID: "a3", At: now + 2400, Text: "发布新版文档", Done: true}}
+			s.live["h1"] = rpc.Live{Thread: "h1", State: "idle", Size: 1}
+			s.live["l1"] = rpc.Live{Thread: "l1", State: "needs_you", Ask: &harness.Ask{ID: "q1", Question: "用哪个方案？"}}
+			s.live["l2"] = rpc.Live{Thread: "l2", State: "working", Step: "跑压测"}
+		})
+		waitText(t, tt, "项目回报：文档站点")
+		saveShot(t, tt, "assistant-"+mode+"-1360-chat")
+
+		// 4. 1360 项目里有 relay 行且有两个置顶
+		mustClick(t, tt, "前端改版")
+		waitText(t, tt, "SuperIU 助手转来")
+		saveShot(t, tt, "assistant-"+mode+"-1360-project")
+
+		// 5. 760 抽屉
+		tt.Resize(760, 860)
+		mustClick(t, tt, "侧栏")
+		waitText(t, tt, "SuperIU 助手")
+		saveShot(t, tt, "assistant-"+mode+"-760-drawer")
+	})
+}

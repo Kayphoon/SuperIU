@@ -73,7 +73,8 @@ func (w *window) mainLayout() {
 		if w.page.Get() == allTasks {
 			return w.pane.Get().task != ""
 		}
-		return w.selected.Get() != "" && w.isTaskPaneOpen()
+		p := w.project()
+		return p.ID != "" && !p.Home && w.isTaskPaneOpen()
 	}
 	docked := func() bool { return w.widthClass() == widthWide && paneVisible() }
 

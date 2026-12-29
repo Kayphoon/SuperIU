@@ -585,14 +585,44 @@ func taskOf(p projects.Project, id string) (projects.Feature, bool) {
 	return p.Features[i], true
 }
 
+// regularProjects returns all projects except the home assistant.
+func regularProjects(state projects.State) []projects.Project {
+	var out []projects.Project
+	for _, p := range state.Projects {
+		if !p.Home {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (w *window) reconcileMain(first bool) {
 	st := w.app.state.Peek()
 	if _, ok := find(st, w.selected.Peek()); !ok {
 		id := ""
-		if _, ok := find(st, st.Active); ok {
-			id = st.Active
-		} else if i := slices.IndexFunc(st.Projects, func(p projects.Project) bool { return !p.Archived }); i >= 0 {
-			id = st.Projects[i].ID
+		if first {
+			if home, ok := st.Home(); ok && !home.Archived {
+				id = home.ID
+			}
+		}
+		if id == "" {
+			for _, p := range regularProjects(st) {
+				if p.Archived {
+					continue
+				}
+				if p.ID == st.Active {
+					id = p.ID
+					break
+				}
+				if id == "" {
+					id = p.ID
+				}
+			}
+		}
+		if id == "" {
+			if home, ok := st.Home(); ok && !home.Archived {
+				id = home.ID
+			}
 		}
 		w.selected.Set(id)
 		w.pane.Set(pane{})

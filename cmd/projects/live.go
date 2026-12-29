@@ -116,9 +116,13 @@ func (a *app) announce(old, now projects.State, before, after map[string]rpc.Liv
 			}
 			a.notify("ask:"+thread, title+" 需要你", body, func() { a.reveal(p.ID, thread) })
 		}
-		tell(p.PrimaryID, p.Name+" 的主对话")
+		leadName := p.Name + " 的主对话"
+		if p.Home {
+			leadName = "SuperIU 助手"
+		}
+		tell(p.PrimaryID, leadName)
 		if p.NextID != "" && p.NextID != p.PrimaryID {
-			tell(p.NextID, p.Name+" 的主对话")
+			tell(p.NextID, leadName)
 		}
 		for _, f := range p.Features {
 			if f.Archived {
@@ -134,7 +138,11 @@ func (a *app) announce(old, now projects.State, before, after map[string]rpc.Liv
 			}
 		}
 		if p.Held == "loop" && was.Held != "loop" {
-			a.notify("held:"+p.ID, p.Name+" 暂停了", "连续多次都是线程回报在推动，等你说一句", func() { a.reveal(p.ID, p.PrimaryID) })
+			title, body := p.Name+" 暂停了", "连续多次都是线程回报在推动，等你说一句"
+			if p.Home {
+				title, body = "SuperIU 助手 暂停了", "连续多次都是项目回报在推动，等你说一句"
+			}
+			a.notify("held:"+p.ID, title, body, func() { a.reveal(p.ID, p.PrimaryID) })
 		}
 	}
 }
