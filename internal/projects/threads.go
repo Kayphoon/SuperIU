@@ -211,6 +211,7 @@ func (p *Project) AddResult(r Result) {
 	}
 	open := &p.Reports[len(p.Reports)-1]
 	open.At, open.Items = now, append(open.Items, r)
+	p.MarkTidyDue(now)
 }
 
 func hasLine(text, line string) bool { return slices.Contains(strings.Split(text, "\n"), line) }
@@ -270,10 +271,12 @@ func (p *Project) Remember(text string) (Note, error) {
 	if text == "" || len(text) > 2000 {
 		return Note{}, errors.New("memory needs one line of up to 2000 bytes")
 	}
+	now := time.Now().UnixMilli()
+	p.MarkTidyDue(now)
 	if hasLine(p.Memory, "- "+text) {
 		return Note{Text: text}, nil
 	}
-	n := Note{ID: rand.Text(), Text: text, At: time.Now().UnixMilli()}
+	n := Note{ID: rand.Text(), Text: text, At: now}
 	p.Memory = strings.TrimRight(p.Memory, "\n")
 	if p.Memory != "" {
 		p.Memory += "\n"
@@ -311,8 +314,12 @@ func (p *Project) MemoryEdit(oldText, newText string) (Note, error) {
 		n = Note{ID: rand.Text(), Text: newText, Old: oldText, Digest: false, At: time.Now().UnixMilli()}
 	case hasLine(p.Digest, "- "+oldText):
 		p.Digest = replaceLine(p.Digest, "- "+oldText, "- "+newText)
-		if !slices.Contains(p.Dropped, oldText) {
-			p.Dropped = append(p.Dropped, oldText)
+		droppedLine := "- " + oldText
+		if !slices.Contains(p.Dropped, droppedLine) {
+			p.Dropped = append(p.Dropped, droppedLine)
+			if extra := len(p.Dropped) - keptDropped; extra > 0 {
+				p.Dropped = slices.Delete(p.Dropped, 0, extra)
+			}
 		}
 		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool {
 			return n.Digest && n.Text == oldText
@@ -323,6 +330,7 @@ func (p *Project) MemoryEdit(oldText, newText string) (Note, error) {
 	default:
 		return Note{}, errors.New("line not found in modifiable memory")
 	}
+	p.MarkTidyDue(n.At)
 	p.Notes = append(p.Notes, n)
 	if extra := len(p.Notes) - keptNotes; extra > 0 {
 		p.Notes = slices.Delete(p.Notes, 0, extra)
@@ -341,7 +349,7 @@ func (p *Project) Forget(id string) error {
 	if n.Old != "" {
 		if n.Digest {
 			p.Digest = replaceLine(p.Digest, "- "+n.Text, "- "+n.Old)
-			p.Dropped = slices.DeleteFunc(p.Dropped, func(s string) bool { return s == n.Old })
+			p.Dropped = slices.DeleteFunc(p.Dropped, func(s string) bool { return s == "- "+n.Old || s == n.Old })
 		} else {
 			p.Memory = replaceLine(p.Memory, "- "+n.Text, "- "+n.Old)
 		}

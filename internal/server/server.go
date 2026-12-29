@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 )
 
 type Runner struct {
+	Tidy  func(ctx context.Context, system, prompt string) (harness.TidyResult, error)
 	Start func(harness.Spec) (string, error)
 	Send  func(handle, text string) error
 	// Write types into a dialog that is open. Key presses keys in order.
@@ -51,13 +53,15 @@ type Server struct {
 	live       liveState
 	calls      calls
 	background sync.WaitGroup
+	tidier     tidyState
 }
 
 func New(store *projects.Store, run Runner) *Server {
-	return &Server{store: store, run: run, live: newLive(), calls: calls{known: map[string]*call{}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Server{tidier: tidyState{ctx: ctx, cancel: cancel}, store: store, run: run, live: newLive(), calls: calls{known: map[string]*call{}}}
 }
 
-// Wait returns once every message being delivered has ended.
+// Wait waits for queued deliveries and background memory work.
 func (s *Server) Wait() { s.background.Wait() }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -106,8 +110,22 @@ func (s *Server) snapshot() rpc.Response {
 	}
 	s.live.mu.Unlock()
 	state := s.store.Snapshot()
+	s.tidier.mu.Lock()
+	running := s.tidier.project
 	for i := range state.Projects {
 		p := &state.Projects[i]
+		p.Tidying = p.ID == running
+		if s.tidier.unsaved[p.ID] != 0 {
+			p.TidyTrouble = "整理结果未能保存，请检查磁盘空间和权限。"
+		}
+	}
+	s.tidier.mu.Unlock()
+	for i := range state.Projects {
+		p := &state.Projects[i]
+		p.TidySince = 0
+		for j := 0; j+1 < len(p.Tidies); j++ {
+			p.Tidies[j].Before, p.Tidies[j].After = "", ""
+		}
 		for j := range p.Asks {
 			line, _, _ := strings.Cut(p.Asks[j].Text, "\n")
 			p.Asks[j].Text = shorten(line, 120)
@@ -199,6 +217,23 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 	switch q.Op {
 	case "create":
 		id, err = s.store.Create(q.Name, q.Root)
+	case "tidy":
+		err = s.startTidy(p.ID, true)
+	case "autoTidy", "undoTidy", "dropDigest":
+		err = s.store.Change(p.ID, func(p *projects.Project) error {
+			if p.Home || p.Archived {
+				return errTidyProject
+			}
+			switch q.Op {
+			case "undoTidy":
+				return p.UndoTidy(q.Item)
+			case "dropDigest":
+				return p.DropDigest(q.Text)
+			default:
+				p.TidyOff = q.TidyOff
+				return nil
+			}
+		})
 	case "pin":
 		err = s.store.Pin(p.ID, q.Pinned)
 	case "archive":

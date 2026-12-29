@@ -39,6 +39,7 @@ EOF
 	section(&b, "现在的项目", s.overview(s.store.Snapshot()))
 	section(&b, "助手指令", p.Instructions)
 	section(&b, "助手记忆", p.Memory)
+	section(&b, "整理出的记忆（后台模型自动归纳，和助手记忆冲突时以助手记忆为准）", p.Digest)
 	section(&b, "记忆 MCP 工具", fmt.Sprintf(`- memory_read：随时读取你自己的助手记忆
 - memory_add：新增一条助手记忆
 - memory_edit：修改或整理助手记忆

@@ -172,6 +172,14 @@ func (m *ACPManager) Start(spec Spec) (string, string, error) {
 		return "", "", err
 	}
 
+	if sess.sessionID != "" && !strings.ContainsAny(sess.sessionID, `/\.`) {
+		sess.mu.Lock()
+		sess.id = sess.sessionID
+		sess.logPath = filepath.Join(m.stateDir, "acp", sess.id+".jsonl")
+		sess.mu.Unlock()
+		handle = "acp:" + sess.id
+	}
+
 	m.mu.Lock()
 	m.sessions[handle] = sess
 	m.mu.Unlock()

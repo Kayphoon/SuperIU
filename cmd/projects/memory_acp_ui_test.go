@@ -96,11 +96,67 @@ func TestProjectSettingsTidyChangesAbsorbed(t *testing.T) {
 		t.Fatalf("ChooseMenuItem(项目设置): %v", err)
 	}
 	waitText(t, tt, "看改动")
+	tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 400)
 	mustClick(t, tt, "看改动")
-	waitText(t, tt, "+ 新增规则 A")
-	waitText(t, tt, "- 过期规则 B")
+	waitText(t, tt, "新增规则 A")
+	waitText(t, tt, "过期规则 B")
 	waitText(t, tt, "从项目记忆并进来的行")
 	waitText(t, tt, "并入的记忆行 C")
+}
+
+func TestMemoryACPScreenshots(t *testing.T) {
+	bothModes(t, func(t *testing.T, mode string, opt ui.TesterOptions) {
+		now := time.Unix(1_000_000, 0).UnixMilli()
+		st := projects.State{
+			Active: "p1",
+			Projects: []projects.Project{{
+				ID: "p1", Name: "项目甲", Root: "/p1", PrimaryID: "lead",
+				Memory:         "- 手写规则：保持接口兼容\n- 改后规则：单测走 CI",
+				Digest:         "- 统一使用中文报错信息\n- 不在特性分支改版本号",
+				ProjectThreads: []projects.Thread{{ID: "lead", Agent: "claude", Model: "sonnet"}},
+				Notes: []projects.Note{
+					{ID: "n1", Text: "新增一条记忆", At: now + 1},
+					{ID: "n2", Old: "旧规则", Text: "改后规则：单测走 CI", At: now + 2},
+				},
+				Tidies: []projects.Tidy{{
+					ID:           "tidy1",
+					At:           now + 3,
+					Model:        "claude-haiku",
+					Added:        []string{"- 统一使用中文报错信息"},
+					Removed:      []string{"- 过期临时规则"},
+					Absorbed:     []projects.Note{{ID: "n0", Text: "已并入的项目记忆行", At: now}},
+					InputTokens:  1200,
+					OutputTokens: 180,
+					CostUSD:      0.0018,
+				}},
+			}},
+		}
+		s := newFakeServer(t, st, map[string]rpc.Live{"lead": {Thread: "lead", State: "idle", Size: 1}})
+		s.messages["lead"] = []harness.Message{
+			{ID: "m1", Role: "user", Text: "请把单测规范记进记忆", At: now},
+			{ID: "m2", Role: "assistant", Text: "已通过 MCP 更新项目记忆。", At: now + 5},
+		}
+		tt := openTestUI(t, s, 1280, 840, opt)
+		waitText(t, tt, "改了记忆：旧规则 → 改后规则：单测走 CI")
+		waitText(t, tt, "整理了项目记忆：加 1 行，去 1 行")
+		saveShot(t, tt, "mcp-acp-"+mode+"-chat")
+
+		mustClick(t, tt, "Claude Code · sonnet")
+		waitText(t, tt, "agy ACP")
+		saveShot(t, tt, "mcp-acp-"+mode+"-agent-menu")
+		tt.Key(0, ui.KeyEscape)
+
+		mustClick(t, tt, "项目更多")
+		if err := tt.ChooseMenuItem("项目设置"); err != nil {
+			t.Fatalf("ChooseMenuItem(项目设置): %v", err)
+		}
+		waitText(t, tt, "看改动")
+		tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 400)
+		mustClick(t, tt, "看改动")
+		waitText(t, tt, "从项目记忆并进来的行")
+		tt.Scroll(ui.Point{X: 800, Y: 400}, 0, 200)
+		saveShot(t, tt, "mcp-acp-"+mode+"-settings-diff")
+	})
 }
 
 func TestAgyACPHidesTerminalEntries(t *testing.T) {

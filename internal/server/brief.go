@@ -13,6 +13,7 @@ const (
 	briefHead  = "[SuperIU 说明 "
 	relayHead  = "[SuperIU 转交 "
 	reportHead = "[SuperIU 回报 "
+	omitted    = "…（后面省略）"
 )
 
 var agentNames = map[string]string{"claude": "Claude Code", "agy": "agy", "agy-acp": "agy (ACP)", "codex": "Codex", "pi": "Pi"}
@@ -24,7 +25,7 @@ var stateWords = map[string]string{
 
 func shorten(s string, n int) string {
 	if r := []rune(strings.TrimSpace(s)); len(r) > n {
-		return string(r[:n]) + "…（后面省略）"
+		return string(r[:n]) + omitted
 	}
 	return strings.TrimSpace(s)
 }
@@ -52,6 +53,11 @@ func folder(p projects.Project, t projects.Thread) string {
 	return p.Root
 }
 
+func memorySections(b *strings.Builder, p projects.Project) {
+	section(b, "项目记忆", p.Memory)
+	section(b, "整理出的记忆（后台模型自动归纳，和项目记忆冲突时以项目记忆为准）", p.Digest)
+}
+
 // workerBrief goes below the words of the task, once.
 func workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id, text string) {
 	id = rand.Text()[:10]
@@ -68,7 +74,7 @@ func workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id
 		fmt.Fprintf(&b, "\n当前目录是单独的 worktree，分支 %s。这里没有装依赖，也没有别处未提交的改动。只在这个目录里改，改完提交到这个分支，不要合并，也不要推送，除非任务里要求。", t.Branch)
 	}
 	section(&b, "项目指令", p.Instructions)
-	section(&b, "项目记忆", p.Memory)
+	memorySections(&b, p)
 	if t.Agent != "agy" {
 		b.WriteString("\n\n如需查看最新的项目记忆，可随时调用 MCP 工具 `memory_read`。")
 	}
@@ -107,7 +113,7 @@ EOF
 - 任务算不算完成由用户点，你不能标。
 - 用户说了以后都要遵守的规矩或决定，用 remember 记一句。`)
 	section(&b, "项目指令", p.Instructions)
-	section(&b, "项目记忆", p.Memory)
+	memorySections(&b, p)
 	if lt, ok := p.Thread(p.PrimaryID); !ok || lt.Agent != "agy" {
 		section(&b, "记忆 MCP 工具", fmt.Sprintf(`- memory_read：随时读取最新的项目记忆
 - memory_add：新增一条项目记忆

@@ -69,6 +69,7 @@ func run() error {
 
 func newRunner(acp *harness.ACPManager) server.Runner {
 	return server.Runner{
+		Tidy: harness.Tidy,
 		Start: func(spec harness.Spec) (string, error) {
 			if spec.Agent == "agy-acp" {
 				handle, _, err := acp.Start(spec)

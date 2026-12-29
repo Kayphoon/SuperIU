@@ -185,6 +185,10 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 			t.Record, changed = n.session, true
 		}
 	})
+	if n, ok := all[p.PrimaryID]; ok && n.prev == "working" && resting(n.state) {
+		p.MarkTidyDue(now)
+		changed = true
+	}
 	if n, ok := all[p.NextID]; ok {
 		t, _ := p.Thread(p.NextID)
 		switch {

@@ -201,6 +201,17 @@ func marks(st projects.State, p projects.Project, from, to int64) []row {
 			out = append(out, row{key: "note:" + n.ID, kind: "note", item: n.ID, text: n.Text, old: n.Old, at: n.At})
 		}
 	}
+	for _, td := range p.Tidies {
+		if in(td.At) {
+			out = append(out, row{
+				key:  "tidy:" + td.ID,
+				kind: "tidy",
+				item: td.ID,
+				text: fmt.Sprintf("整理了项目记忆：加 %d 行，去 %d 行", len(td.Added), len(td.Removed)),
+				at:   td.At,
+			})
+		}
+	}
 	slices.SortStableFunc(out, func(a, b row) int { return cmp.Compare(a.at, b.at) })
 	return out
 }

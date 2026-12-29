@@ -75,7 +75,7 @@ func TestMemoryReadAndEdit(t *testing.T) {
 	if !hasLine(p.Digest, "- digested updated") || hasLine(p.Digest, "- digested one") {
 		t.Fatalf("digest not updated: %q", p.Digest)
 	}
-	if !slices.Equal(p.Dropped, []string{"digested one"}) {
+	if !slices.Equal(p.Dropped, []string{"- digested one"}) {
 		t.Fatalf("Dropped = %v", p.Dropped)
 	}
 
@@ -156,5 +156,80 @@ func TestStoreUpdatePreservesDigestNotes(t *testing.T) {
 	}
 	if !slices.ContainsFunc(p.Notes, func(n Note) bool { return n.ID == digestNoteID }) {
 		t.Fatal("digest note should be preserved on Update")
+	}
+}
+
+func TestTidyAndMemoryEditBoundaries(t *testing.T) {
+	p := Project{
+		ID:     "p1",
+		Name:   "proj",
+		Root:   "/tmp/p1",
+		Memory: "- handwritten\n- mem line",
+		Digest: "- digest old",
+		Notes: []Note{
+			{ID: "n1", Text: "mem line", At: 10},
+			{ID: "n2", Old: "old", Text: "mem line", Digest: true, At: 20},
+		},
+	}
+
+	// 1. TidyMemory only absorbs non-Digest notes, never Note.Digest.
+	hw, memNotes := p.TidyMemory()
+	if hw != "- handwritten" {
+		t.Fatalf("handwritten = %q", hw)
+	}
+	if len(memNotes) != 1 || memNotes[0].ID != "n1" {
+		t.Fatalf("TidyMemory should only return non-digest notes, got %+v", memNotes)
+	}
+
+	// 2. Edit Digest line -> sets TidyDue, puts old line in Dropped; ApplyTidy does not bring old line back.
+	p.TidyDue = 0
+	if _, err := p.MemoryEdit("digest old", "digest edited"); err != nil {
+		t.Fatalf("MemoryEdit digest: %v", err)
+	}
+	if p.TidyDue == 0 {
+		t.Fatal("MemoryEdit should set TidyDue")
+	}
+	start := p
+	applied := p.ApplyTidy(start, Tidy{
+		At:    p.TidyDue + 100,
+		After: "- digest old\n- digest edited\n- fresh line",
+	})
+	if !applied {
+		t.Fatal("ApplyTidy returned false")
+	}
+	if strings.Contains(p.Digest, "- digest old") {
+		t.Fatalf("ApplyTidy brought back dropped digest line: %q", p.Digest)
+	}
+	if !strings.Contains(p.Digest, "- digest edited") || !strings.Contains(p.Digest, "- fresh line") {
+		t.Fatalf("unexpected Digest after ApplyTidy: %q", p.Digest)
+	}
+
+	// 3. UndoTidy refuses if Digest was edited afterwards, and succeeds if Forget restores Digest.
+	p2 := Project{
+		ID:     "p2",
+		Name:   "proj2",
+		Root:   "/tmp/p2",
+		Memory: "- m1",
+		Notes:  []Note{{ID: "m1", Text: "m1", At: 1}},
+	}
+	s2 := p2
+	if !p2.ApplyTidy(s2, Tidy{ID: "t1", At: 10, After: "- d1", Absorbed: p2.Notes}) {
+		t.Fatal("ApplyTidy p2 failed")
+	}
+	dNote, err := p2.MemoryEdit("d1", "d2")
+	if err != nil {
+		t.Fatalf("MemoryEdit d1: %v", err)
+	}
+	if err := p2.UndoTidy("t1"); err == nil {
+		t.Fatal("UndoTidy should refuse when Digest was edited after tidy")
+	}
+	if err := p2.Forget(dNote.ID); err != nil {
+		t.Fatalf("Forget digest edit: %v", err)
+	}
+	if err := p2.UndoTidy("t1"); err != nil {
+		t.Fatalf("UndoTidy after Forget should succeed, got: %v", err)
+	}
+	if !strings.Contains(p2.Memory, "- m1") || p2.Digest != "" {
+		t.Fatalf("unexpected state after UndoTidy: memory=%q digest=%q", p2.Memory, p2.Digest)
 	}
 }

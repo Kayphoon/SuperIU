@@ -20,7 +20,7 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 3
+const stateVersion = 4
 
 type Project struct {
 	ID, Name, Root, Instructions, Memory string
@@ -71,6 +71,9 @@ type Project struct {
 	TidyDue     int64  `json:",omitempty"`
 	TidyAt      int64  `json:",omitempty"`
 	TidyTrouble string `json:",omitempty"`
+	// TidySince is kept on disk after a failed or discarded run. It
+	// preserves the last successful start for selecting reports on retry.
+	TidySince int64 `json:",omitempty"`
 	// Tidying travels to the client only.
 	Tidying bool `json:",omitempty"`
 }
@@ -235,6 +238,13 @@ func (s *Store) Snapshot() State {
 		p := &out.Projects[i]
 		p.ProjectThreads = cloneThreads(p.ProjectThreads)
 		p.Asks = slices.Clone(p.Asks)
+		p.Dropped = slices.Clone(p.Dropped)
+		p.Tidies = slices.Clone(p.Tidies)
+		for j := range p.Tidies {
+			t := &p.Tidies[j]
+			t.Added, t.Removed = slices.Clone(t.Added), slices.Clone(t.Removed)
+			t.Absorbed = slices.Clone(t.Absorbed)
+		}
 		p.Leads, p.Notes = slices.Clone(p.Leads), slices.Clone(p.Notes)
 		p.Reports = slices.Clone(p.Reports)
 		for j := range p.Reports {
