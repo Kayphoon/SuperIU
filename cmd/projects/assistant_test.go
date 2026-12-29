@@ -450,6 +450,7 @@ func TestQueuedRelayShowsHeader(t *testing.T) {
 	})
 	s.messages["l1"] = []harness.Message{{ID: "m1", Role: "assistant", Text: "在忙", At: now}}
 	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "项目甲")
 	mustClick(t, tt, "项目甲")
 	waitText(t, tt, "SuperIU 助手转来")
 	waitText(t, tt, "请跑一下全部单测")

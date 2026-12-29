@@ -255,7 +255,7 @@ func TestNotificationsBackgroundOnlyNoDuplicates(t *testing.T) {
 	s.push(func() {
 		s.live["lead"] = rpc.Live{Thread: "lead", State: "idle", Size: 1}
 	})
-	waitText(t, tt, "空闲")
+	waitText(t, tt, "后台问题一")
 	if got := s.notifications(); len(got) != 1 {
 		t.Fatalf("duplicate notification for same ask: %+v", got)
 	}
@@ -369,7 +369,8 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 				waitText(t, tt, "读了 1 个文件，跑了 1 条命令")
 
 				// Verify header icon buttons sit cleanly inside window bounds without overlapping.
-				buttons := []string{"终端", "全部停止", "Claude Code", "发送"}
+				leadThread, _ := st.Projects[0].Thread("lead")
+				buttons := []string{"终端", "全部停止", engineText(leadThread), "发送"}
 				if w < mediumAt {
 					buttons = append([]string{"侧栏"}, buttons...)
 				}
