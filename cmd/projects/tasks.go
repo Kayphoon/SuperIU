@@ -726,32 +726,6 @@ func (w *window) conversation(t *talk, rows func() []row, empty string, centered
 	})
 }
 
-// dispatchLine says who took a task, where the main chat handed it out. How
-// it stands is in the sidebar only.
-func (w *window) dispatchLine(project, id string) {
-	type line struct{ title, agent, model, effort string }
-	ui.DynamicOn(func() line {
-		p, _ := find(w.app.state.Get(), project)
-		f, ok := taskOf(p, id)
-		if !ok {
-			return line{}
-		}
-		t := lastThread(f)
-		return line{f.Title, t.Agent, t.Model, t.Effort}
-	}, func(l line) {
-		if l.title == "" {
-			return
-		}
-		press(l.title, func() { w.openTask(id) }, s.Height(30), s.Gap(sp10), s.Hover(s.Opacity(.65))).Children(func() {
-			icon(icoDispatch, markSize, colorFaint)
-			ui.Text(l.title).Style(typeStrong, oneLine)
-			if l.agent != "" {
-				w.threadIcon(projects.Thread{Agent: l.agent, Model: l.model, Effort: l.effort}, 14, colorSoft)
-			}
-		})
-	})
-}
-
 func (a *app) seen(project, thread string) {
 	a.call(rpc.Request{Op: "seen", Project: project, Thread: thread}, func(rpc.Response, error) {})
 }

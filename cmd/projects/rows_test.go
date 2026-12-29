@@ -485,3 +485,86 @@ func TestWithTimeLabels(t *testing.T) {
 		}
 	})
 }
+
+func TestMarksBatchGrouping(t *testing.T) {
+	p := projects.Project{
+		Features: []projects.Feature{
+			{ID: "fLegacy1", Title: "旧记录甲", Threads: []projects.Thread{{ID: "tl1", Parent: "lead1", Batch: "", CreatedAt: 10}}},
+			{ID: "fLegacy2", Title: "旧记录乙", Threads: []projects.Thread{{ID: "tl2", Parent: "lead1", Batch: "", CreatedAt: 15}}},
+			{ID: "fB1a", Title: "批次甲一", Threads: []projects.Thread{{ID: "tb1", Parent: "lead1", Batch: "turn-1", CreatedAt: 30}}},
+			{ID: "fB1b", Title: "批次甲二", Threads: []projects.Thread{{ID: "tb2", Parent: "lead1", Batch: "turn-1", CreatedAt: 25}}},
+			{ID: "fB1c", Title: "批次甲三", Threads: []projects.Thread{{ID: "tb3", Parent: "lead1", Batch: "turn-1", CreatedAt: 40}}},
+			{ID: "fOtherParent", Title: "另一主对话同批次名", Threads: []projects.Thread{{ID: "to1", Parent: "lead2", Batch: "turn-1", CreatedAt: 35}}},
+			{ID: "fB2", Title: "批次乙", Threads: []projects.Thread{{ID: "tb4", Parent: "lead1", Batch: "turn-2", CreatedAt: 60}}},
+			{ID: "fManual", Title: "手动任务", Threads: []projects.Thread{{ID: "tm1", Parent: "", Batch: "turn-1", CreatedAt: 20}}},
+		},
+	}
+	got := marks(projects.State{}, p, 0, 0)
+	type wantRow struct {
+		key   string
+		batch string
+		items []string
+		at    int64
+	}
+	want := []wantRow{
+		{key: "task:fLegacy1", batch: "", items: []string{"fLegacy1"}, at: 10},
+		{key: "task:fLegacy2", batch: "", items: []string{"fLegacy2"}, at: 15},
+		{key: "batch:lead2:turn-1", batch: "turn-1", items: []string{"fOtherParent"}, at: 35},
+		{key: "batch:lead1:turn-1", batch: "turn-1", items: []string{"fB1b", "fB1a", "fB1c"}, at: 40},
+		{key: "batch:lead1:turn-2", batch: "turn-2", items: []string{"fB2"}, at: 60},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("marks = %+v, want %d rows", got, len(want))
+	}
+	for i, w := range want {
+		if got[i].key != w.key || got[i].batch != w.batch || !slices.Equal(got[i].items, w.items) || got[i].at != w.at {
+			t.Errorf("row %d = {key:%q batch:%q items:%v at:%d}, want %+v", i, got[i].key, got[i].batch, got[i].items, got[i].at, w)
+		}
+	}
+
+	// Verify dispatchRowSummary for 1, 2, and 3+ threads.
+	if c, titles := dispatchRowSummary(p.Features[:1]); c != "1 条线程" || titles != "旧记录甲" {
+		t.Errorf("1-thread summary = (%q, %q)", c, titles)
+	}
+	if c, titles := dispatchRowSummary(p.Features[:2]); c != "2 条线程" || titles != "旧记录甲、旧记录乙" {
+		t.Errorf("2-thread summary = (%q, %q)", c, titles)
+	}
+	if c, titles := dispatchRowSummary(p.Features[2:5]); c != "3 条线程" || titles != "批次甲一" {
+		t.Errorf("3-thread summary = (%q, %q)", c, titles)
+	}
+}
+
+func TestWorkingThreadsFiltering(t *testing.T) {
+	p := projects.Project{
+		ID:        "p",
+		PrimaryID: "lead",
+		Features: []projects.Feature{
+			{ID: "f1", Title: "进行中甲", Status: "doing", Threads: []projects.Thread{{ID: "t1", N: 1, CreatedAt: 20}}},
+			{ID: "f2", Title: "需要你乙", Status: "doing", Threads: []projects.Thread{{ID: "t2", N: 2, CreatedAt: 10}}},
+			{ID: "f3", Title: "已归档丙", Status: "doing", Archived: true, Threads: []projects.Thread{{ID: "t3", N: 3, CreatedAt: 5}}},
+			{ID: "f4", Title: "进行中丁", Status: "doing", Threads: []projects.Thread{{ID: "t4", N: 4, CreatedAt: 15}}},
+			{ID: "f5", Title: "已完成戊", Status: "done", Threads: []projects.Thread{{ID: "t5", N: 5, CreatedAt: 25}}},
+			{ID: "fLead", Title: "主对话自身", Status: "doing", Threads: []projects.Thread{{ID: "lead", N: 0, CreatedAt: 1}}},
+		},
+	}
+	live := map[string]rpc.Live{
+		"lead": {Thread: "lead", State: "working", Step: "协调"},
+		"t1":   {Thread: "t1", State: "working", Step: "写单测", Todos: []harness.Todo{{Text: "a", State: "done"}, {Text: "b", State: "working"}}},
+		"t2":   {Thread: "t2", State: "needs_you", Step: "等你"},
+		"t3":   {Thread: "t3", State: "working", Step: "已归档不应出现"},
+		"t4":   {Thread: "t4", State: "working", Step: "改样式"},
+		"t5":   {Thread: "t5", State: "done"},
+	}
+	got := workingThreads(p, live)
+	if len(got) != 2 || got[0].featureID != "f4" || got[1].featureID != "f1" {
+		t.Fatalf("workingThreads = %+v, want [f4 f1]", got)
+	}
+	if got[1].doneTodos != 1 || got[1].totalTodos != 2 {
+		t.Errorf("todo counts = %d/%d, want 1/2", got[1].doneTodos, got[1].totalTodos)
+	}
+	home := p
+	home.Home = true
+	if got := workingThreads(home, live); len(got) != 0 {
+		t.Errorf("home project should have no working subthreads, got %+v", got)
+	}
+}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -255,6 +256,7 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 				return
 			}
 			kept.Pane, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, t.Model, t.Effort, false, spec.Lead
+			kept.Turn, kept.TurnMessage, kept.Progress = "", "", nil
 			if spec.Resume == "" {
 				kept.Record, kept.Briefs = "", nil
 			}
@@ -309,16 +311,7 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 		return fail("只能在 SuperIU 主对话的终端里用")
 	}
 	state := s.store.Snapshot()
-	var p projects.Project
-	var caller projects.Thread
-	for i := range state.Projects {
-		state.Projects[i].EachThread(func(t *projects.Thread) {
-			// Another run of hc gives out the same terminal IDs again.
-			if t.Pane != "" && s.run.Terminal(t.Pane) == q.Terminal && s.view(t.ID).State != "ended" {
-				p, caller = state.Projects[i], *t
-			}
-		})
-	}
+	p, caller := s.terminalOwner(state, q.Terminal)
 	switch {
 	case caller.ID == "":
 		return fail("SuperIU 不认识这个终端")
@@ -348,6 +341,7 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 		}
 		n := projects.NewThread{Title: q.Title, Notes: q.Text, Thread: projects.Thread{
 			Agent: q.Agent, Model: q.Model, Effort: q.Effort, ReadOnly: q.ReadOnly, Task: q.Text, Parent: caller.ID, Request: q.RequestID,
+			Batch: s.dispatchBatch(p, caller),
 		}}
 		t, err := s.launch(p, n, worker)
 		if err != nil {
@@ -494,4 +488,71 @@ func (s *Server) project(id string) projects.Project {
 		}
 	}
 	return projects.Project{}
+}
+
+// A restarted Core can reuse terminal IDs. Ignore retired panes and fail
+// closed while two handles still appear to have the same caller.
+func (s *Server) terminalOwner(state projects.State, terminal string) (projects.Project, projects.Thread) {
+	var owner projects.Project
+	var caller projects.Thread
+	matches := 0
+	for i := range state.Projects {
+		p := &state.Projects[i]
+		p.EachThread(func(t *projects.Thread) {
+			if t.Pane != "" && s.run.Terminal(t.Pane) == terminal && s.view(t.ID).State != "ended" {
+				owner, caller = *p, *t
+				matches++
+			}
+		})
+	}
+	if matches != 1 {
+		return projects.Project{}, projects.Thread{}
+	}
+	return owner, caller
+}
+
+// Turn covers deliveries through SuperIU, including reports. The last user
+// record also separates prompts typed directly into the terminal. Never group
+// by elapsed time, a tool's timestamp or the worker's retry ID.
+func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) string {
+	if turn := s.live.sending(caller.ID); turn != "" {
+		return turn
+	}
+	var message string
+	if s.run.Messages != nil {
+		page, err := s.run.Messages(folder(p, caller), caller.Agent, caller.Pane, "", "")
+		if err == nil {
+			for i := len(page.Messages) - 1; i >= 0; i-- {
+				if m := page.Messages[i]; m.Role == "user" {
+					message = m.ID
+					break
+				}
+			}
+		}
+	}
+	if message == "" {
+		return caller.Turn // no known boundary on legacy threads means no group
+	}
+	// A transcript may appear late, or temporarily disappear while the
+	// terminal is busy. Bind the first observed message to the existing turn.
+	sum := sha256.Sum256([]byte(caller.ID + "\x00" + message))
+	mark := fmt.Sprintf("%x", sum[:16])
+	if mark == caller.TurnMessage {
+		return caller.Turn
+	}
+	var batch string
+	err := s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
+		if t.Pane != caller.Pane || t.Turn != caller.Turn && t.TurnMessage != mark {
+			return nil // a newer delivery overtook this read
+		}
+		if t.Turn == "" || t.TurnMessage != "" && t.TurnMessage != mark {
+			t.Turn = rand.Text()
+		}
+		t.TurnMessage, batch = mark, t.Turn
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+	return batch
 }

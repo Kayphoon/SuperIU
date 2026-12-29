@@ -44,6 +44,9 @@ func run() error {
 			Observe: harness.HCObserve, Session: harness.HCSession, Terminal: harness.HCTerminal,
 		})
 	}
+	if os.Args[1] == "note" {
+		return note(dir, os.Args[2:], os.Stdout)
+	}
 	if os.Args[1] == "lead" {
 		return lead(dir, os.Args[2:], os.Stdin, os.Stdout)
 	}
@@ -60,5 +63,5 @@ func run() error {
 			return guard(os.Stdin, os.Stdout)
 		}
 	}
-	return errors.New("usage: superiud [bridge|rpc|hook|guard|lead]")
+	return errors.New("usage: superiud [bridge|rpc|hook|guard|lead|note]")
 }

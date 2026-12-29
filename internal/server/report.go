@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"slices"
 	"time"
 
@@ -17,6 +18,7 @@ const (
 // news is what one look at a thread means for the project.
 type news struct {
 	prev, state, reply, session string
+	sendingTurn                 string
 	// since is when this state began, turnEnd when the last turn is known to
 	// have ended. A bare "idle" says nothing about a turn.
 	since, turnEnd        int64
@@ -24,7 +26,8 @@ type news struct {
 }
 
 func newsOf(prev string, v rpc.Live, o harness.Observation, r record) news {
-	return news{prev: prev, state: v.State, reply: o.Turn.Reply, session: o.Session, since: v.Since, turnEnd: r.turnEnd, settling: r.settling, interrupted: o.Turn.State == "interrupted" && v.State == "idle"}
+	return news{prev: prev, state: v.State, reply: o.Turn.Reply, session: o.Session, since: v.Since, turnEnd: r.turnEnd,
+		sendingTurn: r.sendingTurn, settling: r.settling, interrupted: o.Turn.State == "interrupted" && v.State == "idle"}
 }
 
 // over tells whether the turn that t is busy with has ended. Right after a
@@ -215,8 +218,12 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 			switch n.state {
 			case "working":
 				if !t.Busy && !n.settling && (t.StoppedAt == 0 || n.since > t.StoppedAt) {
-					t.StoppedAt = 0
-					t.Busy, t.BusyAt, f.UpdatedAt, changed = true, min(n.since, now), now, true
+					turn := n.sendingTurn
+					if turn == "" {
+						turn = rand.Text() // user typed directly into the terminal
+					}
+					beginTurn(t, min(n.since, now), turn)
+					f.UpdatedAt, changed = now, true
 				}
 				// After a restart of superiud, a task that the user closed
 				// stays closed.

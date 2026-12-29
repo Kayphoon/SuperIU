@@ -13,10 +13,7 @@ import (
 
 func (s *Server) homeBrief(p projects.Project) (id, text string) {
 	id = rand.Text()[:10]
-	command := s.Command
-	if command == "" {
-		command = "superiud"
-	}
+	command := s.shellCommand()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s]\n以下由 SuperIU 自动附上。你是 SuperIU 助手，替用户看着所有项目。不要自己改文件、跑构建，也不要派子代理。", briefHead, id)
 	section(&b, "在终端里运行的命令", fmt.Sprintf(`%[1]s lead projects                 项目一览
@@ -33,7 +30,7 @@ EOF
 	section(&b, "规矩", `- 用户问进展，先查再答，不凭记忆。
 - 用户交代一件事，先判断属于哪个项目。明确就直接用 tell 转交，不用先问；真分不清才问一句。
 - tell 里写清目标、范围和完成标准，那边看不到这段对话。怎么拆、派给谁由那个项目的主对话决定。
-- 转完就结束这一轮，不反复查。项目静下来后会自动回报。
+- 转完就结束这一轮，保持可以继续对话。禁止阻塞等待、sleep 或轮询进度，项目静下来后会自动回报。
 - 不替用户回答选择题，用户自己在任务页答。不替用户通过验收，任务算不算完成由用户点。
 - 事情不属于任何现有项目时，告诉用户在侧栏点加号新增项目。`)
 	section(&b, "现在的项目", s.overview(s.store.Snapshot()))

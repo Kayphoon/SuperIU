@@ -41,6 +41,7 @@ type record struct {
 	stillSince       int64
 	retryAt          int64
 	delivering       bool
+	sendingTurn      string // visible to commands that run before hc acknowledges Send
 	view             rpc.Live
 	turnEnd          int64  // when the last turn is known to have ended
 	settling         bool   // the turn just ended, but may go on
@@ -511,6 +512,8 @@ func (s *Server) deliver(project string, t projects.Thread) {
 		return
 	}
 	began := time.Now().UnixMilli()
+	turn := s.live.startDelivery(t.ID)
+	defer s.live.endDelivery(t.ID)
 	err := s.run.Send(t.Pane, m.Text)
 	switch {
 	case err == nil:
@@ -518,7 +521,7 @@ func (s *Server) deliver(project string, t projects.Thread) {
 		// The evidence for the next turn and the acknowledgement must
 		// survive a restart together.
 		s.store.ChangeThread(t.ID, func(t *projects.Thread) error {
-			t.Busy, t.BusyAt, t.StoppedAt = true, began, 0
+			beginTurn(t, began, turn)
 			return editQueue(t, m.ID, "")
 		})
 	case errors.Is(err, harness.ErrNotSent):
@@ -600,13 +603,15 @@ func (s *Server) deliverText(p projects.Project, t projects.Thread, text string)
 	}
 	text, brief := s.attach(p, t, text)
 	began := time.Now().UnixMilli()
+	turn := s.live.startDelivery(t.ID)
+	defer s.live.endDelivery(t.ID)
 	err := s.run.Send(t.Pane, text)
 	if errors.Is(err, harness.ErrNotSent) {
 		return rpc.Response{Error: "message not sent"}
 	}
 	s.store.Change(p.ID, func(p *projects.Project) error {
 		briefed(p, t.ID, brief)
-		return p.ChangeThread(t.ID, func(t *projects.Thread) { t.Busy, t.BusyAt, t.StoppedAt = true, began, 0 })
+		return p.ChangeThread(t.ID, func(t *projects.Thread) { beginTurn(t, began, turn) })
 	})
 	if err != nil {
 		return rpc.Response{Error: "send failed", Delivery: "uncertain"}
@@ -679,4 +684,34 @@ func (s *Server) watch(q rpc.Request) rpc.Response {
 		break
 	}
 	return s.snapshot()
+}
+
+// The terminal can issue note or lead start before hc confirms a send. Give
+// those calls the same turn as the eventual acknowledgement without making
+// them wait for the lock held by Send.
+func (l *liveState) startDelivery(id string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	turn := rand.Text()
+	l.record(id).sendingTurn = turn
+	return turn
+}
+
+func (l *liveState) endDelivery(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.record(id).sendingTurn = ""
+}
+
+func (l *liveState) sending(id string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.record(id).sendingTurn
+}
+
+func beginTurn(t *projects.Thread, began int64, turn string) {
+	t.Busy, t.BusyAt, t.StoppedAt = true, began, 0
+	if t.Turn != turn {
+		t.Turn, t.TurnMessage, t.Progress = turn, "", nil
+	}
 }

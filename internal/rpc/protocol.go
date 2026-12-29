@@ -29,7 +29,8 @@ type Request struct {
 	// Session and Event come from a CLI hook on the same machine.
 	Session string `json:",omitempty"`
 	Event   string `json:",omitempty"`
-	// Terminal is the caller's HC_TERMINAL_ID, sent by superiud lead.
+	Note    *Note  `json:",omitempty"`
+	// Terminal is supplied by hc to the calling lead or worker.
 	Terminal string `json:",omitempty"`
 
 	// Rev is the version of the project or task that an edit began from.

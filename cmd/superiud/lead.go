@@ -13,6 +13,8 @@ import (
 	"github.com/Kayphoon/SuperIU/internal/rpc"
 )
 
+const leadWaitReason = "主对话禁止阻塞等待（sleep、hc wait、superiud lead wait 或循环轮询）。只剩等待时，请立刻结束当前轮，不要重试。用户可以继续打字，线程有结果时会自动回报并唤醒主对话。"
+
 const leadUsage = `用法（只能在 SuperIU 主对话的终端里用）：
 项目主对话
   superiud lead start --agent codex|agy|claude|pi [--model M] [--effort low|medium|high|xhigh|max] [--read-only] "标题" "说明"
@@ -40,6 +42,10 @@ func parseLead(args []string, stdin io.Reader) (rpc.Request, error) {
 	usage := func(why string) (rpc.Request, error) { return rpc.Request{}, errors.New(why + "\n" + leadUsage) }
 	if len(args) == 0 {
 		return usage("缺少命令")
+	}
+	// Reject locally, before reading stdin, contacting the daemon or retrying.
+	if args[0] == "wait" {
+		return rpc.Request{}, errors.New(leadWaitReason)
 	}
 	q := rpc.Request{Op: "lead", Event: args[0]}
 	allowed := map[string]string{

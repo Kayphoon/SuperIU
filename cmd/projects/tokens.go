@@ -75,6 +75,10 @@ const (
 	modelFieldW      float32 = 170
 	popoverW         float32 = 280
 	settingsPopoverW float32 = 240
+	summaryCardW     float32 = 380
+	summaryCardMaxH  float32 = 360
+	runningPopW      float32 = 340
+	runningPopMaxH   float32 = 280
 	detailScrollMaxH float32 = 160
 	dirScrollMaxH    float32 = 180
 	switchTermH      float32 = 260
@@ -96,7 +100,8 @@ var uiFont = ""
 // Timing tokens.
 const (
 	motionDrawer = 160 * time.Millisecond
-	motionHover  = 80 * time.Millisecond
+	motionHover     = 80 * time.Millisecond
+	hoverCloseDelay = 180 * time.Millisecond
 	answeredFor  = 15 * time.Second
 	timeGap      = 15 * time.Minute
 )

@@ -20,7 +20,7 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 3
+const stateVersion = 4
 
 type Project struct {
 	ID, Name, Root, Instructions, Memory string
@@ -121,6 +121,14 @@ type Feature struct {
 	Request                  string `json:",omitempty"`
 }
 
+// Progress belongs to one worker turn. Only its rendered line and checklist
+// travel to clients, in the live view.
+type Progress struct {
+	Line  string   `json:",omitempty"`
+	Steps []string `json:",omitempty"`
+	Done  int      `json:",omitempty"`
+}
+
 type Thread struct {
 	ID, Agent, Pane string
 	CreatedAt       int64 `json:",omitempty"` // ms
@@ -136,10 +144,15 @@ type Thread struct {
 	Base     string   `json:",omitempty"` // the commit the work started from
 	ReadOnly bool     `json:",omitempty"`
 	Parent   string   `json:",omitempty"` // the main chat that started it
+	Batch    string   `json:",omitempty"` // parent turn that started this worker, empty if unknown
 	Led      bool     `json:",omitempty"` // started with the limits of a main chat
 	// Record is the provider's session, Request the call that created it.
 	Record  string `json:",omitempty"`
 	Request string `json:",omitempty"`
+	// Turn changes on delivery, even for identical texts in the same millisecond.
+	Turn        string    `json:",omitempty"`
+	TurnMessage string    `json:",omitempty"` // digest of the last user record observed at dispatch
+	Progress    *Progress `json:",omitempty"`
 	// Busy: a turn began at BusyAt whose result has not been reported. Said is
 	// what the user told the thread directly since then.
 	Busy      bool     `json:",omitempty"`
@@ -215,6 +228,11 @@ func cloneThreads(threads []Thread) []Thread {
 		threads[i].Queue = slices.Clone(threads[i].Queue)
 		threads[i].Briefs = slices.Clone(threads[i].Briefs)
 		threads[i].Said = slices.Clone(threads[i].Said)
+		if progress := threads[i].Progress; progress != nil {
+			copy := *progress
+			copy.Steps = slices.Clone(progress.Steps)
+			threads[i].Progress = &copy
+		}
 	}
 	return threads
 }
