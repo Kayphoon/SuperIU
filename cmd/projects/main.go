@@ -76,10 +76,14 @@ type page int
 
 const (
 	mainChat page = iota
+	allTasks
 	createProject
 	settings
 	editTask
 )
+
+// form reports whether the page is one to fill in.
+func (p page) form() bool { return p != mainChat && p != allTasks }
 
 // pane is what the sheet (or a task window) shows: nothing, a task's
 // page, one of its outputs, or a thread's whole conversation.
@@ -102,6 +106,7 @@ const (
 	winMain windowKind = iota
 	winTaskList
 	winTask
+	winAllTasks
 )
 
 type windowSpec struct {
@@ -158,6 +163,7 @@ type app struct {
 
 	windows  []*window
 	mainWin  *window
+	allWin   *window
 	taskWins map[string]*window
 	listWins map[string]*window
 
@@ -191,6 +197,7 @@ type window struct {
 	terminals       map[string]*ui.Signal[bool]
 	collapsedGroups map[string]*ui.Signal[bool]
 	search          *ui.Signal[string]
+	order           []ref // what 下一条 goes through, from the page of all projects
 
 	closed bool
 }
@@ -255,6 +262,8 @@ func (a *app) register(w *window) {
 		a.taskWins[w.fixedProject+"/"+w.fixedTask] = w
 	case winTaskList:
 		a.listWins[w.fixedProject] = w
+	case winAllTasks:
+		a.allWin = w
 	}
 }
 
@@ -275,6 +284,10 @@ func (a *app) unregister(w *window) {
 		if a.listWins[w.fixedProject] == w {
 			delete(a.listWins, w.fixedProject)
 		}
+	case winAllTasks:
+		if a.allWin == w {
+			a.allWin = nil
+		}
 	}
 }
 
@@ -294,6 +307,25 @@ func (a *app) openMainWindow() *window {
 	spec := windowSpec{
 		kind: winMain, title: appName,
 		width: mainWinW, height: mainWinH, minWidth: mainWinMinW, minHeight: mainWinMinH, stateKey: "main",
+	}
+	w.host = a.open(spec, w.mount, func() { a.unregister(w) })
+	a.start()
+	return w
+}
+
+func (a *app) openAllTasksWindow() *window {
+	if a.allWin != nil && !a.allWin.closed {
+		a.allWin.focus()
+		return a.allWin
+	}
+	if a.open == nil {
+		return nil
+	}
+	w := a.newWindow(winAllTasks, "", "")
+	a.register(w)
+	spec := windowSpec{
+		kind: winAllTasks, title: inboxTitle,
+		width: taskWinW, height: taskWinH, minWidth: taskListWinMinW, minHeight: taskListWinMinH, stateKey: "all-tasks",
 	}
 	w.host = a.open(spec, w.mount, func() { a.unregister(w) })
 	a.start()
@@ -562,7 +594,7 @@ func (w *window) reconcileMain(first bool) {
 		if id == "" {
 			w.resetForm([4]string{}, 0)
 			w.page.Set(createProject)
-		} else if w.page.Peek() != createProject || first {
+		} else if p := w.page.Peek(); p != createProject && p != allTasks || first {
 			w.page.Set(mainChat)
 		}
 	}
@@ -571,7 +603,7 @@ func (w *window) reconcileMain(first bool) {
 	}
 }
 
-func (w *window) dirty() bool { return w.page.Peek() != mainChat && w.form.values() != w.original }
+func (w *window) dirty() bool { return w.page.Peek().form() && w.form.values() != w.original }
 
 func (w *window) resetForm(v [4]string, rev int64) {
 	w.original, w.rev = v, rev

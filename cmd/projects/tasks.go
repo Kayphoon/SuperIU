@@ -89,7 +89,22 @@ func (w *window) taskData(project, id string) *ui.Signal[*rpc.Task] {
 }
 
 // neighbour is the task before or after id in this window's list order.
-func (w *window) neighbour(id string, step int) string {
+func (w *window) neighbour(id string, step int) (next ref) {
+	project := w.selected.Get()
+	if w.inInbox() {
+		state := w.app.state.Get()
+		at := slices.Index(w.order, ref{project, id})
+		for at >= 0 {
+			if at += step; at < 0 || at >= len(w.order) {
+				break
+			}
+			p, _ := find(state, w.order[at].project)
+			if f, ok := taskOf(p, w.order[at].task); ok && !f.Archived {
+				return w.order[at]
+			}
+		}
+		return ref{}
+	}
 	var ids []string
 	for _, i := range listItems(w.project(), w.app.live.Get(), strings.TrimSpace(w.search.Get()), w.app.now(), nil) {
 		if !i.head {
@@ -97,9 +112,9 @@ func (w *window) neighbour(id string, step int) string {
 		}
 	}
 	if at := slices.Index(ids, id); at >= 0 && at+step >= 0 && at+step < len(ids) {
-		return ids[at+step]
+		return ref{project, ids[at+step]}
 	}
-	return ""
+	return ref{}
 }
 
 // paneBar is the top of a task, an output or a thread's conversation.
@@ -141,15 +156,19 @@ func (w *window) taskPage(project, id string) {
 	data := w.taskData(project, id)
 	step := func(svg *ui.SVG, label, tip string, by int) {
 		iconBtn(svg, label, tip, func() {
-			if next := w.neighbour(id, by); next != "" {
-				w.openTask(next)
+			switch next := w.neighbour(id, by); {
+			case next == (ref{}):
+			case w.inInbox():
+				w.openRef(next)
+			default:
+				w.openTask(next.task)
 			}
-		}).Disabled(func() bool { return w.neighbour(id, by) == "" })
+		}).Disabled(func() bool { return w.neighbour(id, by) == (ref{}) })
 	}
 
 	w.paneBar(sp16, func() {
 		switch w.kind {
-		case winTaskList:
+		case winTaskList, winAllTasks:
 			w.backButton("任务", "返回任务列表")
 		case winTask:
 			ui.Text(func() string { return w.project().Name }).Style(typeUI, s.TextColor(colorFaint), oneLine)
@@ -159,7 +178,7 @@ func (w *window) taskPage(project, id string) {
 			step(icoChevronRight, "下一条", "下一条任务", 1)
 		}
 		ui.Spacer()
-		if w.kind == winTaskList {
+		if w.kind == winTaskList || w.kind == winAllTasks {
 			step(icoChevronLeft, "上一条", "上一条任务", -1)
 			step(icoChevronRight, "下一条", "下一条任务", 1)
 		}
@@ -168,7 +187,7 @@ func (w *window) taskPage(project, id string) {
 		}
 		iconBtn(icoDots, "更多", "更多操作", nil).Menu(func(m *ui.Menu) { w.taskMenu(m, project, id) })
 		if w.kind == winMain {
-			iconBtn(icoClose, "关闭任务", "关闭任务，回到主对话", func() { w.pane.Set(pane{}) })
+			iconBtn(icoClose, "关闭任务", "关闭任务", func() { w.pane.Set(pane{}) })
 		}
 	})
 

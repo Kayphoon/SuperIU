@@ -38,6 +38,8 @@ func (w *window) layout() {
 		w.taskWindowLayout()
 	case winTaskList:
 		w.taskListWindowLayout()
+	case winAllTasks:
+		w.allTasksWindowLayout()
 	default:
 		w.mainLayout()
 	}
@@ -48,7 +50,7 @@ func (w *window) layout() {
 func (w *window) mainLayout() {
 	taskWidth := ui.NewSignal[float32](taskPaneW)
 	hasTask := func() bool {
-		return w.app.ready.Get() && w.page.Get() == mainChat && w.selected.Get() != "" && w.pane.Get().task != ""
+		return w.app.ready.Get() && !w.page.Get().form() && w.selected.Get() != "" && w.pane.Get().task != ""
 	}
 	docked := func() bool { return w.widthClass() == widthWide && hasTask() }
 
@@ -276,6 +278,31 @@ func (w *window) taskListWindowLayout() {
 	})
 }
 
+// allTasksWindowLayout is the page of all projects. A task opens in it.
+func (w *window) allTasksWindowLayout() {
+	vbox(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color {
+		if w.pane.Get().task != "" || w.page.Get().form() {
+			return colorSheet
+		}
+		return colorBg
+	})).Children(func() {
+		ui.Show(w.app.ready, func() {
+			ui.DynamicOn(func() int {
+				if w.page.Get() == editTask {
+					return w.formOpen.Get()
+				}
+				return 0
+			}, func(form int) {
+				if form != 0 {
+					w.editor()
+					return
+				}
+				w.tasks()
+			})
+		}, w.connecting)
+	})
+}
+
 func (w *window) goneNotice(message, action string, do func()) {
 	w.paneBar(sp16, func() {})
 	vbox(flex, s.Align(s.Center), s.Justify(s.Center), s.Padding(sp24), s.Gap(sp16)).Children(func() {
@@ -336,17 +363,26 @@ func (w *window) middle() {
 		form    int
 	}
 	ui.DynamicOn(func() key {
-		k := key{page: w.page.Get(), project: w.selected.Get()}
-		if k.page != mainChat {
+		k := key{page: w.page.Get()}
+		if k.page != allTasks { // That page stays while tasks of several projects open.
+			k.project = w.selected.Get()
+		}
+		if k.page.form() {
 			k.form = w.formOpen.Get()
 		}
 		return k
 	}, func(k key) {
-		if k.page != mainChat {
+		if k.page.form() {
 			w.editor()
 			return
 		}
-		ui.Column().Style(flex, s.MinWidth(0)).Children(func() { w.mainView(k.project) })
+		vbox(flex).Children(func() {
+			if k.page == allTasks {
+				w.inbox()
+				return
+			}
+			w.mainView(k.project)
+		})
 	})
 }
 
@@ -365,6 +401,8 @@ func (w *window) tasks() {
 			ui.DynamicOn(shown.Get, func(p pane) {
 				vbox(flex).Children(func() {
 					switch {
+					case p.task == "" && w.kind == winAllTasks:
+						w.inbox()
 					case p.task == "":
 						w.listWindow(project)
 					case p.output != "":
@@ -401,7 +439,7 @@ func (w *window) back() {
 	}
 	p := w.pane.Peek()
 	switch {
-	case w.page.Peek() != mainChat:
+	case w.page.Peek().form():
 	case p.output != "" || p.talking:
 		w.pane.Set(pane{task: p.task})
 	case p.task != "" && w.kind != winTask:

@@ -143,6 +143,7 @@ func (w *window) sidebar(drawer bool) {
 		}
 	})
 	vbox(s.Padding(sp6, sp10, 0, sp10), s.Gap(sp10), s.NoShrink(true)).Children(func() {
+		ui.Show(a.ready, w.inboxRow)
 		w.projectTile()
 		ui.Show(func() bool { return a.ready.Get() && w.project().ID != "" }, w.mainRow)
 	})
@@ -324,7 +325,7 @@ func (w *window) groupHead(project string, i item) {
 }
 
 func (w *window) taskRow(project string, i item, wide bool) {
-	open := func() bool { return w.kind == winMain && w.page.Get() == mainChat && w.pane.Get().task == i.id }
+	open := func() bool { return w.kind == winMain && !w.page.Get().form() && w.pane.Get().task == i.id }
 	press(i.title, func() { w.openTask(i.id) }, picked(open),
 		s.Width(s.Fill), s.Padding(sp6+1, sp10), s.Gap(sp10), s.Align(s.Start),
 	).ContextMenu(func(m *ui.Menu) { w.taskMenu(m, project, i.id) }).Children(func() {

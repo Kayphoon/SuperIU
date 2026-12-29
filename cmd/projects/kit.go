@@ -21,6 +21,7 @@ func mustSVG(name string) *ui.SVG {
 var (
 	icoArrowUp      = mustSVG("arrow-up")
 	icoCheck        = mustSVG("check")
+	icoChecklist    = mustSVG("checklist")
 	icoChevronDown  = mustSVG("chevron-down")
 	icoChevronLeft  = mustSVG("chevron-left")
 	icoChevronRight = mustSVG("chevron-right")
