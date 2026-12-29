@@ -319,7 +319,11 @@ func (s Spec) arguments(path string) (args []string, record string) {
 		add("--model", s.Model)
 		add("--thinking", s.Effort)
 		if s.Lead {
-			add("--tools", "read,bash,grep,find,ls")
+			tools := "read,bash,grep,find,ls"
+			if mcpCommand != "" {
+				tools += ",mcp__superiu__*"
+			}
+			add("--tools", tools)
 		}
 		if mcpCommand != "" {
 			if extPath, err := writePiMCPExt(mcpStateDir, mcpCommand); err == nil {

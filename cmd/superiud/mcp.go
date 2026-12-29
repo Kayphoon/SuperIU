@@ -39,10 +39,10 @@ type mcpTool struct {
 }
 
 func mcpToken() string {
-	if t := os.Getenv("HC_TERMINAL_ID"); t != "" {
+	if t := os.Getenv("SUPERIU_ACP_TOKEN"); t != "" {
 		return t
 	}
-	return os.Getenv("SUPERIU_ACP_TOKEN")
+	return os.Getenv("HC_TERMINAL_ID")
 }
 
 func mcpCmd(dir string, in io.Reader, out io.Writer) error {

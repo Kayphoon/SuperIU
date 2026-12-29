@@ -152,9 +152,9 @@ func lead(dir string, args []string, stdin io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	q.Terminal, q.RequestID = os.Getenv("HC_TERMINAL_ID"), rand.Text()
+	q.Terminal, q.RequestID = os.Getenv("SUPERIU_ACP_TOKEN"), rand.Text()
 	if q.Terminal == "" {
-		q.Terminal = os.Getenv("SUPERIU_ACP_TOKEN")
+		q.Terminal = os.Getenv("HC_TERMINAL_ID")
 	}
 	if q.Terminal == "" {
 		return errors.New("只能在 SuperIU 主对话的终端里用")

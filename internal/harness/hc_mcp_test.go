@@ -88,6 +88,10 @@ func TestArgumentsMCPInjection(t *testing.T) {
 
 	t.Run("pi", func(t *testing.T) {
 		args, _ := (Spec{Agent: "pi", Lead: true}).arguments("/missing")
+		toolsIdx := slices.Index(args, "--tools")
+		if toolsIdx < 0 || toolsIdx+1 >= len(args) || !strings.Contains(args[toolsIdx+1], "mcp__superiu__*") {
+			t.Fatalf("expected --tools to include mcp__superiu__* in %v", args)
+		}
 		extIdx := slices.Index(args, "-e")
 		wantPath := filepath.Join(stateDir, "pi-mcp-ext.mjs")
 		if extIdx < 0 || extIdx+1 >= len(args) || args[extIdx+1] != wantPath {
