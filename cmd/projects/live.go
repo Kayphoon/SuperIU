@@ -134,7 +134,7 @@ func (a *app) announce(old, now projects.State, before, after map[string]rpc.Liv
 				}
 			}
 			if o, ok := taskOf(was, f.ID); ok && f.Status == "review" && o.Status != "review" && len(f.Threads) > 0 {
-				a.notify("review:"+f.ID, f.Title+" 做完了一轮", "等你验收", func() { a.reveal(p.ID, f.Threads[len(f.Threads)-1].ID) })
+				a.notify("review:"+f.ID, f.Title+" 做完了一轮", "待验收", func() { a.reveal(p.ID, f.Threads[len(f.Threads)-1].ID) })
 			}
 		}
 		if p.Held == "loop" && was.Held != "loop" {

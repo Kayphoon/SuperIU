@@ -104,8 +104,8 @@ const (
 func lightDark(light, dark string) s.Color { return s.LightDark(s.Hex(light), s.Hex(dark)) }
 
 // Colors by role, light and dark. Every surface, line and word is one violet.
-// Yellow marks only what waits for the user, blue only what can be looked at,
-// and rose only what went wrong or was taken out.
+// Yellow marks only the "needs" mark (and its top-bar dot when collapsed),
+// blue only what can be looked at, and rose only what went wrong or was taken out.
 var (
 	colorBg    = lightDark("#FDFCFE", "#16131A")
 	colorSide  = lightDark("#F6F3FB", "#1D1922")
@@ -126,8 +126,7 @@ var (
 	colorMainFill = lightDark("#5D407B", "#CFB8EC")
 	colorOnMain   = lightDark("#FFFFFF", "#251932")
 
-	colorCall     = lightDark("#46335A", "#ECE9A2") // the words "needs you"
-	colorCallFill = lightDark("#EBE468", "#EBE468") // its mark
+	colorCallFill = lightDark("#EBE468", "#EBE468") // the "needs" mark
 	colorOnCall   = lightDark("#2C203A", "#2C203A")
 	colorCallTint = lightDark("#F2ECFA", "#2B2433") // the card behind a question
 

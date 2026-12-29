@@ -189,8 +189,14 @@ func (w *window) inboxRow() {
 		}))
 		ui.Text(inboxTitle).Style(tx(14, 20, s.Regular, colorInk), flex)
 		ui.Show(func() bool { return waiting.Get() > 0 }, func() {
-			hbox(s.Height(18), s.MinWidth(18), s.Padding(0, sp6), s.Radius(radFull), s.Justify(s.Center), s.NoShrink(true), s.Background(colorCallFill)).Children(func() {
-				ui.Text(func() string { return strconv.Itoa(waiting.Get()) }).Style(tx(11, 18, s.Medium, colorOnCall), tabular)
+			bg := func() s.Color {
+				if current() {
+					return colorSheet
+				}
+				return colorPick
+			}
+			hbox(s.Height(18), s.MinWidth(18), s.Padding(0, sp6), s.Radius(radFull), s.Justify(s.Center), s.NoShrink(true), s.Background(bg)).Children(func() {
+				ui.Text(func() string { return strconv.Itoa(waiting.Get()) }).Style(tx(11, 18, s.Medium, colorInk), tabular)
 			})
 		})
 	})
@@ -274,7 +280,7 @@ func (w *window) inbox() {
 		w.inboxColumn(sp16, func() {
 			vbox(s.Width(s.Fill), s.Padding(sp20), s.Gap(sp4), s.Radius(rad12), s.Background(colorWash)).Children(func() {
 				ui.Text("现在没有要你批阅的").Style(typeStrong)
-				ui.Text("线程有事要你定、出错停下，或者做完一轮等你验收，都会排到这里，不分项目。").Style(typeUI, s.TextColor(colorSoft))
+				ui.Text("线程需要你回答、出错停下，或者做完一轮待验收，都会排到这里，不分项目。").Style(typeUI, s.TextColor(colorSoft))
 			})
 		})
 	})

@@ -459,7 +459,7 @@ func (w *window) steps(thread string) {
 			state, ink = "done", colorSoft
 		case "working":
 			state, ink, w = "doing", colorInk, s.Medium
-			if k.live == "needs" || k.live == "error" || k.live == "stopped" {
+			if k.live == "error" || k.live == "stopped" {
 				state = k.live
 			}
 		}

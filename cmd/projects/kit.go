@@ -204,7 +204,7 @@ func turn(open func() bool, size float32) {
 func stateInk(state string) s.Color {
 	switch state {
 	case "needs":
-		return colorCall
+		return colorInk
 	case "review":
 		return colorReady
 	case "error":

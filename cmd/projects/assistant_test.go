@@ -222,7 +222,7 @@ func TestAssistantRelayReportAndAsks(t *testing.T) {
 	if tt.HasText("#0") {
 		t.Fatalf("project report must not contain #0: %q", tt.Texts())
 	}
-	for _, want := range []string{"等你定", "已暂停", "进行中", "已回报", "已归档"} {
+	for _, want := range []string{"需要你", "已暂停", "进行中", "已回报", "已归档"} {
 		if !tt.HasExactText(want) {
 			t.Fatalf("missing ask status %q in %q", want, tt.Texts())
 		}
@@ -795,4 +795,97 @@ func TestAgentColorIconsHaveDistinctBrandColors(t *testing.T) {
 	if !hasPixel(colorTT, colorRects["agy"], func(r, g, b uint8) bool { return b > 180 && r < 110 }) {
 		t.Fatal("agy color icon missing blue")
 	}
+}
+
+func TestYellowMarkOnlyOnProjectAndTaskState(t *testing.T) {
+	bothModes(t, func(t *testing.T, mode string, opt ui.TesterOptions) {
+		now := time.Unix(1_000_000, 0).UnixMilli()
+		s := newFakeServer(t, projects.State{
+			Active: "p1",
+			Projects: []projects.Project{
+				{
+					ID: "p1", Name: "项目甲", Root: "/p1", PrimaryID: "l1",
+					ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}},
+					Features: []projects.Feature{
+						{ID: "f1", Title: "需要确认的任务", Status: "doing", UpdatedAt: now, Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex"}}},
+					},
+				},
+			},
+		}, map[string]rpc.Live{
+			"l1": {Thread: "l1", State: "idle", Size: 1},
+			"t1": {
+				Thread: "t1", State: "needs_you",
+				Ask:   &harness.Ask{ID: "q1", Question: "选哪个方案？", Options: []harness.Option{{Label: "方案甲", Recommended: true}, {Label: "方案乙"}}},
+				Todos: []harness.Todo{{Text: "等待确认的步骤", State: "working"}},
+			},
+		})
+		s.messages["l1"] = []harness.Message{{ID: "m1", Role: "assistant", Text: "主对话已就绪", At: now}}
+		tt := openTestUI(t, s, 1360, 860, opt)
+		waitText(t, tt, "需要确认的任务")
+		mustClick(t, tt, "需要确认的任务")
+		waitText(t, tt, "等待确认的步骤")
+		waitText(t, tt, "方案甲")
+
+		// Check blocked send when ask card is open: hint text not displayed, Enter/click cannot send.
+		if tt.HasExactText(askBlocked) {
+			t.Fatalf("askBlocked text must not be displayed above composer: %q", tt.Texts())
+		}
+		// Switch back to main chat with needs_you to verify composer send is still blocked.
+		s.push(func() {
+			s.live["l1"] = rpc.Live{Thread: "l1", State: "needs_you", Ask: &harness.Ask{ID: "q2", Question: "主对话提问", Options: []harness.Option{{Label: "好"}}}}
+		})
+		waitText(t, tt, "主对话提问")
+		if tt.HasExactText(askBlocked) {
+			t.Fatal("askBlocked text must not be displayed above main composer")
+		}
+		mustClick(t, tt, "消息草稿")
+		tt.Type("不能发出去")
+		tt.Key(0, ui.KeyEnter)
+		mustClick(t, tt, "发送")
+		if len(s.callsOf("send")) != 0 {
+			t.Fatalf("message must not send while ask is open: %+v", s.callsOf("send"))
+		}
+		// Clear main chat ask so we inspect the task page cleanly.
+		s.push(func() { s.live["l1"] = rpc.Live{Thread: "l1", State: "idle", Size: 1} })
+		waitGone(t, tt, "主对话提问")
+
+		tt.Advance(time.Second)
+		img := tt.Image()
+		b := img.Bounds()
+		hasYellow := func(r ui.Rect) bool {
+			x0, y0 := max(b.Min.X, int(r.X)), max(b.Min.Y, int(r.Y))
+			x1, y1 := min(b.Max.X, int(r.X+r.W)), min(b.Max.Y, int(r.Y+r.H))
+			for y := y0; y < y1; y++ {
+				for x := x0; x < x1; x++ {
+					cr, cg, cb, _ := img.At(x, y).RGBA()
+					r8, g8, b8 := uint8(cr>>8), uint8(cg>>8), uint8(cb>>8)
+					if r8 > 200 && g8 > 195 && b8 < 140 {
+						return true
+					}
+				}
+			}
+			return false
+		}
+
+		// Project row in sidebar MUST have yellow mark.
+		projRect, ok := tt.Find("项目甲")
+		if !ok || !hasYellow(projRect) {
+			t.Fatalf("%s: expected yellow mark on project row %+v", mode, projRect)
+		}
+		// Sidebar "任务" row (badge) must NOT have yellow.
+		inboxRect, ok := tt.Find("任务")
+		if !ok || hasYellow(inboxRect) {
+			t.Fatalf("%s: sidebar inbox badge must not be yellow: %+v", mode, inboxRect)
+		}
+		// Step row ("等待确认的步骤") must NOT have yellow.
+		stepRect, ok := tt.Find("等待确认的步骤")
+		if !ok || hasYellow(stepRect) {
+			t.Fatalf("%s: step row must not be yellow: %+v", mode, stepRect)
+		}
+		// Ask card (choiceMark + labels) must NOT have yellow.
+		askRect, ok := tt.Find("需要你回答")
+		if !ok || hasYellow(askRect) {
+			t.Fatalf("%s: ask card must not be yellow: %+v", mode, askRect)
+		}
+	})
 }

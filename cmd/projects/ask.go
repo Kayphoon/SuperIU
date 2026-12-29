@@ -153,16 +153,16 @@ func (w *window) askCard(project, thread string, terminal func()) {
 				})
 				sideBtn("打开终端", terminal)
 			})
-		}).Label("要你定的事")
+		}).Label("需要你回答")
 	})
 }
 
-// choiceMark is the round mark of one answer, yellow once it is picked.
+// choiceMark is the round mark of one answer, accented once it is picked.
 func choiceMark(on func() bool) {
 	ui.Box().Style(s.Width(iconSize), s.Height(iconSize), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if on() {
-			p.Fill(r, colorCallFill, radFull)
-			p.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 5, W: 6, H: 6}, colorOnCall, radFull)
+			p.Fill(r, colorMainFill, radFull)
+			p.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 5, W: 6, H: 6}, colorOnMain, radFull)
 			return
 		}
 		p.Border(r, colorFaint, 1.5, radFull)

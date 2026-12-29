@@ -424,7 +424,7 @@ func (w *window) askLine(projectID, askID, text string) {
 		live := w.app.live.Get()
 		switch {
 		case projectMark(proj, live) == "needs":
-			return line{name: proj.Name, mark: "needs", status: "等你定", clickable: true}
+			return line{name: proj.Name, mark: "needs", status: "需要你", clickable: true}
 		case proj.Held != "":
 			return line{name: proj.Name, mark: "stopped", status: "已暂停", clickable: true}
 		default:
@@ -645,8 +645,14 @@ func (w *window) sendButton(t *talk, blocked func() string, send func(string)) {
 				return no
 			}
 		}
+		tip := func() string {
+			if b := blocked(); b != "" {
+				return b
+			}
+			return "发送消息"
+		}
 		press("发送", func() { submit(t, blocked, send) }, box, s.Background(ink(colorMainFill, colorPick)), s.Hover(s.Opacity(.9))).
-			Tooltip("发送消息").Disabled(func() bool { return !canSend() }).Children(func() {
+			Tooltip(tip).Disabled(func() bool { return !canSend() }).Children(func() {
 			ui.Icon(icoArrowUp).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(ink(colorOnMain, colorFaint)))
 		})
 	})
@@ -687,8 +693,13 @@ func (w *window) replyBox(t *talk, hint, blocked func() string, send func(string
 	})
 }
 
+const askBlocked = "它在等你选，先回答上面的问题。"
+
 func whyLine(blocked func() string) {
-	ui.Show(func() bool { return blocked() != "" }, func() {
+	ui.Show(func() bool {
+		b := blocked()
+		return b != "" && b != askBlocked
+	}, func() {
 		ui.Text(blocked).Style(typeCaption)
 	})
 }
@@ -709,7 +720,7 @@ func (w *window) whyNot(thread string) string {
 		}
 		return ""
 	case v.State == "needs_you" && v.Ask != nil:
-		return "它在等你选，先回答上面的问题。"
+		return askBlocked
 	case v.State == "needs_you":
 		return "它在终端里等你，先到「终端」处理。"
 	}

@@ -58,7 +58,7 @@ func TestAskCardPreselectConfirmDoubleClickChanged(t *testing.T) {
 	if len(s.callsOf("answer")) != 0 {
 		t.Fatal("preselection must not send answer before 确认")
 	}
-	cardBox, okCard := tt.Find("要你定的事")
+	cardBox, okCard := tt.Find("需要你回答")
 	optBox, okOpt := tt.Find("Redis")
 	if !okCard || !okOpt {
 		t.Fatalf("missing card (%v) or option (%v)", okCard, okOpt)
