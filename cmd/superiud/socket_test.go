@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Kayphoon/SuperIU/internal/harness"
+	"github.com/Kayphoon/SuperIU/internal/projects"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
 	"github.com/Kayphoon/SuperIU/internal/server"
 )
@@ -72,6 +73,19 @@ func local(t *testing.T, dir string, q rpc.Request) rpc.Response {
 	return out
 }
 
+func activeProject(t *testing.T, state *projects.State) projects.Project {
+	t.Helper()
+	if state != nil {
+		for _, p := range state.Projects {
+			if p.ID == state.Active && !p.Home {
+				return p
+			}
+		}
+	}
+	t.Fatalf("missing active project: %+v", state)
+	return projects.Project{}
+}
+
 func TestSocketAndBridge(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("HOME", base)
@@ -96,6 +110,13 @@ func TestSocketAndBridge(t *testing.T) {
 		t.Fatal("second instance accepted")
 	}
 	snap := local(t, dir, rpc.Request{Op: "snapshot"})
+	assistant, ok := snap.State.Home()
+	if !ok || len(snap.State.Projects) != 1 || snap.State.Active != "" || assistant.Root != filepath.Join(dir, "assistant") {
+		t.Fatalf("unexpected initial state: %+v", snap.State)
+	}
+	if err := privateDir(assistant.Root); err != nil {
+		t.Fatal(err)
+	}
 	var input, output bytes.Buffer
 	for range 2 {
 		req, err := http.NewRequest("POST", "http://localhost/v1/rpc", strings.NewReader(`{"Op":"snapshot"}`))
@@ -197,7 +218,10 @@ func TestDisconnect(t *testing.T) {
 	stop()
 	launch(t, dir, server.Runner{})
 	out := local(t, dir, rpc.Request{Op: "snapshot"})
-	proj := out.State.Projects[0]
+	proj := activeProject(t, out.State)
+	if proj.ID != p.ID {
+		t.Fatalf("started project %s, got %s", p.ID, proj.ID)
+	}
 	queue := out.Live[proj.PrimaryID].Queue
 	if len(queue) != 1 || queue[0].Text != "once" || queue[0].State != "queued" || len(proj.ProjectThreads) != 1 || proj.PrimaryID == "" || proj.ProjectThreads[0].Pane != proj.PrimaryID {
 		t.Fatal(queue, proj)

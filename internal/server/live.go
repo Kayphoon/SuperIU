@@ -455,6 +455,9 @@ func (s *Server) setQueued(thread, item, state string) error {
 }
 
 func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
+	if a := p.Ask(t.Queue[0].ID); a != nil {
+		return !a.Done && p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID
+	}
 	if p.Report(t.Queue[0].ID) != nil {
 		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)
 	}
@@ -479,8 +482,12 @@ func (s *Server) deliver(project string, t projects.Thread) {
 	// delivery. A transferred report needs the new chat's own hand-over.
 	p := s.project(project)
 	var brief string
-	if report := p.Report(m.ID); report != nil && p.Lead() != nil && !p.Lead().Briefed && t.ID == p.PrimaryID {
-		m.Text, brief = s.attach(p, t, reportText(*report))
+	if l := p.Lead(); l != nil && !l.Briefed && t.ID == p.PrimaryID {
+		if report := p.Report(m.ID); report != nil {
+			m.Text, brief = s.attach(p, t, reportText(*report))
+		} else if a := p.Ask(m.ID); a != nil {
+			m.Text, brief = s.attach(p, t, relayText(*a))
+		}
 	}
 	state := s.view(t.ID).State
 	if err := s.store.Change(project, func(p *projects.Project) error {

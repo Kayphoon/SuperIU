@@ -24,6 +24,9 @@ func specOf(p projects.Project, t projects.Thread, lead bool) harness.Spec {
 // start handles the client's start: a thread for a task, a new task with a
 // thread, or the main chat when neither is named.
 func (s *Server) start(p projects.Project, q rpc.Request) (string, error) {
+	if p.Home && (q.Feature != "" || q.Title != "") {
+		return "", errors.New("SuperIU 助手不能开任务，请用 lead tell 转交给项目")
+	}
 	n := projects.NewThread{Feature: q.Feature, Title: q.Title, Notes: q.Notes, Thread: projects.Thread{
 		Agent: q.Agent, Model: q.Model, Effort: q.Effort, ReadOnly: q.ReadOnly, Task: q.Text, Request: q.RequestID,
 	}}
@@ -324,16 +327,11 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 	case caller.ID != p.PrimaryID:
 		return fail("这条会话不是项目现在的主对话，不能派工")
 	}
-	find := func() (projects.Feature, projects.Thread, bool) {
-		n, err := strconv.Atoi(strings.TrimPrefix(q.Item, "#"))
-		for _, f := range p.Features {
-			for _, t := range f.Threads {
-				if err == nil && t.N == n {
-					return f, t, true
-				}
-			}
-		}
-		return projects.Feature{}, projects.Thread{}, false
+	if p.Home && q.Event != "remember" {
+		return s.homeCommand(state, p, q)
+	}
+	if q.Event == "tell" || q.Event == "projects" || q.Event == "status" && q.Item != "" {
+		return fail("只有 SuperIU 助手能用这个命令")
 	}
 	done := func(text string) rpc.Response {
 		s.live.bump()
@@ -361,7 +359,7 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 		}
 		return done(fmt.Sprintf("#%d 已开工：%s（%s，%s）。停下后会发回报给你，不用等。", t.N, strings.TrimSpace(q.Title), engine(t), where))
 	case "send":
-		f, t, ok := find()
+		f, t, ok := numbered(p, q.Item)
 		if !ok {
 			return fail("没有这个编号")
 		}
@@ -393,20 +391,12 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 			if !ok {
 				return fail("你接手之前没有别的主对话")
 			}
-		} else if _, t, ok = find(); !ok {
+		} else if _, t, ok = numbered(p, q.Item); !ok {
 			return fail("没有这个编号")
 		}
-		limit := q.Limit
-		if limit <= 0 || limit > 200 {
-			limit = 20
-		}
-		text := s.lastWords(p, t, limit, 6000)
-		if text == "" {
-			return fail("读不到这条会话的记录")
-		}
-		return done(text)
+		return s.readChat(p, t, q.Limit)
 	case "stop":
-		_, t, ok := find()
+		_, t, ok := numbered(p, q.Item)
 		if !ok || t.Pane == "" {
 			return fail("没有这个编号")
 		}
@@ -422,6 +412,29 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 		return done("记住了：" + note.Text)
 	}
 	return fail("没有这个命令")
+}
+
+func numbered(p projects.Project, item string) (projects.Feature, projects.Thread, bool) {
+	n, err := strconv.Atoi(strings.TrimPrefix(item, "#"))
+	for _, f := range p.Features {
+		for _, t := range f.Threads {
+			if err == nil && t.N == n {
+				return f, t, true
+			}
+		}
+	}
+	return projects.Feature{}, projects.Thread{}, false
+}
+
+func (s *Server) readChat(p projects.Project, t projects.Thread, limit int) rpc.Response {
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	text := s.lastWords(p, t, limit, 6000)
+	if text == "" {
+		return rpc.Response{Error: "读不到这条会话的记录"}
+	}
+	return rpc.Response{Text: text}
 }
 
 func explain(err error, p projects.Project, title string) string {

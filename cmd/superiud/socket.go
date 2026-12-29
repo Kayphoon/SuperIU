@@ -67,6 +67,9 @@ func serve(ctx context.Context, dir string, runner server.Runner) error {
 	if err != nil {
 		return err
 	}
+	if err := store.EnsureHome(); err != nil {
+		return err
+	}
 	ln, err := listen(socket(dir))
 	if err != nil {
 		return err

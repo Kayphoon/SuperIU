@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const guardReason = "你是主对话，只负责指挥，终端里只能用 superiud lead 和读文本的命令（cat、head、tail、ls、rg、grep、find、wc、git status/log/diff/show 等），不能重定向，也不能套命令。要改东西或跑构建，用 superiud lead start 派给线程。"
+const guardReason = "你是主对话，只负责指挥，终端里只能用 superiud lead 和读文本的命令（cat、head、tail、ls、rg、grep、find、wc、git status/log/diff/show 等），不能重定向，也不能套命令。要改东西或跑构建，项目主对话用 superiud lead start 派给线程，SuperIU 助手用 superiud lead tell 转给项目。"
 
 // guard answers Claude Code's PreToolUse hook for the shell of a main chat.
 // Dispatching needs no further question, because the user chose that. Reading
@@ -98,7 +98,7 @@ func checkCommand(command string) verdict {
 }
 
 func leadInput(words []string) bool {
-	if len(words) < 3 || words[2] != "start" && words[2] != "send" {
+	if len(words) < 3 || words[2] != "start" && words[2] != "send" && words[2] != "tell" {
 		return false
 	}
 	for i, w := range words {

@@ -20,7 +20,7 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 2
+const stateVersion = 3
 
 type Project struct {
 	ID, Name, Root, Instructions, Memory string
@@ -194,6 +194,7 @@ func (s *Store) Snapshot() State {
 	for i := range out.Projects {
 		p := &out.Projects[i]
 		p.ProjectThreads = cloneThreads(p.ProjectThreads)
+		p.Asks = slices.Clone(p.Asks)
 		p.Leads, p.Notes = slices.Clone(p.Leads), slices.Clone(p.Notes)
 		p.Reports = slices.Clone(p.Reports)
 		for j := range p.Reports {
