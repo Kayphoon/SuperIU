@@ -37,10 +37,10 @@ func (w *window) editor() {
 	} else {
 		w.paneBar(sp16, func() {})
 	}
-	ui.ScrollView().Style(flex, s.Align(s.Center), s.Padding(sp12, sp36, sp36, sp36)).Children(func() {
+	var submit string
+	var save func()
+	ui.ScrollView().Style(flex, s.Align(s.Center), s.Padding(sp12, sp36, sp24, sp36)).Children(func() {
 		vbox(s.Width(s.Fill), s.MaxWidth(formMaxW), s.Gap(sp20)).Children(func() {
-			var submit string
-			var save func()
 			switch page {
 			case createProject:
 				ui.Text("添加 dev 项目").Style(typeTitle)
@@ -112,21 +112,24 @@ func (w *window) editor() {
 					}, func(rpc.Response) { home() })
 				}
 			}
-			hbox(s.Gap(sp6), s.Padding(sp4, 0, 0, 0)).Children(func() {
-				if page == settings && !p.Home {
-					sideBtn("归档项目", func() {
-						if w.leave() {
-							w.write("归档项目", rpc.Request{Op: "archive", Project: p.ID, Archived: true}, nil)
-						}
-					}).Disabled(a.locked).Style(s.Margin(0, 0, 0, -sp12))
-				}
-				ui.Spacer()
-				if p.ID != "" {
-					sideBtn("取消", func() { w.problem.Set(""); home() }).Disabled(a.locked)
-				}
-				fillBtn(always(submit), save).Disabled(func() bool {
-					return a.locked() || page != createProject && !p.Home && strings.TrimSpace(d.name.Get()) == ""
-				})
+		})
+	})
+	hline()
+	hbox(s.Width(s.Fill), s.Justify(s.Center), s.Padding(sp12, sp36), s.NoShrink(true)).Children(func() {
+		hbox(s.Width(s.Fill), s.MaxWidth(formMaxW), s.Gap(sp6)).Children(func() {
+			if page == settings && !p.Home {
+				sideBtn("归档项目", func() {
+					if w.leave() {
+						w.write("归档项目", rpc.Request{Op: "archive", Project: p.ID, Archived: true}, nil)
+					}
+				}).Disabled(a.locked).Style(s.Margin(0, 0, 0, -sp12))
+			}
+			ui.Spacer()
+			if p.ID != "" {
+				sideBtn("取消", func() { w.problem.Set(""); home() }).Disabled(a.locked)
+			}
+			fillBtn(always(submit), save).Disabled(func() bool {
+				return a.locked() || page != createProject && !p.Home && strings.TrimSpace(d.name.Get()) == ""
 			})
 		})
 	})
