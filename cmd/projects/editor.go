@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path"
 	"strings"
 
@@ -82,6 +83,7 @@ func (w *window) editor() {
 				field("项目指令", "约定工作方式、代码规范或验收步骤", d.notes, fieldAreaH)
 				field("项目记忆", "记录决策与需要保留的上下文", d.memory, fieldAreaH)
 				ui.Text("指令和记忆会附在每条会话的第一条消息里。主对话也能往记忆里加，加过的会在对话里显示，可以撤回。").Style(typeUI, s.TextColor(colorSoft))
+				w.digestSection(p.ID)
 				field("派工规则", "留空用默认的分法", d.dispatch, fieldAreaH)
 				submit = "保存设置"
 				save = func() {
@@ -124,6 +126,144 @@ func (w *window) editor() {
 				}
 				fillBtn(always(submit), save).Disabled(func() bool {
 					return a.locked() || page != createProject && !p.Home && strings.TrimSpace(d.name.Get()) == ""
+				})
+			})
+		})
+	})
+}
+
+func (w *window) digestSection(projectID string) {
+	a := w.app
+	diffOpen := w.isOpened("tidyDiff:" + projectID)
+	autoOn := ui.NewSignal(!w.peek().TidyOff)
+	ui.Watch(func() bool { return !w.project().TidyOff }, func(on, _ bool) {
+		if autoOn.Peek() != on {
+			autoOn.Set(on)
+		}
+	})
+	ui.Watch(autoOn.Get, func(on, prev bool) {
+		if on == prev || on == !w.peek().TidyOff {
+			return
+		}
+		w.write("自动整理", rpc.Request{Op: "autoTidy", Project: projectID, TidyOff: !on}, nil)
+	})
+	digestLines := func() []string {
+		var lines []string
+		for _, ln := range strings.Split(w.project().Digest, "\n") {
+			if ln = strings.TrimSpace(ln); ln != "" {
+				lines = append(lines, ln)
+			}
+		}
+		return lines
+	}
+	vbox(s.Gap(sp10)).Children(func() {
+		ui.Text("整理出的记忆").Style(typeUIStrong)
+		ui.Text("后台模型归纳的，会附在新会话里；你手写的它不改。").Style(typeUI, s.TextColor(colorSoft))
+		hbox(s.Gap(sp12), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Switch(autoOn, "自动整理").Disabled(a.locked)
+			ui.Spacer()
+			button(func() string {
+				if w.project().Tidying {
+					return "正在整理…"
+				}
+				return "现在整理"
+			}, func() {
+				w.write("整理记忆", rpc.Request{Op: "tidy", Project: projectID}, nil)
+			}, colorInk, s.Background(colorSheet), s.BorderWidth(hair), s.BorderColor(colorRule), hoverWash).
+				Disabled(func() bool { return a.locked() || w.project().Tidying })
+		})
+		ui.Show(func() bool { return w.project().TidyTrouble != "" }, func() {
+			hbox(s.Padding(sp8, sp12), s.Gap(sp8), s.Radius(rad8), s.Background(colorBadTint)).Children(func() {
+				mark("error", markSize, 0)
+				ui.Text(func() string { return w.project().TidyTrouble }).Selectable().Style(typeUI, flex)
+			})
+		})
+		ui.Show(func() bool { return len(digestLines()) == 0 }, func() {
+			ui.Text("还没有整理出的记忆。").Style(typeCaption)
+		})
+		ui.Show(func() bool { return len(digestLines()) > 0 }, func() {
+			vbox(s.Radius(rad12), s.Background(colorWash), s.Padding(sp6, sp12), s.Gap(sp2)).Children(func() {
+				ui.For(digestLines, func(ln string) string { return ln }, func(ln string) {
+					hbox(s.Gap(sp8), s.MinHeight(btnH), s.Align(s.Center)).Children(func() {
+						ui.Text(ln).Selectable().Style(typeUI, flex)
+						textBtn("删掉", func() {
+							w.write("删掉记忆", rpc.Request{Op: "dropDigest", Project: projectID, Text: ln}, nil)
+						}).Label("删掉：" + ln).Disabled(a.locked)
+					})
+				})
+			})
+		})
+		ui.Show(func() bool { return len(w.project().Tidies) > 0 }, func() {
+			vbox(s.Gap(sp6)).Children(func() {
+				ui.Text(func() string {
+					a.minute.Get()
+					tidies := w.project().Tidies
+					if len(tidies) == 0 {
+						return ""
+					}
+					last := tidies[len(tidies)-1]
+					return fmt.Sprintf("%s · 加 %d 行，去 %d 行 · %d/%d tokens · $%.4f",
+						ago(a.now(), last.At), len(last.Added), len(last.Removed), last.InputTokens, last.OutputTokens, last.CostUSD)
+				}).Style(typeCaption, tabular)
+				hbox(s.Gap(sp6), s.Align(s.Center)).Children(func() {
+					press("看改动", func() { diffOpen.Set(!diffOpen.Peek()) }, hoverWash, s.Height(iconBtnSize), s.Padding(0, sp8), s.Gap(sp4)).Children(func() {
+						ui.Text("看改动").Style(tx(12, 18, s.Medium, colorSoft), s.NoWrap(true))
+						turn(diffOpen.Get, 13)
+					})
+					ui.DynamicOn(func() string {
+						tidies := w.project().Tidies
+						if len(tidies) == 0 {
+							return ""
+						}
+						last := tidies[len(tidies)-1]
+						if last.Undone {
+							return "undone"
+						}
+						return last.ID
+					}, func(st string) {
+						switch st {
+						case "":
+						case "undone":
+							ui.Text("已撤回").Style(typeCaption, s.Padding(0, sp8))
+						default:
+							textBtn("撤回这次整理", func() {
+								w.write("撤回整理", rpc.Request{Op: "undoTidy", Project: projectID, Item: st}, nil)
+							}).Disabled(a.locked)
+						}
+					})
+				})
+				ui.Show(diffOpen, func() {
+					ui.DynamicOn(func() string {
+						tidies := w.project().Tidies
+						if len(tidies) == 0 {
+							return ""
+						}
+						last := tidies[len(tidies)-1]
+						return last.ID
+					}, func(id string) {
+						if id == "" {
+							return
+						}
+						tidies := w.project().Tidies
+						last := tidies[len(tidies)-1]
+						vbox(s.Padding(sp10, sp12), s.Radius(rad8), s.Background(colorWash), s.Gap(sp4)).Children(func() {
+							for _, ln := range last.Added {
+								hbox(s.Gap(sp8), s.Background(colorAdd), s.Padding(sp2, sp6), s.Radius(rad8)).Children(func() {
+									ui.Text("+").Style(typeMonoSmall, s.TextColor(colorOnAdd), s.NoShrink(true))
+									ui.Text(ln).Selectable().Style(typeUI, flex)
+								})
+							}
+							for _, ln := range last.Removed {
+								hbox(s.Gap(sp8), s.Background(colorDel), s.Padding(sp2, sp6), s.Radius(rad8)).Children(func() {
+									ui.Text("−").Style(typeMonoSmall, s.TextColor(colorBad), s.NoShrink(true))
+									ui.Text(ln).Selectable().Style(typeUI, flex)
+								})
+							}
+							if len(last.Added) == 0 && len(last.Removed) == 0 {
+								ui.Text("没有增删条目。").Style(typeCaption)
+							}
+						})
+					})
 				})
 			})
 		})

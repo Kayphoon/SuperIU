@@ -729,6 +729,26 @@ func (w *window) reconcileMain(first bool) {
 	if _, ok := taskOf(w.peek(), w.pane.Peek().task); !ok && w.pane.Peek() != (pane{}) {
 		w.pane.Set(pane{})
 	}
+	w.syncSettingsForm(st)
+}
+
+func (w *window) syncSettingsForm(st projects.State) {
+	if w.page.Peek() != settings || w.dirty() {
+		return
+	}
+	p, ok := find(st, w.selected.Peek())
+	if !ok {
+		return
+	}
+	next := [4]string{p.Name, p.Instructions, p.Memory, p.Rules()}
+	if p.Rev == w.rev && next == w.original {
+		return
+	}
+	w.original, w.rev = next, p.Rev
+	w.form.name.Set(next[0])
+	w.form.notes.Set(next[1])
+	w.form.memory.Set(next[2])
+	w.form.dispatch.Set(next[3])
 }
 
 func (w *window) dirty() bool { return w.page.Peek().form() && w.form.values() != w.original }
