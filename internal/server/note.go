@@ -24,7 +24,7 @@ func (s *Server) note(q rpc.Request) rpc.Response {
 	if caller.N == 0 || caller.Led {
 		return denied
 	}
-	sending, _ := s.live.sending(caller.ID)
+	sending, queue := s.live.sending(caller.ID)
 	// Merge against the current list, not the snapshot used to find the pane.
 	err := s.store.Change(owner.ID, func(p *projects.Project) error {
 		f := p.Owner(caller.ID)
@@ -33,12 +33,13 @@ func (s *Server) note(q rpc.Request) rpc.Response {
 			t.Led || t.Pane != caller.Pane || s.view(t.ID).State == "ended" {
 			return errors.New(denied.Error)
 		}
-		if t.Turn != caller.Turn && (sending == "" || t.Turn != sending) {
+		turn := commandTurn(t, sending, queue)
+		if t.Turn != caller.Turn && (turn == "" || t.Turn != turn) {
 			return errors.New(denied.Error)
 		}
 		var progress projects.Progress
-		followUp := sending == "" && followUpReady(t)
-		if !followUp && t.Progress != nil && (sending == "" || sending == t.Turn) {
+		followUp := turn == "" && followUpReady(t)
+		if !followUp && t.Progress != nil && (turn == "" || turn == t.Turn) {
 			progress = *t.Progress
 		}
 		if n := q.Note; n.Line != nil {
@@ -60,8 +61,8 @@ func (s *Server) note(q rpc.Request) rpc.Response {
 		return p.ChangeThread(t.ID, func(t *projects.Thread) {
 			if followUp {
 				beginFollowUp(t)
-			} else if sending != "" {
-				t.Turn = sending
+			} else if turn != "" {
+				adoptTurn(t, turn)
 			}
 			t.Progress = &progress
 		})

@@ -18,7 +18,7 @@ const (
 // news is what one look at a thread means for the project.
 type news struct {
 	prev, state, reply, session string
-	sendingTurn                 string
+	sendingTurn, queueTurn      string
 	// since is when this state began, turnEnd when the last turn is known to
 	// have ended. A bare "idle" says nothing about a turn.
 	since, turnEnd        int64
@@ -27,7 +27,7 @@ type news struct {
 
 func newsOf(prev string, v rpc.Live, o harness.Observation, r record) news {
 	return news{prev: prev, state: v.State, reply: o.Turn.Reply, session: o.Session, since: v.Since, turnEnd: r.turnEnd,
-		sendingTurn: r.sendingTurn, settling: r.settling, interrupted: o.Turn.State == "interrupted" && v.State == "idle"}
+		sendingTurn: r.sendingTurn, queueTurn: r.queueTurn, settling: r.settling, interrupted: o.Turn.State == "interrupted" && v.State == "idle"}
 }
 
 // over tells whether the turn that t is busy with has ended. Right after a
@@ -193,6 +193,12 @@ func observeTurn(t *projects.Thread, n news, now int64) bool {
 			return false
 		}
 		if !t.FollowUp {
+			// An input is in flight and the turn before it has finished,
+			// so work seen now is the new turn, whatever Send returns.
+			if turn := commandTurn(*t, n.sendingTurn, n.queueTurn); turn != "" && n.since >= t.FollowUpEnd {
+				beginTurn(t, min(n.since, now), turn)
+				return true
+			}
 			t.FollowUpEnd = 0
 			return true
 		}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -277,5 +278,253 @@ func TestTurnQueuedCommandsBeforeSweep(t *testing.T) {
 	}
 	if a != startBatchWorker(d, "随后派工") {
 		t.Error("sweep split the early batch")
+	}
+}
+
+// settled is a thread whose first turn was seen to finish and saved as a
+// provisional result, while its CLI still shows "working" for the settle window.
+type settled struct {
+	d           *desk
+	role        string
+	id, pane    string
+	first, late string
+	end         harness.Observation
+	command     func() // what the task does before Send returns
+	second      string // the turn that command used
+	commands    int
+}
+
+func newSettled(t *testing.T, role string, finish bool) *settled {
+	t.Helper()
+	x := &settled{role: role}
+	if role == "worker" {
+		x.d, x.id = noteDesk(t)
+		x.pane = "pane-pi"
+		if r := x.d.s.once(noteRequest(rpc.Note{Steps: []string{"旧步骤"}})); r.Error != "" {
+			t.Fatal(r.Error)
+		}
+		x.first = x.d.s.thread(x.id).Turn
+	} else {
+		x.d = newDesk(t)
+		x.id, x.pane = x.d.state().PrimaryID, "pane-claude"
+		x.d.show(x.pane, working)
+		x.d.f.pages[x.pane] = []harness.Message{{Role: "user", ID: "session:1:0"}}
+		x.first = startBatchWorker(x.d, "第一轮")
+	}
+	x.command = func() {
+		x.commands++
+		if role == "lead" {
+			x.second = startBatchWorker(x.d, fmt.Sprintf("第二轮甲%d", x.commands))
+			return
+		}
+		if r := x.d.s.once(noteRequest(rpc.Note{Line: new("第二轮"), Steps: []string{"新步骤"}})); r.Error != "" {
+			t.Fatal(r.Error)
+		}
+		x.second = x.d.s.thread(x.id).Turn
+	}
+	x.end = finished("第一轮结束")
+	if finish {
+		x.finish(t)
+	}
+	return x
+}
+
+func (x *settled) finish(t *testing.T) {
+	t.Helper()
+	x.d.f.set(x.pane, x.end, ">")
+	x.d.s.sweep()
+	if x.d.s.thread(x.id).FollowUpEnd != x.end.Turn.At || x.d.s.view(x.id).State != "working" {
+		t.Fatal("missing provisional completion")
+	}
+}
+
+func (x *settled) newWork() harness.Observation {
+	next := working
+	next.Turn.At = x.end.Turn.At + 1
+	return next
+}
+
+// check runs after the input was acknowledged and the next work was seen.
+func (x *settled) check(t *testing.T) {
+	t.Helper()
+	d := x.d
+	if x.second == "" || x.second == x.first {
+		t.Fatalf("command did not open a turn: first=%q second=%q", x.first, x.second)
+	}
+	if x.role == "lead" {
+		if got := startBatchWorker(d, "第二轮乙"); got != x.second {
+			t.Fatalf("split batch: first=%q second=%q later=%q", x.first, x.second, got)
+		}
+		// A page that lags behind, or already shows the new input, is no boundary.
+		page := []harness.Message{{Role: "user", ID: "session:1:0"}}
+		d.f.pages[x.pane] = page
+		if got := startBatchWorker(d, "迟到旧页"); got != x.second {
+			t.Fatalf("late page split the batch: %q != %q", got, x.second)
+		}
+		d.f.pages[x.pane] = append(page, harness.Message{Role: "user", ID: "session:2:0"})
+		if got := startBatchWorker(d, "新页"); got != x.second {
+			t.Fatalf("new input record split the batch: %q != %q", got, x.second)
+		}
+		return
+	}
+	r := d.s.once(noteRequest(rpc.Note{Done: new(1)}))
+	got := d.s.thread(x.id)
+	p := got.Progress
+	if r.Error != "" || got.Turn != x.second || p == nil || p.Line != "第二轮" || len(p.Steps) != 1 || p.Steps[0] != "新步骤" || p.Done != 1 {
+		t.Fatalf("lost note: turn=%q want %q progress=%+v done error=%q", got.Turn, x.second, p, r.Error)
+	}
+	// The result of the second turn is reported once, and only once.
+	d.show(x.pane, finished("第二轮结果"))
+	if reports := d.state().Reports; len(reports) != 1 || len(reports[0].Items) != 1 {
+		t.Fatalf("missing or repeated result: %+v", reports)
+	}
+	d.later()
+	d.later()
+	d.f.Lock()
+	n := 0
+	for _, w := range d.f.whole {
+		if strings.HasPrefix(w, reportHead) && strings.Contains(w, "第二轮结果") {
+			n++
+		}
+	}
+	d.f.Unlock()
+	if n != 1 {
+		t.Fatalf("report typed %d times", n)
+	}
+}
+
+// The task may report before hc acknowledges Send, and the next turn may be
+// seen before or after the acknowledgement.
+func TestTurnSettlingSend(t *testing.T) {
+	for _, role := range []string{"worker", "lead"} {
+		for _, order := range []string{"command-ack-work", "ack-command-work", "command-work-ack", "work-command-ack"} {
+			t.Run(role+"/"+order, func(t *testing.T) {
+				x := newSettled(t, role, true)
+				d := x.d
+				send := d.s.run.Send
+				d.s.run.Send = func(handle, text string) error {
+					if handle == x.pane {
+						switch order {
+						case "command-ack-work":
+							x.command()
+						case "command-work-ack":
+							x.command()
+							d.show(x.pane, x.newWork())
+						case "work-command-ack":
+							d.show(x.pane, x.newWork())
+							x.command()
+						}
+					}
+					return send(handle, text)
+				}
+				if r := d.call(rpc.Request{Op: "send", Thread: x.id, Text: "追加"}); r.Delivery != "queued" {
+					t.Fatal(r.Delivery)
+				}
+				if order == "ack-command-work" {
+					x.command()
+				}
+				d.show(x.pane, x.newWork())
+				x.check(t)
+			})
+		}
+	}
+}
+
+// Completion that appears while Send is running decides the turn of what the
+// task does afterwards, but not of what it did before.
+func TestTurnFinishedDuringSend(t *testing.T) {
+	for _, role := range []string{"worker", "lead"} {
+		t.Run(role, func(t *testing.T) {
+			x := newSettled(t, role, false)
+			d := x.d
+			send := d.s.run.Send
+			d.s.run.Send = func(handle, text string) error {
+				if handle == x.pane {
+					x.finish(t)
+					x.command()
+				}
+				return send(handle, text)
+			}
+			if r := d.call(rpc.Request{Op: "send", Thread: x.id, Text: "追加"}); r.Delivery != "queued" {
+				t.Fatal(r.Delivery)
+			}
+			d.show(x.pane, x.newWork())
+			x.check(t)
+		})
+	}
+}
+
+func TestTurnFinishedAfterCommandDuringSend(t *testing.T) {
+	x := newSettled(t, "worker", false)
+	d := x.d
+	send := d.s.run.Send
+	d.s.run.Send = func(handle, text string) error {
+		if handle == x.pane {
+			if r := d.s.once(noteRequest(rpc.Note{Done: new(1)})); r.Error != "" {
+				t.Error(r.Error)
+			}
+			x.finish(t)
+		}
+		return send(handle, text)
+	}
+	if r := d.call(rpc.Request{Op: "send", Thread: x.id, Text: "追加"}); r.Delivery != "queued" {
+		t.Fatal(r.Delivery)
+	}
+	if got := d.s.thread(x.id); got.Turn != x.first || got.Progress == nil || got.Progress.Done != 1 {
+		t.Fatal("a command before the completion left its turn", got)
+	}
+	d.show(x.pane, x.newWork())
+	if got := d.s.thread(x.id); got.Turn == x.first || got.Progress != nil {
+		t.Fatal("next turn inherited the checklist", got)
+	}
+}
+
+func TestTurnSettlingSendNotSent(t *testing.T) {
+	for _, role := range []string{"worker", "lead"} {
+		t.Run(role, func(t *testing.T) {
+			x := newSettled(t, role, true)
+			d := x.d
+			send := d.s.run.Send
+			fail := true
+			d.s.run.Send = func(handle, text string) error {
+				if handle == x.pane {
+					x.command()
+					if fail {
+						return harness.ErrNotSent
+					}
+				}
+				return send(handle, text)
+			}
+			if r := d.try(rpc.Request{Op: "send", Thread: x.id, Text: "追加"}); r.Error == "" {
+				t.Fatal("refused send reported as sent")
+			}
+			got := d.s.thread(x.id)
+			if got.FollowUp || !got.Busy {
+				t.Fatal("refused send recorded a delivery", got)
+			}
+			refused := x.second
+			if role == "worker" {
+				// The task keeps reporting, on whatever turn it was left.
+				if r := d.s.once(noteRequest(rpc.Note{Done: new(1)})); r.Error != "" {
+					t.Fatal(r.Error)
+				}
+			}
+			// The retry succeeds and opens the turn that its own command used.
+			fail = false
+			d.s.run.Send = func(handle, text string) error {
+				if handle == x.pane {
+					x.command()
+				}
+				return send(handle, text)
+			}
+			if r := d.call(rpc.Request{Op: "send", Thread: x.id, Text: "追加"}); r.Delivery != "queued" {
+				t.Fatal(r.Delivery)
+			}
+			d.show(x.pane, x.newWork())
+			if x.second != refused {
+				t.Fatalf("retry opened another turn: %q != %q", x.second, refused)
+			}
+			x.check(t)
+		})
 	}
 }

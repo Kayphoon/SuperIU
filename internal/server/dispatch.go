@@ -516,10 +516,27 @@ func (s *Server) terminalOwner(state projects.State, terminal string) (projects.
 // record also separates prompts typed directly into the terminal. Never group
 // by elapsed time, a tool's timestamp or the worker's retry ID.
 func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) string {
-	if turn, queueing := s.live.sending(caller.ID); turn != "" {
+	if turn, queue := s.live.sending(caller.ID); turn != "" {
 		return turn
-	} else if queueing && caller.Busy && caller.FollowUpEnd == 0 {
-		return caller.Turn
+	} else if queue != "" {
+		// The snapshot may predate the completion that decides the turn.
+		current := s.thread(caller.ID)
+		if current.ID == "" {
+			current = caller
+		}
+		if turn := commandTurn(current, "", queue); turn != "" {
+			// Later commands and the acknowledgement keep this turn.
+			s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
+				if t.Pane == caller.Pane && commandTurn(*t, "", queue) == turn {
+					adoptTurn(t, turn)
+				}
+				return nil
+			})
+			return turn
+		}
+		if current.Busy && current.FollowUpEnd == 0 {
+			return current.Turn
+		}
 	}
 	var message harness.Message
 	if s.run.Messages != nil {
