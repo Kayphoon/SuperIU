@@ -24,26 +24,63 @@ func (p *Project) setContext(instructions, memory string) {
 		// A form can rewrite arbitrary text. Keep only unambiguous, intact
 		// lines. An edit's original offset cannot be trusted after a rewrite.
 		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool {
-			return n.Old != "" || noteLine(memory, n.Text) < 0
+			return n.Old != "" || noteLine(memory, n.Text).matches != 1
 		})
 	}
 	p.Instructions, p.Memory = instructions, memory
 	p.Rev++
 }
 
-// noteLine returns the byte position of a unique complete bullet line.
-func noteLine(memory, text string) int {
-	found, offset := -1, 0
-	for line := range strings.SplitSeq(memory, "\n") {
-		if line == "- "+text {
-			if found >= 0 {
-				return -1
-			}
-			found = offset
+// Offsets include the whole line terminator. Duplicates prevent another
+// append but cannot be safely attributed to a particular thread.
+type bulletLine struct {
+	start, end, matches int
+}
+
+func noteLine(memory, text string) (found bulletLine) {
+	bullet := "- " + text
+	offset := 0
+	for raw := range strings.SplitAfterSeq(memory, "\n") {
+		line, terminated := strings.CutSuffix(raw, "\n")
+		if terminated {
+			line = strings.TrimSuffix(line, "\r")
 		}
-		offset += len(line) + 1
+		if line == bullet {
+			found.matches++
+			if found.matches > 1 {
+				break
+			}
+			found.start, found.end = offset, offset+len(raw)
+		}
+		offset += len(raw)
 	}
 	return found
+}
+
+// Only an intact, unique append at this exact boundary can inherit it.
+func appendAt(memory string, at int, notes []Note) *Note {
+	if at >= len(memory) || at > 0 && memory[at-1] != '\n' {
+		return nil
+	}
+	for i, n := range notes {
+		if n.Old == "" && strings.HasPrefix(memory[at:], "- "+n.Text) {
+			if line := noteLine(memory, n.Text); line.matches == 1 && line.start == at {
+				return &notes[i]
+			}
+		}
+	}
+	return nil
+}
+
+// Record which bytes belong to the preceding body, including a literal CR
+// that would otherwise look like part of a CRLF after appending.
+func (n *Note) separator(body string) string {
+	n.KeepLF = strings.HasSuffix(body, "\n")
+	n.KeepCR = strings.HasSuffix(body, "\r")
+	if body == "" || n.KeepLF {
+		return ""
+	}
+	return "\n"
 }
 
 func (p *Project) recordNote(n Note) Note {
@@ -61,17 +98,12 @@ func (p *Project) RememberFrom(thread, text string) (Note, error) {
 	if text == "" || len(text) > 2000 {
 		return Note{}, errors.New("memory needs one line of up to 2000 bytes")
 	}
-	for line := range strings.SplitSeq(p.Memory, "\n") {
-		if line == "- "+text {
-			return Note{Text: text}, nil
-		}
+	if noteLine(p.Memory, text).matches != 0 {
+		return Note{Text: text}, nil
 	}
-	keepLF := strings.HasSuffix(p.Memory, "\n")
-	if p.Memory != "" && !keepLF {
-		p.Memory += "\n"
-	}
-	p.Memory += "- " + text
-	return p.recordNote(Note{Thread: thread, Text: text, KeepLF: keepLF}), nil
+	n := Note{Thread: thread, Text: text}
+	p.Memory += n.separator(p.Memory) + "- " + text
+	return p.recordNote(n), nil
 }
 
 // EditMemory compares against the current memory inside the write transaction.
@@ -90,12 +122,19 @@ func (p *Project) EditMemory(thread, old, replacement string) (Note, error) {
 
 // Preserve independent undo operations as other threads edit the memory.
 func (p *Project) replaceMemory(start, end int, replacement string) {
+	// An exact edit immediately before an existing separator can introduce
+	// or remove a literal CR without touching the append's generated LF.
+	if replacement != "" && end < len(p.Memory) && p.Memory[end] == '\n' {
+		if next := appendAt(p.Memory, end+1, p.Notes); next != nil && !next.KeepLF {
+			next.KeepCR = strings.HasSuffix(replacement, "\r")
+		}
+	}
 	p.Memory = p.Memory[:start] + replacement + p.Memory[end:]
 	kept := p.Notes[:0]
 	for _, n := range p.Notes {
 		switch {
 		case n.Old == "":
-			if noteLine(p.Memory, n.Text) < 0 {
+			if noteLine(p.Memory, n.Text).matches != 1 {
 				continue
 			}
 		case n.Offset >= end:
@@ -116,29 +155,38 @@ func (p *Project) Forget(id string) error {
 	n := p.Notes[i]
 	start, end := n.Offset, n.Offset+len(n.Text)
 	if n.Old == "" {
-		start = noteLine(p.Memory, n.Text)
-		if start < 0 {
+		line := noteLine(p.Memory, n.Text)
+		if line.matches != 1 {
 			return ErrConflict
 		}
-		end = start + len("- ") + len(n.Text)
-		if end < len(p.Memory) {
-			end++
-			// Removing a non-final bullet consumes the following separator.
-			// The adjacent bullet now inherits the original line boundary.
-			if n.KeepLF {
-				next, _, _ := strings.Cut(p.Memory[end:], "\n")
-				for j, other := range p.Notes {
-					if other.Old == "" && next == "- "+other.Text {
-						p.Notes[j].KeepLF = true
-						break
-					}
-				}
+		start, end = line.start, line.end
+		if p.Memory[end-1] == '\n' {
+			// Consume the following terminator, leaving our original boundary
+			// to the next bullet, if any.
+			if next := appendAt(p.Memory, end, p.Notes); next != nil {
+				next.KeepLF, next.KeepCR = n.KeepLF, n.KeepCR
 			}
 		} else if start > 0 && !n.KeepLF {
 			start--
+			if start > 0 && p.Memory[start-1] == '\r' && !n.KeepCR {
+				start--
+			}
 		}
 	} else if start < 0 || start > len(p.Memory) || !strings.HasPrefix(p.Memory[start:], n.Text) {
 		return ErrConflict
+	} else {
+		// A later append either reused the edit's final LF or inserted one.
+		// Replace that boundary together with the edit, before replaceMemory
+		// checks the remaining lines and adjusts independent edit offsets.
+		reused := strings.HasSuffix(n.Text, "\n")
+		at := end
+		if !reused && at < len(p.Memory) && p.Memory[at] == '\n' {
+			at++
+		}
+		if next := appendAt(p.Memory, at, p.Notes[i+1:]); next != nil && next.KeepLF == reused {
+			end = at
+			n.Old += next.separator(n.Old)
+		}
 	}
 	p.Notes = slices.Delete(p.Notes, i, i+1)
 	p.replaceMemory(start, end, n.Old)

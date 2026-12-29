@@ -124,6 +124,8 @@ type Note struct {
 	// KeepLF marks an append that reused the body's final newline.
 	// Legacy notes default to removing the separator on undo.
 	KeepLF bool `json:",omitempty"`
+	// A pre-existing lone CR must survive removal of the generated LF.
+	KeepCR bool `json:",omitempty"`
 }
 
 type Feature struct {

@@ -155,6 +155,32 @@ func TestContextForgetWorkerBeforeLead(t *testing.T) {
 	}
 }
 
+func TestContextForgetEditBeforeWorkerAppend(t *testing.T) {
+	d := newDesk(t)
+	worker := d.call(rpc.Request{Op: "start", Agent: "codex", Title: "任务", ReadOnly: true}).ID
+	for _, tc := range [][3]string{{"old", "new\n", "old\n- 补充"}, {"old", "new\r\n", "old\n- 补充"}, {"old\n", "new", "old\n- 补充"}} {
+		d.call(rpc.Request{Op: "updateContext", Rev: d.state().Rev, Memory: tc[0]})
+		if out := d.lead("pane-claude", rpc.Request{Event: "edit_memory", Old: tc[0], New: tc[1]}); out.Error != "" {
+			t.Fatal(out.Error)
+		}
+		if out := d.lead("pane-codex", rpc.Request{Event: "remember", Text: "补充"}); out.Error != "" {
+			t.Fatal(out.Error)
+		}
+		p := d.state()
+		if len(p.Notes) != 2 || p.Notes[0].Thread != p.PrimaryID || p.Notes[1].Thread != worker {
+			t.Fatal(p.Notes)
+		}
+		d.call(rpc.Request{Op: "forget", Item: p.Notes[0].ID})
+		if got := d.state(); got.Memory != tc[2] || len(got.Notes) != 1 || got.Notes[0].ID != p.Notes[1].ID || got.Notes[0].Thread != worker {
+			t.Fatalf("undo edit %q: got %q %+v", tc, got.Memory, got.Notes)
+		}
+		d.call(rpc.Request{Op: "forget", Item: p.Notes[1].ID})
+		if got := d.state(); got.Memory != tc[0] || len(got.Notes) != 0 || got.Rev != p.Rev+2 {
+			t.Fatalf("undo append %q: got %q %+v", tc, got.Memory, got.Notes)
+		}
+	}
+}
+
 func TestContextPermissions(t *testing.T) {
 	d, home := assistantDesk(t)
 	for _, op := range []string{"updateContext", "addFile", "pinFile", "removeFile"} {
