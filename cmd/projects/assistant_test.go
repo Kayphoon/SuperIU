@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -556,6 +558,21 @@ func TestAssistantScreenshots(t *testing.T) {
 		tt.Key(0, ui.KeyEscape)
 		waitGone(t, tt, "模型")
 
+		// 4b. 彩色模式：菜单打开 & 设置浮层打开
+		tt.Resize(1360, 860)
+		mustClick(t, tt, "设置")
+		waitText(t, tt, "agent 图标")
+		mustClick(t, tt, "彩色")
+		saveShot(t, tt, "assistant-"+mode+"-1360-settings")
+		tt.Key(0, ui.KeyEscape)
+		waitGone(t, tt, "agent 图标")
+		mustClick(t, tt, "Claude Code")
+		waitText(t, tt, "模型")
+		saveShot(t, tt, "assistant-"+mode+"-1360-chat-menu-color")
+		tt.Key(0, ui.KeyEscape)
+		waitGone(t, tt, "模型")
+		agentColor.Set(false)
+
 		// 5. 项目对话带派工行和“接手”分隔线
 		tt.Resize(1360, 860)
 		mustClick(t, tt, "前端改版")
@@ -584,12 +601,15 @@ func openIconSheet(t *testing.T, opt ui.TesterOptions) *ui.Tester {
 				hbox(s.Gap(sp24), s.Align(s.Center)).Children(func() {
 					ui.Text(agentNames[ag]).Style(typeUIStrong, s.Width(110))
 					for _, sz := range []float32{96, 32, 16, 14} {
-						agentIcon(ag, sz, colorSoft)
+						agentIconMode(ag, sz, colorSoft, false)
+					}
+					for _, sz := range []float32{96, 32, 16, 14} {
+						agentIconMode(ag, sz, colorSoft, true)
 					}
 				})
 			}
 		})
-	}, 640, 560, opt)
+	}, 1100, 560, opt)
 	t.Cleanup(it.Close)
 	return it
 }
@@ -605,5 +625,100 @@ func TestAgentIconsDistinctAndNotTerminal(t *testing.T) {
 			t.Fatalf("agent %q shares icon with %q", ag, prev)
 		}
 		seen[svg] = ag
+	}
+	// All four color icons are loaded and distinct.
+	colorSVGs := map[*ui.SVG]string{
+		icoAgentClaudeColor: "claude",
+		icoAgentCodexColor:  "codex",
+		icoAgentPiColor:     "pi",
+	}
+	if len(colorSVGs) != 3 {
+		t.Fatal("duplicate color SVG")
+	}
+	if bmpAgentAgyColor == nil {
+		t.Fatal("missing agy color bitmap")
+	}
+}
+
+func TestAgentColorTogglePersistenceAndMultiWindow(t *testing.T) {
+	cfgDir := t.TempDir()
+	s := newFakeServer(t, projects.State{
+		Active: "p1",
+		Projects: []projects.Project{
+			{ID: "home", Name: "SuperIU 助手", Home: true},
+			{
+				ID: "p1", Name: "项目甲", Root: "/p1", PrimaryID: "l1",
+				ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}},
+			},
+		},
+	}, map[string]rpc.Live{"l1": {Thread: "l1", State: "idle", Size: 1}})
+	s.messages["l1"] = []harness.Message{{ID: "m1", Role: "assistant", Text: "就绪", At: 1}}
+
+	// Default is mono.
+	ta, tw := openTestApp(t, s)
+	ta.app.configDir = cfgDir
+	ta.app.loadClientConfig()
+	if agentColor.Peek() {
+		t.Fatal("default agentColor should be false (mono)")
+	}
+	waitText(t, tw.tt, "有什么要做的，直接说")
+	ta.app.openTaskListWindow("p1")
+	lw := ta.waitWindow(winTaskList, "p1", "")
+	waitText(t, lw.tt, "项目甲")
+
+	// Toggle to color via sidebar settings popover.
+	mustClick(t, tw.tt, "设置")
+	waitText(t, tw.tt, "agent 图标")
+	mustClick(t, tw.tt, "彩色")
+	waitCond(t, tw.tt, "agentColor true", func() bool { return agentColor.Peek() })
+
+	// Config file written with 0700 dir and 0600 file.
+	cfgPath := filepath.Join(cfgDir, "SuperIU", "client.json")
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read client.json: %v", err)
+	}
+	if string(b) != `{"agentIcons":"color"}` {
+		t.Fatalf("client.json = %q", string(b))
+	}
+	if info, err := os.Stat(cfgPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("client.json mode = %v, err = %v", info.Mode().Perm(), err)
+	}
+
+	// Second window sees the same signal immediately.
+	if !agentColor.Get() {
+		t.Fatal("second window should observe color mode")
+	}
+
+	// Reopening app with same configDir loads color mode.
+	agentColor.Set(false)
+	a2 := newApp(appConfig{api: s, post: ta.post, after: ta.after, configDir: cfgDir})
+	if !agentColor.Peek() {
+		t.Fatal("reopened app should load agentColor=true from client.json")
+	}
+	_ = a2
+
+	// Corrupt file falls back to mono without error.
+	if err := os.WriteFile(cfgPath, []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = newApp(appConfig{api: s, post: ta.post, after: ta.after, configDir: cfgDir})
+	if agentColor.Peek() {
+		t.Fatal("corrupt client.json should fall back to mono")
+	}
+
+	// Write failure shows problem banner while still switching UI.
+	prob := ui.NewSignal("")
+	badDir := filepath.Join(cfgDir, "blocked")
+	if err := os.WriteFile(badDir, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aBad := newApp(appConfig{api: s, post: ta.post, after: ta.after, configDir: badDir})
+	aBad.setAgentColor(true, prob)
+	if prob.Peek() != "设置没存上" {
+		t.Fatalf("problem = %q, want 设置没存上", prob.Peek())
+	}
+	if !agentColor.Peek() {
+		t.Fatal("UI should still reflect selected color mode on save failure")
 	}
 }

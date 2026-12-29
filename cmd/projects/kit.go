@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-//go:embed icons/*.svg
+//go:embed icons/*.svg icons/*.png
 var iconFS embed.FS
 
 func mustSVG(name string) *ui.SVG {
@@ -19,38 +19,56 @@ func mustSVG(name string) *ui.SVG {
 	return ui.MustParseSVG(b)
 }
 
+func mustBitmap(name string) *ui.Bitmap {
+	b, err := iconFS.ReadFile("icons/" + name + ".png")
+	if err != nil {
+		panic("missing bitmap " + name + ": " + err.Error())
+	}
+	bm, err := ui.DecodeBitmapScaled(b, 128)
+	if err != nil {
+		panic("invalid bitmap " + name + ": " + err.Error())
+	}
+	return bm
+}
+
+var agentColor = ui.NewSignal(false)
+
 var (
-	icoArrowUp       = mustSVG("arrow-up")
-	icoAgentAgy      = mustSVG("agent-agy")
-	icoAgentClaude   = mustSVG("agent-claude")
-	icoAgentCodex    = mustSVG("agent-codex")
-	icoAgentPi       = mustSVG("agent-pi")
-	icoCheck         = mustSVG("check")
-	icoChecklist     = mustSVG("checklist")
-	icoChevronDown   = mustSVG("chevron-down")
-	icoChevronLeft   = mustSVG("chevron-left")
-	icoChevronRight  = mustSVG("chevron-right")
-	icoClose         = mustSVG("x")
-	icoCode          = mustSVG("file-code")
-	icoDispatch      = mustSVG("corner-down-right")
-	icoDots          = mustSVG("dots")
-	icoEdit          = mustSVG("edit")
-	icoExternalLink  = mustSVG("external-link")
-	icoFileText      = mustSVG("file-text")
-	icoFolder        = mustSVG("folder")
-	icoImage         = mustSVG("photo")
-	icoMessage       = mustSVG("message")
-	icoMessageCircle = mustSVG("message-circle")
-	icoPin           = mustSVG("pin")
-	icoPlus          = mustSVG("plus")
-	icoSearch        = mustSVG("search")
-	icoSelector      = mustSVG("selector")
-	icoSettings      = mustSVG("settings")
-	icoSidebar       = mustSVG("layout-sidebar")
-	icoSidebarRight  = mustSVG("layout-sidebar-right")
-	icoStop          = mustSVG("player-stop")
-	icoTerminal      = mustSVG("terminal")
-	icoWindow        = mustSVG("arrows-diagonal")
+	icoArrowUp          = mustSVG("arrow-up")
+	icoAgentAgy         = mustSVG("agent-agy")
+	icoAgentClaude      = mustSVG("agent-claude")
+	icoAgentClaudeColor = mustSVG("agent-claude-color")
+	icoAgentCodex       = mustSVG("agent-codex")
+	icoAgentCodexColor  = mustSVG("agent-codex-color")
+	icoAgentPi          = mustSVG("agent-pi")
+	icoAgentPiColor     = mustSVG("agent-pi-color")
+	bmpAgentAgyColor    = mustBitmap("agent-agy-color")
+	icoCheck            = mustSVG("check")
+	icoChecklist        = mustSVG("checklist")
+	icoChevronDown      = mustSVG("chevron-down")
+	icoChevronLeft      = mustSVG("chevron-left")
+	icoChevronRight     = mustSVG("chevron-right")
+	icoClose            = mustSVG("x")
+	icoCode             = mustSVG("file-code")
+	icoDispatch         = mustSVG("corner-down-right")
+	icoDots             = mustSVG("dots")
+	icoEdit             = mustSVG("edit")
+	icoExternalLink     = mustSVG("external-link")
+	icoFileText         = mustSVG("file-text")
+	icoFolder           = mustSVG("folder")
+	icoImage            = mustSVG("photo")
+	icoMessage          = mustSVG("message")
+	icoMessageCircle    = mustSVG("message-circle")
+	icoPin              = mustSVG("pin")
+	icoPlus             = mustSVG("plus")
+	icoSearch           = mustSVG("search")
+	icoSelector         = mustSVG("selector")
+	icoSettings         = mustSVG("settings")
+	icoSidebar          = mustSVG("layout-sidebar")
+	icoSidebarRight     = mustSVG("layout-sidebar-right")
+	icoStop             = mustSVG("player-stop")
+	icoTerminal         = mustSVG("terminal")
+	icoWindow           = mustSVG("arrows-diagonal")
 )
 
 func hbox(attrs ...s.Attr) ui.Element {
@@ -78,7 +96,30 @@ func agentSVG(agent string) *ui.SVG {
 }
 
 func agentIcon(agent string, size float32, c s.Color) ui.Element {
-	return icon(agentSVG(agent), size, c)
+	return hbox(s.Width(size), s.Height(size), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.DynamicOn(agentColor.Get, func(colorMode bool) {
+			agentIconMode(agent, size, c, colorMode)
+		})
+	})
+}
+
+func agentIconMode(agent string, size float32, c s.Color, colorMode bool) {
+	if colorMode {
+		switch agent {
+		case "claude":
+			ui.Icon(icoAgentClaudeColor).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+		case "codex":
+			ui.Icon(icoAgentCodexColor).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+		case "pi":
+			ui.Icon(icoAgentPiColor).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+		case "agy":
+			ui.Image(bmpAgentAgyColor).Fit(ui.Contain).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+		default:
+			ui.Icon(icoTerminal).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.TextColor(c))
+		}
+		return
+	}
+	ui.Icon(agentSVG(agent)).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.TextColor(c))
 }
 
 func threadIcon(t projects.Thread, size float32, c s.Color) ui.Element {

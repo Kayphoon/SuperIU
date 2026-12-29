@@ -360,7 +360,7 @@ func (w *window) projectRow(id string) {
 
 func (w *window) connectionBar() {
 	a := w.app
-	hbox(s.Height(40), s.Padding(0, sp16), s.NoShrink(true)).Children(func() {
+	hbox(s.Height(40), s.Padding(0, sp10, 0, sp16), s.Gap(sp8), s.NoShrink(true)).Children(func() {
 		ui.Text(func() string {
 			switch {
 			case a.offline.Get():
@@ -369,12 +369,58 @@ func (w *window) connectionBar() {
 				return "dev · 已连接"
 			}
 			return "dev · 连接中"
-		}).Style(typeCaption, oneLine, s.Dynamic(func() s.Attr {
+		}).Style(typeCaption, flex, oneLine, s.Dynamic(func() s.Attr {
 			if a.offline.Get() {
 				return s.TextColor(colorBad)
 			}
 			return s.TextColor(colorSoft)
 		}))
+		open := ui.NewSignal(false)
+		btn := iconBtn(icoSettings, "设置", "设置", func() { open.Set(!open.Peek()) })
+		ui.Popover(btn, open, func(panel ui.Element) {
+			panel.Style(sheet, s.Radius(rad12), s.Padding(sp6), s.Width(settingsPopoverW), s.Shadow(s.BoxShadow{}))
+			hbox(s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp8)).Children(func() {
+				ui.Text("agent 图标").Style(typeUI, flex, oneLine)
+				segVal := ui.NewSignal(0)
+				if agentColor.Peek() {
+					segVal.Set(1)
+				}
+				ui.Watch(agentColor.Get, func(on, _ bool) {
+					want := 0
+					if on {
+						want = 1
+					}
+					if segVal.Peek() != want {
+						segVal.Set(want)
+					}
+				})
+				ui.Watch(segVal.Get, func(v, prev int) {
+					if v == prev {
+						return
+					}
+					want := v == 1
+					if agentColor.Peek() != want {
+						a.setAgentColor(want, w.problem)
+					}
+				})
+				seg := ui.Segmented(segVal, "单色", "彩色")
+				for i := range 2 {
+					idx := i
+					seg.Choice(i).Style(
+						s.Shadow(s.BoxShadow{}), s.Radius(rad8), s.BorderWidth(0),
+						s.Height(iconBtnSize-sp4), s.Padding(0, sp10),
+						typeCaption,
+						s.Dynamic(func() s.Attr {
+							if segVal.Get() == idx {
+								return s.Of(s.Background(colorPick), s.TextColor(colorInk))
+							}
+							return s.Of(s.Background(s.Transparent), s.TextColor(colorSoft))
+						}),
+					)
+				}
+				seg.Label("agent 图标").Style(s.Background(colorWash), s.Radius(rad8), s.Padding(sp2), s.BorderWidth(0), s.Shadow(s.BoxShadow{}))
+			})
+		}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: sp6})
 	})
 }
 

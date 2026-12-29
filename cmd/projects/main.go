@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"time"
@@ -125,24 +128,26 @@ type windowHandle struct {
 }
 
 type appConfig struct {
-	api    client
-	post   func(func())
-	after  func(time.Duration, func()) func()
-	now    func() time.Time
-	notify func(id, title, body string, open func())
-	open   func(spec windowSpec, view func(), onClosed func()) windowHandle
+	api       client
+	post      func(func())
+	after     func(time.Duration, func()) func()
+	now       func() time.Time
+	notify    func(id, title, body string, open func())
+	open      func(spec windowSpec, view func(), onClosed func()) windowHandle
+	configDir string
 }
 
 // app holds the live state shared by every window. All fields belong to the
 // UI thread; workers receive immutable targets and submit one completion
 // through post, including on failure.
 type app struct {
-	api    client
-	post   func(func())
-	after  func(time.Duration, func()) func()
-	now    func() time.Time
-	notify func(id, title, body string, open func())
-	open   func(spec windowSpec, view func(), onClosed func()) windowHandle
+	api       client
+	post      func(func())
+	after     func(time.Duration, func()) func()
+	now       func() time.Time
+	notify    func(id, title, body string, open func())
+	open      func(spec windowSpec, view func(), onClosed func()) windowHandle
+	configDir string
 
 	// state is replaced when dev says that it changed. The views read what
 	// they need from it, so a change elsewhere never rebuilds an open draft.
@@ -210,25 +215,128 @@ func newApp(cfg appConfig) *app {
 	if cfg.now == nil {
 		cfg.now = time.Now
 	}
-	return &app{
+	a := &app{
 		api: cfg.api, post: cfg.post, after: cfg.after, now: cfg.now, notify: cfg.notify, open: cfg.open,
-		state: ui.NewSignalFunc[projects.State](projects.State{}, nil), ready: ui.NewSignal(false), live: newLiveSignal(),
+		configDir: cfg.configDir,
+		state:     ui.NewSignalFunc[projects.State](projects.State{}, nil), ready: ui.NewSignal(false), live: newLiveSignal(),
 		offline: ui.NewSignal(false), lastSeen: ui.NewSignal(time.Time{}), outdated: ui.NewSignal(false), minute: ui.NewSignal(0),
 		busy: ui.NewSignal(""), problem: ui.NewSignal(""),
 		talks: map[string]*talk{}, pages: map[string]*taskCache{}, choices: map[string]*choice{},
 		taskWins: map[string]*window{}, listWins: map[string]*window{},
 	}
+	a.loadClientConfig()
+	return a
+}
+
+type clientConfig struct {
+	AgentIcons string `json:"agentIcons,omitempty"`
+}
+
+func (a *app) clientConfigPath() string {
+	dir := a.configDir
+	if dir == "" {
+		var err error
+		dir, err = os.UserConfigDir()
+		if err != nil {
+			return ""
+		}
+	}
+	return filepath.Join(dir, "SuperIU", "client.json")
+}
+
+func (a *app) loadClientConfig() {
+	color := false
+	if p := a.clientConfigPath(); p != "" {
+		if b, err := os.ReadFile(p); err == nil {
+			var cfg clientConfig
+			if json.Unmarshal(b, &cfg) == nil && cfg.AgentIcons == "color" {
+				color = true
+			}
+		}
+	}
+	agentColor.Set(color)
+}
+
+func (a *app) setAgentColor(color bool, problem *ui.Signal[string]) {
+	agentColor.Set(color)
+	p := a.clientConfigPath()
+	if p == "" {
+		if problem != nil {
+			problem.Set("设置没存上")
+		}
+		return
+	}
+	val := "mono"
+	if color {
+		val = "color"
+	}
+	data, err := json.Marshal(clientConfig{AgentIcons: val})
+	if err != nil {
+		if problem != nil {
+			problem.Set("设置没存上")
+		}
+		return
+	}
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		if problem != nil {
+			problem.Set("设置没存上")
+		}
+		return
+	}
+	tmp, err := os.CreateTemp(dir, "client.*.json")
+	if err != nil {
+		if problem != nil {
+			problem.Set("设置没存上")
+		}
+		return
+	}
+	tmpPath := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		if problem != nil {
+			problem.Set("设置没存上")
+		}
+		return
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		if problem != nil {
+			problem.Set("设置没存上")
+		}
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		if problem != nil {
+			problem.Set("设置没存上")
+		}
+		return
+	}
+	if err := os.Rename(tmpPath, p); err != nil {
+		_ = os.Remove(tmpPath)
+		if problem != nil {
+			problem.Set("设置没存上")
+		}
+	}
 }
 
 // render mounts a single main window inside the current view context.
-func render(api client, notify func(id, title, body string, open func())) {
+func render(api client, notify func(id, title, body string, open func()), configDir ...string) {
 	c := ui.Current()
+	dir := ""
+	if len(configDir) > 0 {
+		dir = configDir[0]
+	}
 	a := newApp(appConfig{
-		api:    api,
-		post:   c.Post,
-		after:  c.After,
-		now:    c.Now,
-		notify: notify,
+		api:       api,
+		post:      c.Post,
+		after:     c.After,
+		now:       c.Now,
+		notify:    notify,
+		configDir: dir,
 	})
 	w := a.newWindow(winMain, "", "")
 	a.register(w)

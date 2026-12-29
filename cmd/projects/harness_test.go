@@ -357,7 +357,7 @@ func openTestUI(t *testing.T, s *fakeServer, w, h float32, opts ...ui.TesterOpti
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
-	tt := ui.NewTesterWith(func() { render(s, s.recordNotif) }, w, h, opt)
+	tt := ui.NewTesterWith(func() { render(s, s.recordNotif, t.TempDir()) }, w, h, opt)
 	t.Cleanup(func() {
 		checkClean(t, tt)
 		tt.Close()
@@ -483,12 +483,13 @@ func openTestApp(t *testing.T, s *fakeServer, opts ...ui.TesterOptions) (*testAp
 	}
 	ta := &testApp{t: t, opts: opt, now: now}
 	ta.app = newApp(appConfig{
-		api:    s,
-		post:   ta.post,
-		after:  ta.after,
-		now:    func() time.Time { return ta.now },
-		notify: s.recordNotif,
-		open:   ta.open,
+		api:       s,
+		post:      ta.post,
+		after:     ta.after,
+		now:       func() time.Time { return ta.now },
+		notify:    s.recordNotif,
+		open:      ta.open,
+		configDir: t.TempDir(),
 	})
 	ta.app.openMainWindow()
 	main := ta.waitWindow(winMain, "", "")
