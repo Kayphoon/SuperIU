@@ -438,25 +438,30 @@ func (s *Server) hook(q rpc.Request) rpc.Response {
 	return rpc.Response{}
 }
 
+func editQueue(t *projects.Thread, item, state string) error {
+	for i := range t.Queue {
+		if t.Queue[i].ID != item {
+			continue
+		}
+		if state == "" {
+			t.Queue = append(t.Queue[:i:i], t.Queue[i+1:]...)
+		} else {
+			t.Queue[i].State = state
+		}
+		return nil
+	}
+	return errors.New("unknown queued message")
+}
+
 func (s *Server) setQueued(thread, item, state string) error {
 	return s.store.ChangeThread(thread, func(t *projects.Thread) error {
-		for i := range t.Queue {
-			if t.Queue[i].ID == item {
-				if state == "" {
-					t.Queue = append(t.Queue[:i:i], t.Queue[i+1:]...)
-				} else {
-					t.Queue[i].State = state
-				}
-				return nil
-			}
-		}
-		return errors.New("unknown queued message")
+		return editQueue(t, item, state)
 	})
 }
 
 func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
 	if a := p.Ask(t.Queue[0].ID); a != nil {
-		return !a.Done && p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID
+		return !a.Done && (resting(state) || state == "working" || state == "error") && p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID
 	}
 	if p.Report(t.Queue[0].ID) != nil {
 		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)
@@ -508,8 +513,12 @@ func (s *Server) deliver(project string, t projects.Thread) {
 	switch {
 	case err == nil:
 		s.markSent(t.ID)
-		s.store.ChangeThread(t.ID, func(t *projects.Thread) error { t.Busy, t.BusyAt, t.StoppedAt = true, began, 0; return nil })
-		s.setQueued(t.ID, m.ID, "")
+		// The evidence for the next turn and the acknowledgement must
+		// survive a restart together.
+		s.store.ChangeThread(t.ID, func(t *projects.Thread) error {
+			t.Busy, t.BusyAt, t.StoppedAt = true, began, 0
+			return editQueue(t, m.ID, "")
+		})
 	case errors.Is(err, harness.ErrNotSent):
 		s.live.mu.Lock()
 		s.live.record(t.ID).retryAt = time.Now().UnixMilli() + retryMS
@@ -627,7 +636,21 @@ func (s *Server) queued(t projects.Thread, q rpc.Request) error {
 	if q.Op == "discard" {
 		state = ""
 	}
-	err := s.setQueued(t.ID, q.Item, state)
+	err := s.store.Change(q.Project, func(p *projects.Project) error {
+		if a := p.Ask(q.Item); a != nil {
+			if state == "" {
+				// Discarding an uncertain relay cancels the expected reply.
+				a.Done = true
+			} else if a.Done {
+				return errors.New("relay already closed")
+			}
+		}
+		var err error
+		if e := p.ChangeThread(t.ID, func(t *projects.Thread) { err = editQueue(t, q.Item, state) }); e != nil {
+			return e
+		}
+		return err
+	})
 	s.live.bump()
 	s.live.poke()
 	return err

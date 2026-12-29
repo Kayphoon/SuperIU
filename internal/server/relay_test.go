@@ -174,3 +174,47 @@ func TestRelayTurnEvidence(t *testing.T) {
 		t.Fatal("stopped turn")
 	}
 }
+
+func TestDiscardRelay(t *testing.T) {
+	s, _, id := liveServer(t)
+	main := s.startForTest(t, id, "claude", "")
+	if err := s.store.Change(id, func(p *projects.Project) error {
+		p.AddAsk(projects.Ask{ID: "a", Text: "目标"})
+		return p.ChangeThread(main, func(t *projects.Thread) {
+			t.Queue = []projects.Outgoing{{ID: "a", State: "uncertain"}}
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := rpc.Request{Op: "discard", Project: id, Thread: main, Item: "a"}
+	if out := s.call(q); out.Error != "" || len(s.thread(main).Queue) != 0 || !s.project(id).Asks[0].Done {
+		t.Fatal(out, s.project(id))
+	}
+}
+
+func TestHomeReportGrowsBeforeFlush(t *testing.T) {
+	s, _, id := liveServer(t)
+	if err := s.store.EnsureHome(); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := s.store.Snapshot().Home()
+	h := s.startForTest(t, home.ID, "codex", "")
+	m := s.startForTest(t, id, "claude", "")
+	if err := s.store.ChangeWithHome(id, func(p, home *projects.Project) error {
+		p.AddAsk(projects.Ask{ID: "a", At: 2})
+		home.AddResult(projects.Result{Project: "other", Title: "另一个", State: "done", Text: "旧回报"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]news{h: {state: "idle"}, m: {state: "done", turnEnd: 5, reply: "新回报"}}
+	now := time.Now().UnixMilli() + mergeMS + 10000
+	s.advance(s.store.Snapshot(), all, now)
+	if len(s.thread(h).Queue) != 0 || s.project(home.ID).Reports[0].Sent {
+		t.Fatal("sent a stale report")
+	}
+	s.advance(s.store.Snapshot(), all, now)
+	if q := s.thread(h).Queue; len(q) != 1 || !strings.Contains(q[0].Text, "旧回报") || !strings.Contains(q[0].Text, "新回报") {
+		t.Fatal(q)
+	}
+}
