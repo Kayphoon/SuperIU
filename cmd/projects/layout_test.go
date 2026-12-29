@@ -388,7 +388,7 @@ func TestTaskListWindowScreenshots(t *testing.T) {
 
 			ta, main := openTestApp(t, s, ui.TesterOptions{Dark: dark})
 			ta.waitText(main, "登录限流")
-			mustClick(t, main.tt, "更多")
+			mustClick(t, main.tt, "项目更多")
 			if err := main.tt.ChooseMenuItem("在新窗口中打开任务列表"); err != nil {
 				t.Fatal(err)
 			}

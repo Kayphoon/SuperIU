@@ -161,7 +161,7 @@ func TestEditConflictProjectAndTask(t *testing.T) {
 	waitText(t, tt, "登录限流")
 
 	// 1) Project settings conflict.
-	mustClick(t, tt, "更多")
+	mustClick(t, tt, "项目更多")
 	if err := tt.ChooseMenuItem("项目设置"); err != nil {
 		t.Fatalf("ChooseMenuItem(项目设置): %v", err)
 	}

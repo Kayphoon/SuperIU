@@ -66,7 +66,7 @@ func (w *window) mainView(project string) {
 			}
 		})
 		w.taskPaneButton()
-		iconBtn(icoDots, "更多", "更多操作", nil).Menu(func(m *ui.Menu) {
+		iconBtn(icoDots, "项目更多", "更多操作", nil).Menu(func(m *ui.Menu) {
 			m.Item("项目设置").OnClick(func() { w.show(settings, "") })
 			m.Item("在新窗口中打开任务列表").OnClick(func() { a.openTaskListWindow(project) })
 		})

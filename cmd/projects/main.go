@@ -495,7 +495,7 @@ func (w *window) mount() {
 	w.ctx = c
 	theme(c)
 	if w.kind == winMain {
-		w.taskPaneOpen.Set(w.widthClass() == widthWide)
+		w.taskPaneOpen = ui.NewSignal(c.Size().Peek().Width >= wideAt)
 	}
 	ui.OnCleanup(func() {
 		w.app.unregister(w)
