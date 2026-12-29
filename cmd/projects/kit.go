@@ -31,8 +31,6 @@ func mustBitmap(name string) *ui.Bitmap {
 	return bm
 }
 
-var agentColor = ui.NewSignal(false)
-
 var (
 	icoArrowUp          = mustSVG("arrow-up")
 	icoAgentAgy         = mustSVG("agent-agy")
@@ -95,12 +93,17 @@ func agentSVG(agent string) *ui.SVG {
 	return icoTerminal
 }
 
-func agentIcon(agent string, size float32, c s.Color) ui.Element {
+func (w *window) agentIcon(agent string, size float32, c s.Color) ui.Element {
 	return hbox(s.Width(size), s.Height(size), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-		ui.DynamicOn(agentColor.Get, func(colorMode bool) {
+		ui.DynamicOn(w.app.agentColor.Get, func(colorMode bool) {
 			agentIconMode(agent, size, c, colorMode)
 		})
 	})
+}
+
+func (w *window) threadIcon(t projects.Thread, size float32, c s.Color) ui.Element {
+	full := engineText(t)
+	return w.agentIcon(t.Agent, size, c).Label(full).Tooltip(full)
 }
 
 func agentIconMode(agent string, size float32, c s.Color, colorMode bool) {
@@ -120,11 +123,6 @@ func agentIconMode(agent string, size float32, c s.Color, colorMode bool) {
 		return
 	}
 	ui.Icon(agentSVG(agent)).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.TextColor(c))
-}
-
-func threadIcon(t projects.Thread, size float32, c s.Color) ui.Element {
-	full := engineText(t)
-	return agentIcon(t.Agent, size, c).Label(full).Tooltip(full)
 }
 
 func hline() {

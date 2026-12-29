@@ -182,7 +182,7 @@ func (w *window) notices(project string) {
 					return nextKey{t.Agent, t.Model, t.Effort}
 				}, func(next nextKey) {
 					if next.agent != "" {
-						threadIcon(projects.Thread{Agent: next.agent, Model: next.model, Effort: next.effort}, 14, colorSoft)
+						w.threadIcon(projects.Thread{Agent: next.agent, Model: next.model, Effort: next.effort}, 14, colorSoft)
 					}
 				})
 				ui.Text(func() string {
@@ -247,7 +247,7 @@ func (w *window) agentPickerWith(project string, hasLead bool, p *pick, popOpen 
 	}, hoverWash, s.Height(iconBtnSize), s.Padding(0, sp8), s.Gap(sp4), s.Margin(0, 0, 0, -sp8)).
 		Label(full).Tooltip(full).Disabled(a.locked).Children(func() {
 		ui.DynamicOn(func() string { return activeThread().Agent }, func(ag string) {
-			agentIcon(ag, iconSize, colorSoft)
+			w.agentIcon(ag, iconSize, colorSoft)
 		})
 		icon(icoChevronDown, 13, colorFaint)
 	})
@@ -273,7 +273,7 @@ func (w *window) agentPickerWith(project string, hasLead bool, p *pick, popOpen 
 						}
 						return false
 					}).Children(func() {
-					agentIcon(ag, iconSize, colorSoft)
+					w.agentIcon(ag, iconSize, colorSoft)
 					ui.Text(agentNames[ag]).Style(typeUI, flex)
 					ui.Show(func() bool { return p.agent.Get() == ag }, func() {
 						icon(icoCheck, iconSize, colorInk)
@@ -353,7 +353,7 @@ func (w *window) agentPickerWith(project string, hasLead bool, p *pick, popOpen 
 							w.write("切换主对话", rpc.Request{Op: "switchLead", Project: project, Thread: l.Thread}, func(rpc.Response) { popOpen.Set(false) })
 						}, hoverWash, s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp10)).
 							Tooltip(fullPrev).Disabled(busy).Children(func() {
-							agentIcon(th.Agent, iconSize, colorSoft)
+							w.agentIcon(th.Agent, iconSize, colorSoft)
 							ui.Text(when).Style(typeUI, flex)
 						})
 					}

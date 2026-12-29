@@ -571,7 +571,6 @@ func TestAssistantScreenshots(t *testing.T) {
 		saveShot(t, tt, "assistant-"+mode+"-1360-chat-menu-color")
 		tt.Key(0, ui.KeyEscape)
 		waitGone(t, tt, "模型")
-		agentColor.Set(false)
 
 		// 5. 项目对话带派工行和“接手”分隔线
 		tt.Resize(1360, 860)
@@ -657,12 +656,11 @@ func TestAgentColorTogglePersistenceAndMultiWindow(t *testing.T) {
 	// Default is mono.
 	ta, tw := openTestApp(t, s)
 	ta.app.configDir = cfgDir
-	ta.app.loadClientConfig()
-	if agentColor.Peek() {
+	if ta.app.agentColor.Peek() {
 		t.Fatal("default agentColor should be false (mono)")
 	}
 	waitText(t, tw.tt, "有什么要做的，直接说")
-	ta.app.openTaskListWindow("p1")
+	listWin := ta.app.openTaskListWindow("p1")
 	lw := ta.waitWindow(winTaskList, "p1", "")
 	waitText(t, lw.tt, "项目甲")
 
@@ -670,7 +668,7 @@ func TestAgentColorTogglePersistenceAndMultiWindow(t *testing.T) {
 	mustClick(t, tw.tt, "设置")
 	waitText(t, tw.tt, "agent 图标")
 	mustClick(t, tw.tt, "彩色")
-	waitCond(t, tw.tt, "agentColor true", func() bool { return agentColor.Peek() })
+	waitCond(t, tw.tt, "agentColor true", func() bool { return ta.app.agentColor.Peek() })
 
 	// Config file written with 0700 dir and 0600 file.
 	cfgPath := filepath.Join(cfgDir, "SuperIU", "client.json")
@@ -685,25 +683,23 @@ func TestAgentColorTogglePersistenceAndMultiWindow(t *testing.T) {
 		t.Fatalf("client.json mode = %v, err = %v", info.Mode().Perm(), err)
 	}
 
-	// Second window sees the same signal immediately.
-	if !agentColor.Get() {
+	// Second window shares the same app signal.
+	if !listWin.app.agentColor.Peek() {
 		t.Fatal("second window should observe color mode")
 	}
 
 	// Reopening app with same configDir loads color mode.
-	agentColor.Set(false)
 	a2 := newApp(appConfig{api: s, post: ta.post, after: ta.after, configDir: cfgDir})
-	if !agentColor.Peek() {
+	if !a2.agentColor.Peek() {
 		t.Fatal("reopened app should load agentColor=true from client.json")
 	}
-	_ = a2
 
 	// Corrupt file falls back to mono without error.
 	if err := os.WriteFile(cfgPath, []byte("{bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_ = newApp(appConfig{api: s, post: ta.post, after: ta.after, configDir: cfgDir})
-	if agentColor.Peek() {
+	aCorrupt := newApp(appConfig{api: s, post: ta.post, after: ta.after, configDir: cfgDir})
+	if aCorrupt.agentColor.Peek() {
 		t.Fatal("corrupt client.json should fall back to mono")
 	}
 
@@ -718,7 +714,7 @@ func TestAgentColorTogglePersistenceAndMultiWindow(t *testing.T) {
 	if prob.Peek() != "设置没存上" {
 		t.Fatalf("problem = %q, want 设置没存上", prob.Peek())
 	}
-	if !agentColor.Peek() {
+	if !aBad.agentColor.Peek() {
 		t.Fatal("UI should still reflect selected color mode on save failure")
 	}
 }

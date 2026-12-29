@@ -394,7 +394,7 @@ func (w *window) threadPart(project, id, thread string, data *ui.Signal[*rpc.Tas
 	ui.Show(func() bool { return a.status(thread).Reply != "" }, func() {
 		hbox(s.Margin(sp28, 0, sp10, 0), s.Gap(sp8)).Children(func() {
 			ui.Text("最近回报").Style(typeUIStrong, s.NoShrink(true))
-			threadIcon(t, 14, colorSoft)
+			w.threadIcon(t, 14, colorSoft)
 		})
 		ui.DynamicOn(func() string { return a.status(thread).Reply }, func(reply string) { markdown.View(reply, &proseSmall) })
 	})
@@ -410,7 +410,7 @@ func (w *window) threadPart(project, id, thread string, data *ui.Signal[*rpc.Tas
 			}, hoverWash, s.Height(iconBtnSize), s.Padding(0, sp8), s.Margin(0, -sp8)).Children(func() {
 				hbox(s.Gap(sp6), s.Width(s.Fill)).Children(func() {
 					ui.Text(fmt.Sprintf("#%d", o.N)).Style(typeUI, s.TextColor(colorSoft), tabular, s.NoShrink(true))
-					threadIcon(o, 14, colorSoft)
+					w.threadIcon(o, 14, colorSoft)
 					ui.Text(func() string { return stateText(a.status(o.ID)) }).Style(typeUI, s.TextColor(colorSoft), flex, oneLine)
 				})
 			})
@@ -674,7 +674,7 @@ func (w *window) threadView(project string, p pane) {
 			where += " · 只查不改"
 		}
 		hbox(s.Gap(sp6)).Children(func() {
-			threadIcon(th, 14, colorSoft)
+			w.threadIcon(th, 14, colorSoft)
 			ui.Text(func() string { return pageStateText(a.status(p.thread)) }).Style(typeCaption, flex, oneLine)
 		})
 		ui.Text(where).Selectable().Style(typeMicro, oneLine)
@@ -746,7 +746,7 @@ func (w *window) dispatchLine(project, id string) {
 			icon(icoDispatch, markSize, colorFaint)
 			ui.Text(l.title).Style(typeStrong, oneLine)
 			if l.agent != "" {
-				threadIcon(projects.Thread{Agent: l.agent, Model: l.model, Effort: l.effort}, 14, colorSoft)
+				w.threadIcon(projects.Thread{Agent: l.agent, Model: l.model, Effort: l.effort}, 14, colorSoft)
 			}
 		})
 	})

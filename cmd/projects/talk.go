@@ -285,7 +285,7 @@ func (w *window) row(t *talk, r row, hold func()) {
 			ui.Box().Style(s.Grow(1), s.Height(hair), s.Background(colorLine))
 			hbox(s.Gap(sp4)).Children(func() {
 				if r.item != "" {
-					agentIcon(r.item, 14, colorSoft).Label(r.text).Tooltip(r.text)
+					w.agentIcon(r.item, 14, colorSoft).Label(r.text).Tooltip(r.text)
 				}
 				ui.Text(r.title).Style(typeCaption, s.TextColor(colorFaint))
 			})

@@ -382,10 +382,10 @@ func (w *window) connectionBar() {
 			hbox(s.Width(s.Fill), s.Height(btnH), s.Padding(0, sp10), s.Gap(sp8)).Children(func() {
 				ui.Text("agent 图标").Style(typeUI, flex, oneLine)
 				segVal := ui.NewSignal(0)
-				if agentColor.Peek() {
+				if a.agentColor.Peek() {
 					segVal.Set(1)
 				}
-				ui.Watch(agentColor.Get, func(on, _ bool) {
+				ui.Watch(a.agentColor.Get, func(on, _ bool) {
 					want := 0
 					if on {
 						want = 1
@@ -399,7 +399,7 @@ func (w *window) connectionBar() {
 						return
 					}
 					want := v == 1
-					if agentColor.Peek() != want {
+					if a.agentColor.Peek() != want {
 						a.setAgentColor(want, w.problem)
 					}
 				})

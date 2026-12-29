@@ -166,6 +166,8 @@ type app struct {
 	pages   map[string]*taskCache
 	choices map[string]*choice
 
+	agentColor *ui.Signal[bool]
+
 	windows  []*window
 	mainWin  *window
 	allWin   *window
@@ -223,8 +225,8 @@ func newApp(cfg appConfig) *app {
 		busy: ui.NewSignal(""), problem: ui.NewSignal(""),
 		talks: map[string]*talk{}, pages: map[string]*taskCache{}, choices: map[string]*choice{},
 		taskWins: map[string]*window{}, listWins: map[string]*window{},
+		agentColor: ui.NewSignal(readAgentColor(cfg.configDir)),
 	}
-	a.loadClientConfig()
 	return a
 }
 
@@ -232,8 +234,8 @@ type clientConfig struct {
 	AgentIcons string `json:"agentIcons,omitempty"`
 }
 
-func (a *app) clientConfigPath() string {
-	dir := a.configDir
+func clientConfigPath(configDir string) string {
+	dir := configDir
 	if dir == "" {
 		var err error
 		dir, err = os.UserConfigDir()
@@ -244,22 +246,21 @@ func (a *app) clientConfigPath() string {
 	return filepath.Join(dir, "SuperIU", "client.json")
 }
 
-func (a *app) loadClientConfig() {
-	color := false
-	if p := a.clientConfigPath(); p != "" {
+func readAgentColor(configDir string) bool {
+	if p := clientConfigPath(configDir); p != "" {
 		if b, err := os.ReadFile(p); err == nil {
 			var cfg clientConfig
 			if json.Unmarshal(b, &cfg) == nil && cfg.AgentIcons == "color" {
-				color = true
+				return true
 			}
 		}
 	}
-	agentColor.Set(color)
+	return false
 }
 
 func (a *app) setAgentColor(color bool, problem *ui.Signal[string]) {
-	agentColor.Set(color)
-	p := a.clientConfigPath()
+	a.agentColor.Set(color)
+	p := clientConfigPath(a.configDir)
 	if p == "" {
 		if problem != nil {
 			problem.Set("设置没存上")
