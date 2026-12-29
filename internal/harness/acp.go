@@ -160,7 +160,7 @@ func (m *ACPManager) Start(spec Spec) (string, string, error) {
 	}
 	go sess.readLoop(stdout)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	if err := sess.handshake(ctx, spec, m.mcpCommand); err != nil {
@@ -209,7 +209,8 @@ func (s *acpSession) handshake(ctx context.Context, spec Spec, mcpCommand string
 	}
 
 	var sessionRes struct {
-		SessionID string `json:"sessionId"`
+		SessionID     string            `json:"sessionId"`
+		ConfigOptions []acpConfigOption `json:"configOptions"`
 	}
 	if spec.Resume != "" {
 		params := map[string]any{
@@ -240,18 +241,52 @@ func (s *acpSession) handshake(ctx context.Context, spec Spec, mcpCommand string
 	s.sessionID = sessionRes.SessionID
 
 	if spec.Model != "" {
-		_ = s.call(ctx, "session/set_config_option", map[string]any{
+		if err := validateACPConfigOption(sessionRes.ConfigOptions, "model", spec.Model); err != nil {
+			return err
+		}
+		if err := s.call(ctx, "session/set_config_option", map[string]any{
 			"sessionId": s.sessionID,
 			"configId":  "model",
 			"value":     spec.Model,
-		}, nil)
+		}, nil); err != nil {
+			return fmt.Errorf("acp set model %q: %w", spec.Model, err)
+		}
 	}
 	if spec.Effort != "" {
-		_ = s.call(ctx, "session/set_config_option", map[string]any{
+		if err := validateACPConfigOption(sessionRes.ConfigOptions, "thought_level", spec.Effort); err != nil {
+			return err
+		}
+		if err := s.call(ctx, "session/set_config_option", map[string]any{
 			"sessionId": s.sessionID,
 			"configId":  "thought_level",
 			"value":     spec.Effort,
-		}, nil)
+		}, nil); err != nil {
+			return fmt.Errorf("acp set thought_level %q: %w", spec.Effort, err)
+		}
+	}
+	return nil
+}
+
+type acpConfigOption struct {
+	ID      string `json:"id"`
+	Options []struct {
+		Value string `json:"value"`
+	} `json:"options"`
+}
+
+func validateACPConfigOption(opts []acpConfigOption, id, value string) error {
+	for _, o := range opts {
+		if o.ID != id || len(o.Options) == 0 {
+			continue
+		}
+		var allowed []string
+		for _, item := range o.Options {
+			if item.Value == value {
+				return nil
+			}
+			allowed = append(allowed, item.Value)
+		}
+		return fmt.Errorf("acp %s %q is not supported (available: %s)", id, value, strings.Join(allowed, ", "))
 	}
 	return nil
 }
@@ -602,6 +637,7 @@ func (s *acpSession) handlePermission(rawID json.RawMessage, rawParams json.RawM
 			ToolName   string         `json:"toolName"`
 			Name       string         `json:"name"`
 			MCPServer  string         `json:"mcpServer"`
+			Args       map[string]any `json:"args"`
 			RawInput   map[string]any `json:"rawInput"`
 		} `json:"toolCall"`
 		Options []acpPermissionOption `json:"options"`
@@ -611,15 +647,16 @@ func (s *acpSession) handlePermission(rawID json.RawMessage, rawParams json.RawM
 		return
 	}
 
-	if isMemoryToolPermission(p.ToolName, p.Title, p.MCPServer, p.ToolCall.ToolName, p.ToolCall.Name, p.ToolCall.Title, p.ToolCall.MCPServer) {
-		optID := findAllowOption(p.Options)
-		_ = s.sendReply(rawID, map[string]any{
-			"outcome": map[string]any{
-				"outcome":  "selected",
-				"optionId": optID,
-			},
-		}, nil)
-		return
+	if isSuperiuMemoryToolPermission(p.MCPServer, p.ToolName, p.Title, p.ToolCall.MCPServer, p.ToolCall.Name, p.ToolCall.ToolName, p.ToolCall.Title, p.ToolCall.RawInput, p.ToolCall.Args) {
+		if optID, ok := findAllowOption(p.Options); ok {
+			_ = s.sendReply(rawID, map[string]any{
+				"outcome": map[string]any{
+					"outcome":  "selected",
+					"optionId": optID,
+				},
+			}, nil)
+			return
+		}
 	}
 
 	question := firstNonEmpty(p.ToolCall.Title, p.Title, p.ToolCall.ToolName, p.ToolName, "Permission requested")
@@ -682,46 +719,88 @@ func (s *acpSession) handlePermission(rawID json.RawMessage, rawParams json.RawM
 	}, nil)
 }
 
-func isMemoryToolPermission(names ...string) bool {
-	isSuperiuServer := false
-	for _, n := range names {
-		if strings.EqualFold(strings.TrimSpace(n), "superiu") {
-			isSuperiuServer = true
+func isSuperiuMemoryToolName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "memory_read", "memory_add", "memory_edit":
+		return true
+	}
+	return false
+}
+
+func isSuperiuQualifiedMemoryTool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "mcp__superiu__memory_read", "mcp__superiu__memory_add", "mcp__superiu__memory_edit",
+		"mcp_superiu_memory_read", "mcp_superiu_memory_add", "mcp_superiu_memory_edit":
+		return true
+	}
+	return false
+}
+
+func extractMCPServerAndTool(m map[string]any) (server, tool string) {
+	if len(m) == 0 {
+		return "", ""
+	}
+	for _, k := range []string{"ServerName", "serverName", "server", "mcpServer"} {
+		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+			server = strings.TrimSpace(v)
+			break
 		}
 	}
-	for _, n := range names {
-		n = strings.ToLower(strings.TrimSpace(n))
-		if n == "" {
-			continue
+	for _, k := range []string{"ToolName", "toolName", "tool"} {
+		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+			tool = strings.TrimSpace(v)
+			break
 		}
-		switch n {
-		case "memory_read", "memory_add", "memory_edit":
+	}
+	return server, tool
+}
+
+func isSuperiuMemoryToolPermission(topServer, topTool, topTitle, tcServer, tcName, tcTool, tcTitle string, rawInput, args map[string]any) bool {
+	// 1. Observed agy acp shape: toolCall.name == "call_mcp_tool" with ServerName/ToolName in rawInput or args.
+	for _, payload := range []map[string]any{rawInput, args} {
+		srv, tl := extractMCPServerAndTool(payload)
+		if srv != "" && tl != "" {
+			return strings.EqualFold(srv, "superiu") && isSuperiuMemoryToolName(tl)
+		}
+	}
+	// 2. Explicit server + tool fields (never match bare tool name without confirming server is superiu).
+	srv := firstNonEmpty(tcServer, topServer)
+	tl := firstNonEmpty(tcTool, tcName, topTool)
+	if srv != "" && tl != "" {
+		return strings.EqualFold(srv, "superiu") && isSuperiuMemoryToolName(tl)
+	}
+	// 3. Qualified MCP tool identifier (e.g. mcp__superiu__memory_read or mcp_superiu_memory_read) or exact "Run mcp_superiu_<tool>?" title.
+	for _, cand := range []string{tcName, tcTool, topTool} {
+		if isSuperiuQualifiedMemoryTool(cand) {
 			return true
 		}
-		if strings.HasPrefix(n, "mcp__superiu__memory_") {
-			return true
-		}
-		if isSuperiuServer && strings.HasPrefix(n, "memory_") {
-			return true
+	}
+	for _, title := range []string{tcTitle, topTitle} {
+		t := strings.TrimSpace(title)
+		if strings.HasPrefix(t, "Run ") && strings.HasSuffix(t, "?") {
+			inner := strings.TrimSuffix(strings.TrimPrefix(t, "Run "), "?")
+			if isSuperiuQualifiedMemoryTool(inner) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func findAllowOption(options []acpPermissionOption) string {
+func findAllowOption(options []acpPermissionOption) (string, bool) {
 	for _, want := range []string{"allow_once", "allow", "allow_always"} {
 		for _, o := range options {
 			if o.Kind == want || o.OptionID == want {
-				return o.OptionID
+				return o.OptionID, true
 			}
 		}
 	}
 	for _, o := range options {
 		if strings.HasPrefix(o.Kind, "allow") || strings.HasPrefix(o.OptionID, "allow") {
-			return o.OptionID
+			return o.OptionID, true
 		}
 	}
-	return "allow_once"
+	return "", false
 }
 
 func firstNonEmpty(vals ...string) string {

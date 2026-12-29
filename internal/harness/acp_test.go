@@ -158,7 +158,13 @@ func runFakeACPHelper() {
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
-				"result":  map[string]any{"sessionId": sessionID},
+				"result": map[string]any{
+					"sessionId": sessionID,
+					"configOptions": []map[string]any{
+						{"id": "model", "options": []map[string]string{{"value": "gemini-4-neon"}, {"value": "gemini-4-hydrogen"}}},
+						{"id": "thought_level", "options": []map[string]string{{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}}},
+					},
+				},
 			})
 
 		case "session/resume":
@@ -178,7 +184,13 @@ func runFakeACPHelper() {
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
-				"result":  map[string]any{"sessionId": sessionID},
+				"result": map[string]any{
+					"sessionId": sessionID,
+					"configOptions": []map[string]any{
+						{"id": "model", "options": []map[string]string{{"value": "gemini-4-neon"}, {"value": "gemini-4-hydrogen"}}},
+						{"id": "thought_level", "options": []map[string]string{{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}}},
+					},
+				},
 			})
 
 		case "session/load":
@@ -190,10 +202,24 @@ func runFakeACPHelper() {
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
-				"result":  map[string]any{"sessionId": sessionID},
+				"result": map[string]any{
+					"sessionId": sessionID,
+					"configOptions": []map[string]any{
+						{"id": "model", "options": []map[string]string{{"value": "gemini-4-neon"}, {"value": "gemini-4-hydrogen"}}},
+						{"id": "thought_level", "options": []map[string]string{{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}}},
+					},
+				},
 			})
 
 		case "session/set_config_option":
+			if os.Getenv("FAKE_ACP_CONFIG_ERR") != "" {
+				send(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      msg.ID,
+					"error":   map[string]any{"code": -32602, "message": "unsupported config option"},
+				})
+				continue
+			}
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
@@ -436,4 +462,56 @@ func TestACPManagerLifecycle(t *testing.T) {
 		t.Fatalf("expected loaded session prev-sess-456, got %q", got)
 	}
 	_ = mgr.End(hLoad)
+}
+
+func TestACPPermissionMatchingAndAllowOption(t *testing.T) {
+	// Real agy acp shape: call_mcp_tool with ServerName + ToolName in rawInput.
+	for _, tool := range []string{"memory_read", "memory_add", "memory_edit"} {
+		if !isSuperiuMemoryToolPermission("", "", "", "", "call_mcp_tool", "", "MCP Tool "+tool,
+			map[string]any{"ServerName": "superiu", "ToolName": tool}, nil) {
+			t.Fatalf("expected observed agy acp %s to auto-approve", tool)
+		}
+	}
+	// Other server with same-named tool must NOT auto-approve.
+	if isSuperiuMemoryToolPermission("", "", "", "", "call_mcp_tool", "", "MCP Tool memory_read",
+		map[string]any{"ServerName": "other_mcp", "ToolName": "memory_read"}, nil) {
+		t.Fatal("other server's memory_read must not auto-approve")
+	}
+	// Shell command whose title merely mentions memory_read/add/edit must NOT auto-approve.
+	if isSuperiuMemoryToolPermission("", "", "", "", "bash", "", "Run echo memory_read memory_add",
+		map[string]any{"command": "echo memory_read"}, nil) {
+		t.Fatal("shell command mentioning memory_read must not auto-approve")
+	}
+	// Bare tool name without server confirmation must NOT auto-approve.
+	if isSuperiuMemoryToolPermission("", "memory_read", "memory_read", "", "", "", "", nil, nil) {
+		t.Fatal("bare memory_read without server=superiu must not auto-approve")
+	}
+
+	// findAllowOption must match real agy optionId="allow" (kind="allow_once") and never invent "allow_once".
+	if id, ok := findAllowOption([]acpPermissionOption{{OptionID: "allow", Kind: "allow_once"}}); !ok || id != "allow" {
+		t.Fatalf("findAllowOption = (%q, %v), want (\"allow\", true)", id, ok)
+	}
+	if id, ok := findAllowOption([]acpPermissionOption{{OptionID: "deny", Kind: "reject_once"}}); ok || id != "" {
+		t.Fatalf("findAllowOption without allow option = (%q, %v), want (\"\", false)", id, ok)
+	}
+}
+
+func TestACPConfigOptionErrors(t *testing.T) {
+	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewACPManager(t.TempDir(), "/usr/local/bin/superiud", exe)
+
+	// Invalid model name (e.g. with effort suffix) fails Start clearly.
+	if _, _, err := mgr.Start(Spec{Root: t.TempDir(), Agent: "agy-acp", Model: "gemini-4-neon:high"}); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("expected unsupported model error, got %v", err)
+	}
+
+	// RPC error from session/set_config_option fails Start instead of being swallowed.
+	t.Setenv("FAKE_ACP_CONFIG_ERR", "1")
+	if _, _, err := mgr.Start(Spec{Root: t.TempDir(), Agent: "agy-acp", Model: "gemini-4-neon"}); err == nil || !strings.Contains(err.Error(), "unsupported config option") {
+		t.Fatalf("expected set_config_option error, got %v", err)
+	}
 }
