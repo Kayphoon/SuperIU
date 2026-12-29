@@ -55,6 +55,43 @@ type Project struct {
 	Pinned bool `json:",omitempty"`
 	// Asks are what the assistant passed on to this project's main chat.
 	Asks []Ask `json:",omitempty"`
+
+	// Digest is what a background model made of the project's memory, one
+	// "- " line each. Memory stays the user's own: the model only reads it,
+	// except for the lines that the main chat added (Notes).
+	Digest string `json:",omitempty"`
+	// Tidies are the runs that changed something, the newest last.
+	Tidies []Tidy `json:",omitempty"`
+	// Dropped are lines that the user took out of the digest. They are never
+	// written again.
+	Dropped []string `json:",omitempty"`
+	TidyOff bool     `json:",omitempty"`
+	// TidyDue is when something happened that the next run should read,
+	// TidyAt when the last run began. Trouble of the last run, if it failed.
+	TidyDue     int64  `json:",omitempty"`
+	TidyAt      int64  `json:",omitempty"`
+	TidyTrouble string `json:",omitempty"`
+	// Tidying travels to the client only.
+	Tidying bool `json:",omitempty"`
+}
+
+// Tidy is one run of the background model. Before and After are the digest,
+// Absorbed the lines of Memory that moved into it. Undo puts all of it back.
+type Tidy struct {
+	ID    string
+	At    int64
+	Model string `json:",omitempty"`
+
+	Before   string   `json:",omitempty"`
+	After    string   `json:",omitempty"`
+	Added    []string `json:",omitempty"`
+	Removed  []string `json:",omitempty"`
+	Absorbed []Note   `json:",omitempty"`
+
+	InputTokens  int     `json:",omitempty"`
+	OutputTokens int     `json:",omitempty"`
+	CostUSD      float64 `json:",omitempty"`
+	Undone       bool    `json:",omitempty"`
 }
 
 // Ask is one thing that the assistant passed on. It is done once the project

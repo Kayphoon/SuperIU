@@ -11,7 +11,7 @@ const Endpoint = "/v1/rpc"
 
 // Protocol lets a newer client recognise an older superiud, which rejects
 // fields that it does not know and leaves this at zero.
-const Protocol = 2
+const Protocol = 3
 
 // Request stays comparable, and every field is optional.
 type Request struct {
@@ -47,6 +47,9 @@ type Request struct {
 	Pinned bool `json:",omitempty"`
 	// Choice is the option of an answer, counted from 0.
 	Choice string `json:",omitempty"`
+	// TidyOff is the new state for autoTidy. tidy runs now, undoTidy takes
+	// back the run named by Item, dropDigest takes the line in Text out.
+	TidyOff bool `json:",omitempty"`
 	// Path names one changed file for output.
 	Path  string `json:",omitempty"`
 	Limit int    `json:",omitempty"`
