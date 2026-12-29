@@ -47,6 +47,33 @@ type Project struct {
 	Leads   []Lead   `json:",omitempty"`
 	Reports []Report `json:",omitempty"`
 	Notes   []Note   `json:",omitempty"`
+
+	// Home marks the assistant: the one project that belongs to no code. Its
+	// main chat sees all others and passes work on to their main chats.
+	Home bool `json:",omitempty"`
+	// Pinned projects come first in the sidebar.
+	Pinned bool `json:",omitempty"`
+	// Asks are what the assistant passed on to this project's main chat.
+	Asks []Ask `json:",omitempty"`
+}
+
+// Ask is one thing that the assistant passed on. It is done once the project
+// has come to rest and its answer is in a report to the assistant.
+type Ask struct {
+	ID   string
+	At   int64
+	Text string `json:",omitempty"`
+	Done bool   `json:",omitempty"`
+}
+
+// Home is the assistant. A superiud without one leaves it out.
+func (state State) Home() (Project, bool) {
+	for _, p := range state.Projects {
+		if p.Home {
+			return p, true
+		}
+	}
+	return Project{}, false
 }
 
 // Lead is one stretch of the main chat. The last one is current.
@@ -71,9 +98,12 @@ type Report struct {
 
 type Result struct {
 	Thread, Title, State string
-	N                    int
-	Text                 string   `json:",omitempty"`
-	Said                 []string `json:",omitempty"`
+	// Project is set when a whole project reports to the assistant. Thread is
+	// then its main chat, Title its name, and N is 0.
+	Project string `json:",omitempty"`
+	N       int
+	Text    string   `json:",omitempty"`
+	Said    []string `json:",omitempty"`
 }
 
 // Note is a line that the main chat added to the project's memory.

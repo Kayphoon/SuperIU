@@ -43,6 +43,8 @@ type Request struct {
 	Effort   string `json:",omitempty"`
 	Dispatch string `json:",omitempty"`
 	ReadOnly bool   `json:",omitempty"`
+	// Pinned is the new state for pin.
+	Pinned bool `json:",omitempty"`
 	// Choice is the option of an answer, counted from 0.
 	Choice string `json:",omitempty"`
 	// Path names one changed file for output.
