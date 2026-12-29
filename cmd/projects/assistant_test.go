@@ -364,6 +364,7 @@ func TestAgentPopoverFourPlacesAndBehavior(t *testing.T) {
 	tt.Type("开始干活")
 	mustClick(t, tt, "发送")
 	waitCond(t, tt, "start call", func() bool { return len(s.callsOf("start")) == 1 })
+	waitGone(t, tt, "正在启动…")
 	if got := s.callsOf("start")[0]; got.Agent != "codex" || got.Model != "gpt-5" {
 		t.Fatalf("start = %+v, want codex/gpt-5", got)
 	}
@@ -399,6 +400,8 @@ func TestAgentPopoverFourPlacesAndBehavior(t *testing.T) {
 	waitText(t, tt, "线程照常跑，回报送给新的主对话。")
 	mustClick(t, tt, "换过去")
 	waitCond(t, tt, "switchLead", func() bool { return len(s.callsOf("switchLead")) == 1 })
+	waitGone(t, tt, "切换主对话…")
+	waitGone(t, tt, "模型")
 	if got := s.callsOf("switchLead")[0]; got.Agent != "codex" || got.Model != "opus" || got.Effort != "high" {
 		t.Fatalf("switchLead = %+v", got)
 	}
@@ -408,6 +411,8 @@ func TestAgentPopoverFourPlacesAndBehavior(t *testing.T) {
 	waitText(t, tt, "接着以前的")
 	mustClick(t, tt, "接着上次的 Pi · p-model · low")
 	waitCond(t, tt, "switchLead thread", func() bool { return len(s.callsOf("switchLead")) == 2 })
+	waitGone(t, tt, "切换主对话…")
+	waitGone(t, tt, "模型")
 	if got := s.callsOf("switchLead")[1]; got.Thread != "l0" {
 		t.Fatalf("switchLead prev = %+v", got)
 	}

@@ -285,7 +285,10 @@ func (w *window) agentPickerWith(project string, hasLead bool, p *pick, popOpen 
 					rows[selIdx].Focus()
 				}
 			})
-			hline()
+			popSep := func() {
+				vbox(s.Padding(sp4, 0), s.Width(s.Fill), s.NoShrink(true)).Children(hline)
+			}
+			popSep()
 			hbox(s.Height(iconBtnSize), s.Padding(0, sp10), s.Gap(sp8)).Children(func() {
 				ui.Text("模型").Style(typeCaption, s.NoShrink(true))
 				ui.TextInput(p.model).Placeholder("默认").Label("模型").Style(
@@ -309,7 +312,7 @@ func (w *window) agentPickerWith(project string, hasLead bool, p *pick, popOpen 
 					return a.locked() || a.status(proj.PrimaryID).State == "working" || proj.NextID != ""
 				}
 				ui.Show(changed, func() {
-					hline()
+					popSep()
 					vbox(s.Padding(sp6, sp10, sp4, sp10), s.Gap(sp8)).Children(func() {
 						ui.Text(func() string {
 							proj := w.project()
@@ -337,7 +340,7 @@ func (w *window) agentPickerWith(project string, hasLead bool, p *pick, popOpen 
 					prev = append(prev, l)
 				}
 				if len(prev) > 0 {
-					hline()
+					popSep()
 					ui.Text("接着以前的").Style(typeCaption, s.Padding(sp6, sp10, sp2, sp10))
 					for _, l := range prev {
 						th := threadOf(w.peek(), l.Thread)
@@ -357,7 +360,7 @@ func (w *window) agentPickerWith(project string, hasLead bool, p *pick, popOpen 
 				}
 				peeked := w.peek()
 				if l := peeked.Lead(); l != nil && l.Soft {
-					hline()
+					popSep()
 					ui.Text("这个 agent 只靠说明约束。").Style(typeCaption, s.Padding(sp6, sp10, sp4, sp10))
 				}
 			}
