@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Kayphoon/SuperIU/internal/harness"
@@ -78,19 +79,64 @@ func TestTurnQueuedLead(t *testing.T) {
 	d := newDesk(t)
 	id := d.state().PrimaryID
 	d.show("pane-claude", working)
+	d.f.pages["pane-claude"] = []harness.Message{{Role: "user", ID: "session:1", Text: "派工"}}
 	a := startBatchWorker(d, "甲")
 	if r := d.call(rpc.Request{Op: "send", Thread: id, Text: "追加"}); r.Delivery != "queued" {
 		t.Fatal(r.Delivery)
 	}
+	d.f.pages["pane-claude"] = append(d.f.pages["pane-claude"], harness.Message{Role: "user", ID: "session:2", Text: "追加"})
 	d.show("pane-claude", working)
 	if b := startBatchWorker(d, "乙"); a != b {
 		t.Fatalf("queued input split batch: %q != %q", a, b)
 	}
+	if r := d.call(rpc.Request{Op: "send", Thread: id, Text: "再追加"}); r.Delivery != "queued" {
+		t.Fatal(r.Delivery)
+	}
+	page := append(d.f.pages["pane-claude"], harness.Message{Role: "user", ID: "session:3", Text: "再追加"})
+	d.f.pages["pane-claude"] = page
+	d.s = New(d.s.store, d.f.runner())
+	if got := startBatchWorker(d, "丙"); got != a {
+		t.Fatal("restart or multiple queued records split an active batch")
+	}
 	d.show("pane-claude", finished("第一轮"))
+	delete(d.f.pages, "pane-claude")
 	d.s = New(d.s.store, d.f.runner())
 	d.show("pane-claude", working)
-	if got := startBatchWorker(d, "下一轮"); got == a {
+	next := startBatchWorker(d, "下一轮")
+	if next == a {
 		t.Fatal("a completed turn was reused after restart without a transcript")
+	}
+	for _, step := range []struct {
+		size  int
+		title string
+	}{{1, "旧页"}, {2, "首条追加"}, {3, "第二条追加"}, {2, "追加页回退"}} {
+		d.f.pages["pane-claude"] = page[:step.size]
+		if got := startBatchWorker(d, step.title); got != next {
+			t.Fatalf("%s split the new batch", step.title)
+		}
+	}
+	d.f.pages["pane-claude"] = append(page, harness.Message{Role: "user", ID: "session:4", Text: "再追加"})
+	if got := startBatchWorker(d, "直接输入"); got == next {
+		t.Fatal("queued input masked a later terminal prompt")
+	}
+}
+
+func TestTurnQueuedLeadBeforeAck(t *testing.T) {
+	d := newDesk(t)
+	id := d.state().PrimaryID
+	d.show("pane-claude", working)
+	d.f.pages["pane-claude"] = []harness.Message{{Role: "user", ID: "session:9:0"}}
+	a := startBatchWorker(d, "甲")
+	d.s.run.Send = func(_, _ string) error {
+		d.f.pages["pane-claude"] = append(d.f.pages["pane-claude"], harness.Message{Role: "user", ID: "session:10:0"})
+		if got := startBatchWorker(d, "乙"); got != a {
+			t.Error("queued input visible before Send returned split the active batch")
+		}
+		return nil
+	}
+	d.call(rpc.Request{Op: "send", Thread: id, Text: "追加"})
+	if got := startBatchWorker(d, "丙"); got != a {
+		t.Fatal("acknowledgement changed the active batch")
 	}
 }
 
@@ -122,24 +168,78 @@ func TestTurnQueuedBeforeAck(t *testing.T) {
 }
 
 func TestTurnQueuedQuickRestart(t *testing.T) {
+	for _, order := range []string{"queued first", "settling first"} {
+		t.Run(order, func(t *testing.T) {
+			testQueuedQuickRestart(t, order == "queued first")
+		})
+	}
+}
+
+func testQueuedQuickRestart(t *testing.T, queuedFirst bool) {
 	d, id := noteDesk(t)
 	if r := d.s.once(noteRequest(rpc.Note{Steps: []string{"一", "二"}})); r.Error != "" {
 		t.Fatal(r.Error)
 	}
 	before := d.s.thread(id)
-	d.call(rpc.Request{Op: "send", Thread: id, Text: "追加"})
+	queue := func() {
+		if r := d.call(rpc.Request{Op: "send", Thread: id, Text: "追加"}); r.Delivery != "queued" {
+			t.Fatal(r.Delivery)
+		}
+	}
+	if queuedFirst {
+		queue()
+	}
 	// The next prompt starts before the UI's settling interval expires.
 	end := finished("第一轮结束")
 	d.f.set("pane-pi", end, ">")
 	d.s.sweep()
+	if !queuedFirst {
+		queue()
+	}
 	if got := d.s.thread(id); got.Turn != before.Turn || got.Progress == nil {
 		t.Fatal("cleared progress before next turn")
+	}
+	if queuedFirst {
+		d.s = New(d.s.store, d.f.runner())
 	}
 	next := working
 	next.Turn.At = end.Turn.At + 1
 	d.show("pane-pi", next)
-	if got := d.s.thread(id); got.Turn == before.Turn || got.Progress != nil {
+	if got := d.s.thread(id); got.Turn == before.Turn || got.Progress != nil || !got.Busy {
+		t.Fatal("sweep did not start a fresh turn")
+	}
+	if r := d.s.once(noteRequest(rpc.Note{Done: new(1)})); r.Error == "" {
+		t.Error("new turn advanced previous steps")
+	}
+	if r := d.s.once(noteRequest(rpc.Note{Line: new("第二轮")})); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	if got := d.s.thread(id); got.Turn == before.Turn || got.Progress == nil || got.Progress.Line != "第二轮" || len(got.Progress.Steps) != 0 || got.Progress.Done != 0 {
 		t.Fatal("queued input started with stale checklist")
+	}
+	d.show("pane-pi", finished("第二轮结果"))
+	if reports := d.state().Reports; len(reports) != 1 || len(reports[0].Items) != 1 {
+		t.Fatalf("missing or repeated result: %+v", reports)
+	}
+	d.later()
+	if got := d.last(); !strings.HasPrefix(got, reportHead) || !strings.Contains(got, "第二轮结果") || !strings.Contains(got, "追加") {
+		t.Fatal(got)
+	}
+}
+
+func TestTurnResumedWithoutInput(t *testing.T) {
+	d, id := noteDesk(t)
+	if r := d.s.once(noteRequest(rpc.Note{Steps: []string{"未完成"}})); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	turn := d.s.thread(id).Turn
+	end := finished("中间输出")
+	d.f.set("pane-pi", end, ">")
+	d.s.sweep()
+	d.show("pane-pi", working) // same working timestamp, no new input
+	d.call(rpc.Request{Op: "send", Thread: id, Text: "追加"})
+	if r := d.s.once(noteRequest(rpc.Note{Done: new(1)})); r.Error != "" || d.s.thread(id).Turn != turn {
+		t.Fatal("provisional result outlived the resumed work", r.Error)
 	}
 }
 

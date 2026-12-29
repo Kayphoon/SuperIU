@@ -24,7 +24,7 @@ func (s *Server) note(q rpc.Request) rpc.Response {
 	if caller.N == 0 || caller.Led {
 		return denied
 	}
-	sending := s.live.sending(caller.ID)
+	sending, _ := s.live.sending(caller.ID)
 	// Merge against the current list, not the snapshot used to find the pane.
 	err := s.store.Change(owner.ID, func(p *projects.Project) error {
 		f := p.Owner(caller.ID)

@@ -18,6 +18,9 @@ func TestBlocksWait(t *testing.T) {
 		`cat x | timeout -k 1 10 hc --on dev wait 2`, `bash -lc 'hc wait 2'`,
 		`sh -c 'while true; do superiud lead status; done'`, `while :; do date; done`,
 		`tail --follow=name log`, `until false; do :; done`, `tail -f somefile`,
+		`tail -fn 20 log`, `tail -fn20 log`, `tail -F log`, `tail -qfn20 log`, `tail -vF log`,
+		`tail -qFvn 20 -- log`, `tail -n 20 -f log`, `tail -20f log`, `tail --follow log`,
+		`tail --follow=descriptor log`, `tail --fol=name log`, `sh -c 'tail -f log | grep ok'`,
 		`until superiud lead read 3 | grep done; do :; done`, `watch -n 2 hc status`,
 		`for i in 1 2; do superiud lead status; done`, `echo "$(sleep 2)"`, "echo `hc wait x`",
 		"pwd\n# more\n(sleep 1)", "superiud lead send 3 --file - <<'END'\nok\nEND\nhc wait 3",
@@ -32,6 +35,9 @@ func TestBlocksWait(t *testing.T) {
 		`superiud lead read 3 --limit 5`, `superiud lead status wait`, `git diff && go test ./...`,
 		`for f in *.go; do cat "$f"; done`, `while read -r line; do echo "$line"; done`,
 		`tail -n 10 log`, `tail -- -f`, `until true; do echo hello; done`,
+		`tail -n 20 log`, `tail -qn20 ./file-f`, `tail --lines=20 'log -fn 20'`, `tail ./-F`,
+		`tail -n 20 -- -fn -F --follow=name`, `echo 'tail -fn 20 log'`, `tail --file-name`,
+		`superiud lead send 3 'tail -fn 20 log'`, "superiud lead tell p --file - <<'EOF'\ntail -F log\nEOF",
 		`superiud lead send 3 'while true; do sleep 1; done'`, `sh -c 'echo sleep 2'`,
 		"'/a b/superiud' lead tell p --file - <<'EOF'\nsleep 2\nhc wait 3\n$(sleep 4)\nEOF",
 	} {
@@ -105,6 +111,8 @@ if args == ['--help']:
 assert not any('bypass' in a or 'trust' in a for a in args)
 cases = {'sleep 1': True, 'hc wait 3': True, 'superiud lead wait': True,
          'while true; do hc status; done': True, 'bash -lc "sleep 5"': True,
+         'tail -fn 20 log': True, 'tail -F log': True, 'tail -qfn20 log': True, 'tail --follow=name log': True,
+         'tail -n 20 log': False, 'tail ./-fn': False, 'tail -- -F': False, 'superiud lead send 3 "tail -fn 20 log"': False,
          'superiud lead read 2': False, 'superiud lead status': False,
          'go test ./...': False, 'superiud lead send 3 "hc wait; sleep 2"': False,
          "superiud lead start --agent pi title --file - <<'EOF'\nsleep 5\nEOF": False}

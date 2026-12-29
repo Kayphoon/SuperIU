@@ -516,8 +516,10 @@ func (s *Server) terminalOwner(state projects.State, terminal string) (projects.
 // record also separates prompts typed directly into the terminal. Never group
 // by elapsed time, a tool's timestamp or the worker's retry ID.
 func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) string {
-	if turn := s.live.sending(caller.ID); turn != "" {
+	if turn, queueing := s.live.sending(caller.ID); turn != "" {
 		return turn
+	} else if queueing && caller.Busy && caller.FollowUpEnd == 0 {
+		return caller.Turn
 	}
 	var message harness.Message
 	if s.run.Messages != nil {
@@ -534,14 +536,9 @@ func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) strin
 	// A late page can still point at the previous input. Don't consume the
 	// new delivery's first binding with that ID. A timestamp can also rule
 	// out a record we never saw if the previous turn didn't dispatch.
-	var mark string
-	if message.ID != "" {
-		sum := sha256.Sum256([]byte(caller.ID + "\x00" + message.ID))
-		mark = fmt.Sprintf("%x", sum[:16])
-		if mark == caller.TurnMessage || mark == caller.PriorMessage ||
-			caller.TurnMessage == "" && message.At > 0 && message.At < caller.BusyAt {
-			mark = ""
-		}
+	mark := userMark(caller, message.ID)
+	if caller.TurnMessage == "" && message.At > 0 && message.At < caller.BusyAt {
+		mark = ""
 	}
 	if mark == "" && !followUpReady(caller) {
 		return caller.Turn // no known boundary on legacy threads means no group
@@ -551,21 +548,58 @@ func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) strin
 		if t.Pane != caller.Pane {
 			return nil
 		}
-		if t.Turn != caller.Turn || t.TurnMessage != caller.TurnMessage {
+		if t.Turn != caller.Turn || t.TurnMessage != caller.TurnMessage || t.PriorMessage != caller.PriorMessage {
 			// A newer delivery or another dispatch overtook the page read.
 			batch = t.Turn
 			return nil
 		}
 		if followUpReady(*t) {
 			beginFollowUp(t)
-		} else if t.Turn == "" || t.TurnMessage != "" {
+		} else if t.Turn == "" || !t.FollowUp && t.TurnMessage != "" {
 			beginTurn(t, max(message.At, t.BusyAt), rand.Text())
 		}
-		t.TurnMessage, batch = mark, t.Turn
+		// Claude exposes queued commands as user records before running
+		// them. Save the latest position without splitting the active batch.
+		if mark != "" {
+			t.TurnMessage = mark
+		}
+		batch = t.Turn
 		return nil
 	})
 	if err != nil {
 		return ""
 	}
 	return batch
+}
+
+// readPage identifies records by session:offset:part. Within a session a
+// late page can lag by several queued inputs. Keep the position sortable
+// without storing the session ID. Opaque and older marks use equality.
+func userMark(t projects.Thread, id string) string {
+	if id == "" {
+		return ""
+	}
+	digest := func(s string) string {
+		sum := sha256.Sum256([]byte(t.ID + "\x00" + s))
+		return fmt.Sprintf("%x", sum[:16])
+	}
+	mark := digest(id)
+	if mark == t.TurnMessage || mark == t.PriorMessage {
+		return ""
+	}
+	session, position, _ := strings.Cut(id, ":")
+	offset, part, hasPart := strings.Cut(position, ":")
+	row, rowErr := strconv.ParseUint(offset, 10, 64)
+	index, partErr := strconv.ParseUint(part, 10, 64)
+	if session == "" || rowErr != nil || hasPart && partErr != nil {
+		return mark
+	}
+	prefix := digest(session) + ":"
+	mark = fmt.Sprintf("%s%020d:%020d", prefix, row, index)
+	for _, prev := range []string{t.TurnMessage, t.PriorMessage} {
+		if strings.HasPrefix(prev, prefix) && mark <= prev {
+			return ""
+		}
+	}
+	return mark
 }

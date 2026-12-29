@@ -174,22 +174,31 @@ func (s *Server) reportHome(p projects.Project, all map[string]news) {
 	}
 }
 
-// A quick follow-up may go from done to working without a visible idle
-// frame. Only treat a provisional result as a boundary when the CLI also
-// has queued input and we see subsequent work.
+// The provisional result and the queued input can arrive in either order.
+// Remember the result without ending the turn. Work resuming without an
+// intervening input invalidates it, so a later send cannot reuse it.
 func observeTurn(t *projects.Thread, n news, now int64) bool {
 	if n.state != "working" {
 		return false
 	}
 	if n.settling {
-		if t.FollowUp && n.turnEnd >= t.BusyAt && n.turnEnd > t.FollowUpEnd {
+		if t.Busy && n.turnEnd >= t.BusyAt && n.turnEnd > t.FollowUpEnd {
 			t.FollowUpEnd = n.turnEnd
 			return true
 		}
 		return false
 	}
-	if t.Busy && (t.FollowUpEnd == 0 || n.since < t.FollowUpEnd) {
-		return false
+	if t.Busy {
+		if t.FollowUpEnd == 0 {
+			return false
+		}
+		if !t.FollowUp {
+			t.FollowUpEnd = 0
+			return true
+		}
+		if n.since < t.FollowUpEnd {
+			return false
+		}
 	}
 	if t.StoppedAt != 0 && n.since <= t.StoppedAt {
 		return false

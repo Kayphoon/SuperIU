@@ -139,7 +139,13 @@ func waitCommand(words []string, loop bool, depth int) bool {
 				if flag == "--" {
 					break
 				}
-				if flag == "-f" || flag == "-F" || flag == "--follow" || strings.HasPrefix(flag, "--follow=") {
+				if !strings.HasPrefix(flag, "-") {
+					continue
+				}
+				// Skip only standalone flags and legacy counts (-20f). A short
+				// option taking a value, such as -n, ends the cluster.
+				short := strings.TrimLeft(flag[1:], "qvz0123456789")
+				if strings.HasPrefix(short, "f") || strings.HasPrefix(short, "F") || forbiddenOption(flag, "--follow") {
 					return true
 				}
 			}
