@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -12,8 +13,12 @@ import (
 
 func TestMCPPermissionsAndACPToken(t *testing.T) {
 	root := t.TempDir()
+	seq := 0
 	s := setup(t, Runner{
-		Start:    func(spec harness.Spec) (string, error) { return "pane-" + spec.Agent, nil },
+		Start: func(spec harness.Spec) (string, error) {
+			seq++
+			return fmt.Sprintf("pane-%s-%d", spec.Agent, seq), nil
+		},
 		Terminal: func(handle string) string { return "term-" + handle },
 	})
 

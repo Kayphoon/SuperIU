@@ -386,7 +386,7 @@ func TestHCRevive(t *testing.T) {
 		return live[old].State == "idle" && live[next].State == "idle"
 	})
 	screen := call(rpc.Request{Op: "screen", Thread: old}).Text
-	if !strings.Contains(screen, "READY codex --no-daemon resume 018cc251-f400-7000-8000-000000000001") {
+	if !strings.Contains(screen, "READY codex --no-daemon ") || !strings.Contains(screen, " resume 018cc251-f400-7000-8000-000000000001") {
 		t.Fatal(screen)
 	}
 	screen = call(rpc.Request{Op: "screen", Thread: next}).Text

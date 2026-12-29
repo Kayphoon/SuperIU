@@ -90,9 +90,10 @@ func TestProjectSettingsTidyChangesAbsorbed(t *testing.T) {
 	}
 	s := newFakeServer(t, st, map[string]rpc.Live{"lead": {Thread: "lead", State: "idle", Size: 1}})
 	tt := openTestUI(t, s, 1100, 820)
-	mustClick(t, tt, "更多操作")
-	waitText(t, tt, "项目设置")
-	mustClick(t, tt, "项目设置")
+	mustClick(t, tt, "项目更多")
+	if err := tt.ChooseMenuItem("项目设置"); err != nil {
+		t.Fatalf("ChooseMenuItem(项目设置): %v", err)
+	}
 	waitText(t, tt, "看改动")
 	mustClick(t, tt, "看改动")
 	waitText(t, tt, "+ 新增规则 A")
