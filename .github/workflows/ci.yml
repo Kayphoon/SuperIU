@@ -22,15 +22,6 @@ jobs:
       - run: go mod verify
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - name: Generate sidebar screenshots
-        env:
-          SIU_SCREENSHOTS: /tmp/sidebar-screenshots
-        run: go test -count=1 -run '^TestSidebarNavScreenshots$' ./cmd/projects
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sidebar-screenshots
-          path: /tmp/sidebar-screenshots/
-          if-no-files-found: error
       - name: Build Linux servers
         run: |
           for arch in amd64 arm64; do
