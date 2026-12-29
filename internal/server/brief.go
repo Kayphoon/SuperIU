@@ -52,6 +52,17 @@ func folder(p projects.Project, t projects.Thread) string {
 	return p.Root
 }
 
+func shellWord(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func (s *Server) shellCommand() string {
+	if s.Command == "" {
+		return "superiud"
+	}
+	return shellWord(s.Command)
+}
+
 // workerBrief goes below the words of the task, once.
 func (s *Server) workerBrief(p projects.Project, f *projects.Feature, t projects.Thread) (id, text string) {
 	id = rand.Text()[:10]
@@ -67,6 +78,15 @@ func (s *Server) workerBrief(p projects.Project, f *projects.Feature, t projects
 	case t.Branch != "":
 		fmt.Fprintf(&b, "\n当前目录是单独的 worktree，分支 %s。这里没有装依赖，也没有别处未提交的改动。只在这个目录里改，改完提交到这个分支，不要合并，也不要推送，除非任务里要求。", t.Branch)
 	}
+	command := s.shellCommand()
+	// hc does not necessarily inherit the daemon's data directory.
+	if s.Dir != "" {
+		command = "SUPERIU_HOME=" + shellWord(s.Dir) + " " + command
+	}
+	section(&b, "同步进度", fmt.Sprintf(`在自己的终端运行以下命令，把示例换成本轮的真实步骤。开始时列清单，进度变化时更新一句话和累计完成数。
+%[1]s note --line '正在验证' --step '检查需求' --step '验证结果' --done 1
+%[1]s note --done 2
+单独用 --line 可更新一句话。--step 会替换整份清单，未带 --done 时从 0 开始。新一轮重新列步骤。最多 32 步，每项和进度行限单行 200 字。不要写入密钥。`, command))
 	s.projectContext(&b, p)
 	b.WriteString("\n\n## 做完时\n")
 	b.WriteString("- 任务里要求的都做到，并跑过这里能跑的验证，才算做完。\n")
@@ -90,10 +110,11 @@ EOF
 %[1]s lead send 3 "补充或退回的话"   长的话用 --file - 从标准输入读
 %[1]s lead status                  所有线程的状态
 %[1]s lead read 3 --limit 20       看线程的原对话。read main 看你接手之前的主对话
-%[1]s lead stop 3                  停下这一轮`, command))
+%[1]s lead stop 3                  停下这一轮
+%[1]s lead remember "一句话"        记进项目记忆，用户能撤回`, command))
 	section(&b, "派给谁", p.Rules())
 	section(&b, "规矩", `- 不用先问能不能派，直接派。互不相干的活同时派，数量不限。
-- 派完就结束这一轮，不要反复查状态等它。线程停下后，SuperIU 会把回报发给你。
+- 派完就结束这一轮，让用户随时能继续对话。禁止阻塞等待线程、sleep 或轮询状态。线程停下后 SuperIU 会自动回报。
 - 回报里没写验证结果的，先退回去让它补，再告诉用户。
 - 线程在等用户决定时，用户自己会在它的任务页回答，你不要代答。
 - 任务算不算完成由用户点，你不能标。
@@ -120,7 +141,7 @@ func (s *Server) board(p projects.Project, all bool) string {
 			lines = append(lines, fmt.Sprintf("（没有线程） %s：%s", stage, f.Title))
 		}
 		for _, t := range f.Threads {
-			v := s.view(t.ID)
+			v := withProgress(s.view(t.ID), t)
 			state := stateWords[v.State]
 			if state == "" {
 				state = "看不出状态"

@@ -258,21 +258,22 @@ func TestTaskGroupsCollapseAndSearchExpand(t *testing.T) {
 	mustClick(t, tt, "已完成")
 	waitGone(t, tt, "已完成任务乙")
 
-	// Collapse doing group as well.
+	// Collapse doing group as well (the composer running strip still shows it,
+	// so check the exact task-list row text).
 	mustClick(t, tt, "进行中")
-	waitGone(t, tt, "进行中任务甲")
+	waitCond(t, tt, "gone task row 进行中任务甲", func() bool { return !tt.HasExactText("进行中任务甲") })
 
 	// Searching expands all matching collapsed groups.
 	mustClick(t, tt, "搜索")
 	waitText(t, tt, "搜索任务")
 	tt.Type("任务")
-	waitText(t, tt, "进行中任务甲")
+	waitCond(t, tt, "task row 进行中任务甲", func() bool { return tt.HasExactText("进行中任务甲") })
 	waitText(t, tt, "已完成任务乙")
 
 	// Closing search restores per-window collapsed state.
 	mustClick(t, tt, "搜索")
 	waitGone(t, tt, "已完成任务乙")
-	waitGone(t, tt, "进行中任务甲")
+	waitCond(t, tt, "gone task row 进行中任务甲", func() bool { return !tt.HasExactText("进行中任务甲") })
 }
 
 func TestLongTaskTitleNeverSqueezesTime(t *testing.T) {

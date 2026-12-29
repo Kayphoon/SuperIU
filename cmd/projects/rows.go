@@ -22,13 +22,15 @@ type row struct {
 	key, kind, title, text, head string
 	at                           int64
 	thread                       string
-	item                         string // the queued message, task, project, note or bubble
+	item                         string   // the queued message, task, project, note or bubble
+	batch                        string   // non-empty when task rows share a parent turn batch
+	items                        []string // feature IDs in a dispatched task/batch row
 	calls                        []harness.Message
 	targets                      []reportTarget
 }
 
 func (a row) equal(b row) bool {
-	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.head == b.head && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls) && slices.Equal(a.targets, b.targets)
+	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.head == b.head && a.at == b.at && a.thread == b.thread && a.item == b.item && a.batch == b.batch && slices.Equal(a.items, b.items) && slices.Equal(a.calls, b.calls) && slices.Equal(a.targets, b.targets)
 }
 
 // bubble is a message that was sent and the record does not show yet.
@@ -191,10 +193,75 @@ func marks(st projects.State, p projects.Project, from, to int64) []row {
 			}
 		}
 	}
+	type batchKey struct{ parent, batch string }
+	type batchEntry struct {
+		thread projects.Thread
+	}
+	type batchGroup struct {
+		key      batchKey
+		entries  []batchEntry
+		latestAt int64
+	}
+	var batches []*batchGroup
+	batchIdx := map[batchKey]int{}
 	for _, f := range p.Features {
-		if len(f.Threads) > 0 && f.Threads[0].Parent != "" && in(f.Threads[0].CreatedAt) {
-			out = append(out, row{key: "task:" + f.ID, kind: "task", item: f.ID, at: f.Threads[0].CreatedAt})
+		emptySeen := 0
+		for _, t := range f.Threads {
+			if t.ID == "" || t.Parent == "" || !in(t.CreatedAt) {
+				continue
+			}
+			if t.Batch == "" {
+				key := "task:" + f.ID
+				if emptySeen > 0 {
+					key = "task:" + f.ID + ":" + t.ID
+				}
+				emptySeen++
+				out = append(out, row{
+					key:    key,
+					kind:   "task",
+					item:   f.ID,
+					thread: t.Parent,
+					items:  []string{t.ID},
+					at:     t.CreatedAt,
+				})
+				continue
+			}
+			bk := batchKey{parent: t.Parent, batch: t.Batch}
+			idx, ok := batchIdx[bk]
+			if !ok {
+				idx = len(batches)
+				batchIdx[bk] = idx
+				batches = append(batches, &batchGroup{key: bk, latestAt: t.CreatedAt})
+			}
+			g := batches[idx]
+			g.entries = append(g.entries, batchEntry{thread: t})
+			if t.CreatedAt > g.latestAt {
+				g.latestAt = t.CreatedAt
+			}
 		}
+	}
+	for _, g := range batches {
+		slices.SortStableFunc(g.entries, func(a, b batchEntry) int {
+			if c := cmp.Compare(a.thread.CreatedAt, b.thread.CreatedAt); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.thread.N, b.thread.N); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.thread.ID, b.thread.ID)
+		})
+		ids := make([]string, len(g.entries))
+		for i, e := range g.entries {
+			ids[i] = e.thread.ID
+		}
+		out = append(out, row{
+			key:    "batch:" + g.key.parent + ":" + g.key.batch,
+			kind:   "task",
+			thread: g.key.parent,
+			batch:  g.key.batch,
+			items:  ids,
+			at:     g.latestAt,
+		})
 	}
 	for _, n := range p.Notes {
 		if in(n.At) {

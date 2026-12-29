@@ -49,6 +49,21 @@ func TestParseLead(t *testing.T) {
 	}
 }
 
+func TestLeadWaitRefusedLocally(t *testing.T) {
+	// No daemon is listening, and --file must never cause a read from stdin.
+	dir := t.TempDir()
+	for _, terminal := range []string{"", "main"} {
+		t.Setenv("HC_TERMINAL_ID", terminal)
+		for _, args := range [][]string{{"wait"}, {"wait", "3"}, {"wait", "--file", "-"}} {
+			var out bytes.Buffer
+			err := lead(dir, args, nil, &out)
+			if err == nil || err.Error() != leadWaitReason || out.Len() != 0 {
+				t.Fatalf("%q: %v %q", args, err, out.String())
+			}
+		}
+	}
+}
+
 // The caller's terminal determines whether a named status is allowed.
 func TestLeadProjectCommands(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "dev")
@@ -109,6 +124,37 @@ func TestGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	for command, want := range map[string]verdict{
+		`superiud lead wait`:                 refused,
+		`superiud lead 'wa'"it" 3`:           refused,
+		`'` + exe + `' lead wait --all`:      refused,
+		`sleep 2`:                            refused,
+		`hc wait thread`:                     refused,
+		`wait`:                               refused,
+		`pwd && /bin/sleep 3`:                refused,
+		`cat log | hc wait 3`:                refused,
+		`ls || env X=1 timeout 30 hc wait 2`: refused,
+		`command sleep 10`:                   refused,
+		`bash -lc 'superiud lead wait 3'`:    refused,
+		`sh -c 'while true; do superiud lead status; sleep 1; done'`: refused,
+		`while true; do superiud lead status; done`:                  refused,
+		`until hc status; do sleep 1; done`:                          refused,
+		`for i in 1 2 3; do superiud lead read 3; done`:              refused,
+		`watch -n1 'superiud lead status'`:                           refused,
+		`tail -f log`:                                                refused,
+		`superiud lead status; sleep 1; superiud lead status`:        refused,
+		"superiud lead read 3\nhc wait 3":                            refused,
+		`superiud lead send 3 "$(sleep 1)"`:                          refused,
+		"superiud lead send 3 --file - <<'EOF'\n目标\nEOF\nsleep 1":    refused,
+
+		`superiud lead status wait`:                              dispatching,
+		`superiud lead read 3 --limit 10`:                        dispatching,
+		`superiud lead start --agent pi wait 'sleep 1; hc wait'`: dispatching,
+		`superiud lead send 3 "不要用 superiud lead wait"`:          dispatching,
+		"superiud lead tell p --file - <<'EOF'\nwhile true; do sleep 2; hc wait; done\nsuperiud lead wait\nEOF": dispatching,
+		`rg 'sleep|hc wait|superiud lead wait' cmd | head`:                                                      reading,
+		`git grep "while true; do sleep 2; done"`:                                                               reading,
+		`cat sleep wait`: reading,
+
 		"superiud lead tell \"项目 A\" --file - <<'EOF'\n做完再回报\nEOF": dispatching,
 		"superiud lead tell p --file=- <<\"EOF\"\n多行\n目标\nEOF":     dispatching,
 		"superiud lead tell p --file - <<EOF\n目标\nEOF":             refused,
@@ -201,6 +247,14 @@ func TestGuard(t *testing.T) {
 		text := map[verdict]string{refused: `"permissionDecision":"deny"`, dispatching: `"permissionDecision":"allow"`}[want]
 		if text == "" && out.Len() != 0 || !strings.Contains(out.String(), text) {
 			t.Errorf("%q: %s", command, out.String())
+		}
+		switch command {
+		case "superiud lead wait", "sleep 2", "hc wait thread", "while true; do superiud lead status; done":
+			for _, hint := range []string{"结束当前轮", "继续打字", "自动回报", "唤醒"} {
+				if !strings.Contains(out.String(), hint) {
+					t.Errorf("%q: missing %q in %s", command, hint, out.String())
+				}
+			}
 		}
 	}
 	var out bytes.Buffer

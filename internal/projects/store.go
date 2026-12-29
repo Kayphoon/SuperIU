@@ -142,6 +142,14 @@ type Feature struct {
 	Request                  string `json:",omitempty"`
 }
 
+// Progress belongs to one worker turn. Only its rendered line and checklist
+// travel to clients, in the live view.
+type Progress struct {
+	Line  string   `json:",omitempty"`
+	Steps []string `json:",omitempty"`
+	Done  int      `json:",omitempty"`
+}
+
 type Thread struct {
 	ID, Agent, Pane string
 	CreatedAt       int64 `json:",omitempty"` // ms
@@ -157,10 +165,21 @@ type Thread struct {
 	Base     string   `json:",omitempty"` // the commit the work started from
 	ReadOnly bool     `json:",omitempty"`
 	Parent   string   `json:",omitempty"` // the main chat that started it
+	Batch    string   `json:",omitempty"` // parent turn that started this worker, empty if unknown
 	Led      bool     `json:",omitempty"` // started with the limits of a main chat
 	// Record is the provider's session, Request the call that created it.
 	Record  string `json:",omitempty"`
 	Request string `json:",omitempty"`
+	// Turn identifies the active input, not a follow-up still queued by the CLI.
+	// Only digests of provider message IDs are stored. The last turn's record
+	// may still be the newest one available after the next delivery.
+	Turn         string    `json:",omitempty"`
+	TurnMessage  string    `json:",omitempty"`
+	PriorMessage string    `json:",omitempty"`
+	Progress     *Progress `json:",omitempty"`
+	// A CLI can start queued input while the previous result is settling.
+	FollowUp    bool  `json:",omitempty"`
+	FollowUpEnd int64 `json:",omitempty"`
 	// Busy: a turn began at BusyAt whose result has not been reported. Said is
 	// what the user told the thread directly since then.
 	Busy      bool     `json:",omitempty"`
@@ -237,6 +256,11 @@ func cloneThreads(threads []Thread) []Thread {
 		threads[i].Queue = slices.Clone(threads[i].Queue)
 		threads[i].Briefs = slices.Clone(threads[i].Briefs)
 		threads[i].Said = slices.Clone(threads[i].Said)
+		if progress := threads[i].Progress; progress != nil {
+			copy := *progress
+			copy.Steps = slices.Clone(progress.Steps)
+			threads[i].Progress = &copy
+		}
 	}
 	return threads
 }

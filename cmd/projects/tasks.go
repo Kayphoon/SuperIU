@@ -133,13 +133,17 @@ func (w *window) backButton(words, tip string) {
 	})
 }
 
-func (w *window) taskPage(project, id string) {
+func (w *window) taskPage(project, id, selectedThread string) {
 	a := w.app
 	feature := func() projects.Feature { f, _ := taskOf(w.project(), id); return f }
 	exists := func() bool { _, ok := taskOf(w.project(), id); return ok }
-	// Which thread the page is about: one that waits, else the newest.
+	// Which thread the page is about: explicitly selected thread if still on
+	// this task, else one that waits, else the newest.
 	about := ui.NewMemo(func() string {
 		f := feature()
+		if selectedThread != "" && slices.ContainsFunc(f.Threads, func(t projects.Thread) bool { return t.ID == selectedThread }) {
+			return selectedThread
+		}
 		live := a.live.Get()
 		for _, t := range f.Threads {
 			if live[t.ID].State == "needs_you" {
@@ -199,7 +203,7 @@ func (w *window) taskPage(project, id string) {
 
 	ui.Show(exists, func() {
 		ui.ScrollView().Style(flex, s.Padding(sp4, sp28, sp28, sp28)).Children(func() {
-			w.taskHead(project, id, about, data)
+			w.taskHead(project, id, selectedThread, about, data)
 			ui.DynamicOn(about.Get, func(thread string) {
 				if thread == "" {
 					w.assign(project, id)
@@ -246,37 +250,88 @@ func (w *window) taskPage(project, id string) {
 }
 
 // taskHead says how the task stands, what it is, and what came of it.
-func (w *window) taskHead(project, id string, about *ui.Memo[string], data *ui.Signal[*rpc.Task]) {
+func (w *window) taskHead(project, id, selectedThread string, about *ui.Memo[string], data *ui.Signal[*rpc.Task]) {
 	a := w.app
 	feature := func() projects.Feature { f, _ := taskOf(w.project(), id); return f }
 	type state struct {
-		mark, words string
-		part        float32
+		mark, words          string
+		part                 float32
+		n                    int
+		agent, model, effort string
+		multi                bool
 	}
 	hbox(s.Gap(sp6+1), s.Margin(0, 0, sp8, 0), s.MinHeight(iconBtnSize)).Children(func() {
 		ui.DynamicOn(func() state {
 			f := feature()
 			live := a.live.Get()
-			v := live[about.Get()]
-			m := markOf(f, live)
-			words := stageTitle(f.Status)
-			switch m {
-			case "archived":
-				words = "已归档"
-			case "needs":
-				words = "需要你"
-			case "error", "stopped", "doing":
-				words = stateNames[v.State]
-				if v.State == "working" && v.Step != "" {
-					words += " · " + v.Step
-				}
-				if v.State == "" || v.State == "done" || v.State == "idle" {
-					words = "进行中"
+			tid := about.Get()
+			v := live[tid]
+			var th projects.Thread
+			for _, t := range f.Threads {
+				if t.ID == tid {
+					th = t
+					break
 				}
 			}
-			return state{m, words, partOf(v)}
+			multi := len(f.Threads) > 1 && tid != ""
+			var m, words string
+			if selectedThread != "" && tid == selectedThread && multi {
+				m = threadCardMark(f, th, v)
+				words = stageTitle(f.Status)
+				switch m {
+				case "archived":
+					words = "已归档"
+				case "needs":
+					words = "需要你"
+				case "review":
+					if v.State == "done" && f.Status != "review" && f.Status != "done" {
+						words = stateNames["done"]
+					} else {
+						words = "待验收"
+					}
+				case "done":
+					words = "已完成"
+				case "error", "stopped", "doing":
+					words = stateNames[v.State]
+					if v.State == "working" && v.Step != "" {
+						words += " · " + v.Step
+					}
+					if v.State == "" || v.State == "done" || v.State == "idle" {
+						words = "进行中"
+					}
+				}
+			} else {
+				m = markOf(f, live)
+				words = stageTitle(f.Status)
+				switch m {
+				case "archived":
+					words = "已归档"
+				case "needs":
+					words = "需要你"
+				case "error", "stopped", "doing":
+					words = stateNames[v.State]
+					if v.State == "working" && v.Step != "" {
+						words += " · " + v.Step
+					}
+					if v.State == "" || v.State == "done" || v.State == "idle" {
+						words = "进行中"
+					}
+				}
+			}
+			return state{
+				mark: m, words: words, part: partOf(v),
+				n: th.N, agent: th.Agent, model: th.Model, effort: th.Effort, multi: multi,
+			}
 		}, func(st state) {
 			mark(st.mark, markSize, st.part)
+			if st.multi {
+				if st.n > 0 {
+					ui.Text(fmt.Sprintf("#%d", st.n)).Style(typeMicro, tabular, s.TextColor(colorFaint), s.NoShrink(true), s.NoWrap(true))
+				}
+				if st.agent != "" {
+					w.threadIcon(projects.Thread{Agent: st.agent, Model: st.model, Effort: st.effort}, 13, colorSoft)
+				}
+			}
 			ui.Text(st.words).Style(typeUIStrong, s.TextColor(stateInk(st.mark)), oneLine)
 		})
 		ui.Text(func() string { a.minute.Get(); return ago(a.now(), feature().UpdatedAt) }).Style(typeUI, s.TextColor(colorFaint), tabular, s.NoShrink(true), s.NoWrap(true))
@@ -295,6 +350,9 @@ func (w *window) taskHead(project, id string, about *ui.Memo[string], data *ui.S
 		}
 		if f.Notes != "" {
 			return firstLine(f.Notes)
+		}
+		if tid := about.Get(); tid != "" {
+			return firstLine(a.status(tid).Reply)
 		}
 		return firstLine(a.status(lastThread(f).ID).Reply)
 	}
@@ -723,32 +781,6 @@ func (w *window) conversation(t *talk, rows func() []row, empty string, centered
 		default:
 			w.history(t, rows, empty, centered)
 		}
-	})
-}
-
-// dispatchLine says who took a task, where the main chat handed it out. How
-// it stands is in the sidebar only.
-func (w *window) dispatchLine(project, id string) {
-	type line struct{ title, agent, model, effort string }
-	ui.DynamicOn(func() line {
-		p, _ := find(w.app.state.Get(), project)
-		f, ok := taskOf(p, id)
-		if !ok {
-			return line{}
-		}
-		t := lastThread(f)
-		return line{f.Title, t.Agent, t.Model, t.Effort}
-	}, func(l line) {
-		if l.title == "" {
-			return
-		}
-		press(l.title, func() { w.openTask(id) }, s.Height(30), s.Gap(sp10), s.Hover(s.Opacity(.65))).Children(func() {
-			icon(icoDispatch, markSize, colorFaint)
-			ui.Text(l.title).Style(typeStrong, oneLine)
-			if l.agent != "" {
-				w.threadIcon(projects.Thread{Agent: l.agent, Model: l.model, Effort: l.effort}, 14, colorSoft)
-			}
-		})
 	})
 }
 

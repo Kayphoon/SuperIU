@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,7 +100,9 @@ func (s *Server) snapshot() rpc.Response {
 	view := make(map[string]rpc.Live, len(s.live.records))
 	for id, r := range s.live.records {
 		if r.view.Thread != "" {
-			view[id] = r.view
+			v := r.view
+			v.Todos = slices.Clone(v.Todos)
+			view[id] = v
 		}
 	}
 	s.live.mu.Unlock()
@@ -133,11 +136,13 @@ func (s *Server) snapshot() rpc.Response {
 					m.Text = body
 				}
 			}
-			if v.Queue = t.Queue; ok {
-				view[t.ID] = v
+			if v.Queue = t.Queue; ok || t.Progress != nil {
+				view[t.ID] = withProgress(v, *t)
 			}
 			// These stay on this machine, or travel in the live view.
 			t.Pane, t.Queue, t.Seen, t.Record, t.Request, t.Said, t.Busy, t.BusyAt = t.ID, nil, 0, "", "", nil, false, 0
+			t.Turn, t.TurnMessage, t.PriorMessage, t.Progress = "", "", "", nil
+			t.FollowUp, t.FollowUpEnd = false, 0
 		})
 		for j := range p.Features {
 			p.Features[j].Request = ""
@@ -154,7 +159,7 @@ func (s *Server) snapshot() rpc.Response {
 }
 
 func (s *Server) call(q rpc.Request) rpc.Response {
-	if q.Terminal != "" && q.Op != "lead" {
+	if q.Terminal != "" && q.Op != "lead" && q.Op != "note" {
 		return rpc.Response{Error: "终端只能通过 lead 命令操作项目"}
 	}
 	switch q.Op {
@@ -168,6 +173,8 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		return s.hook(q)
 	case "lead":
 		return s.lead(q)
+	case "note":
+		return s.note(q)
 	}
 	state := s.store.Snapshot()
 	var p projects.Project

@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -16,6 +17,9 @@ import (
 )
 
 var errStart = errors.New("thread start failed")
+
+// Tests pause between reading in-flight delivery state and updating the thread.
+var beforeDispatchCommit func()
 
 func specOf(p projects.Project, t projects.Thread, lead bool) harness.Spec {
 	return harness.Spec{Root: folder(p, t), Agent: t.Agent, Model: t.Model, Effort: t.Effort, Lead: lead}
@@ -255,6 +259,8 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 				return
 			}
 			kept.Pane, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, t.Model, t.Effort, false, spec.Lead
+			kept.Turn, kept.TurnMessage, kept.PriorMessage, kept.Progress = "", "", "", nil
+			kept.FollowUp, kept.FollowUpEnd = false, 0
 			if spec.Resume == "" {
 				kept.Record, kept.Briefs = "", nil
 			}
@@ -308,22 +314,11 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 		return fail("只能在 SuperIU 会话的终端里用")
 	}
 	state := s.store.Snapshot()
-	var p projects.Project
-	var caller projects.Thread
-	matches := 0
-	for i := range state.Projects {
-		state.Projects[i].EachThread(func(t *projects.Thread) {
-			// Another run of hc gives out the same terminal IDs again.
-			if t.Pane != "" && s.run.Terminal(t.Pane) == q.Terminal && s.view(t.ID).State != "ended" {
-				matches++
-				p, caller = state.Projects[i], *t
-			}
-		})
-	}
+	p, caller := s.terminalOwner(state, q.Terminal)
 	switch {
 	case caller.ID == "":
 		return fail("SuperIU 不认识这个终端")
-	case matches != 1 || q.Project != "" && q.Project != p.ID || q.Thread != "" && q.Thread != caller.ID || q.Root != "":
+	case q.Project != "" && q.Project != p.ID || q.Thread != "" && q.Thread != caller.ID || q.Root != "":
 		return fail("无法确认终端与项目、线程的归属")
 	case p.Archived:
 		return fail("项目已归档")
@@ -353,6 +348,7 @@ func (s *Server) lead(q rpc.Request) rpc.Response {
 		}
 		n := projects.NewThread{Title: q.Title, Notes: q.Text, Thread: projects.Thread{
 			Agent: q.Agent, Model: q.Model, Effort: q.Effort, ReadOnly: q.ReadOnly, Task: q.Text, Parent: caller.ID, Request: q.RequestID,
+			Batch: s.dispatchBatch(p, caller),
 		}}
 		t, err := s.launch(p, n, worker)
 		if err != nil {
@@ -493,4 +489,179 @@ func (s *Server) project(id string) projects.Project {
 		}
 	}
 	return projects.Project{}
+}
+
+// A restarted Core can reuse terminal IDs. Ignore retired panes and fail
+// closed while two handles still appear to have the same caller.
+func (s *Server) terminalOwner(state projects.State, terminal string) (projects.Project, projects.Thread) {
+	var owner projects.Project
+	var caller projects.Thread
+	matches := 0
+	for i := range state.Projects {
+		p := &state.Projects[i]
+		p.EachThread(func(t *projects.Thread) {
+			if t.Pane != "" && s.run.Terminal(t.Pane) == terminal && s.view(t.ID).State != "ended" {
+				owner, caller = *p, *t
+				matches++
+			}
+		})
+	}
+	if matches != 1 {
+		return projects.Project{}, projects.Thread{}
+	}
+	return owner, caller
+}
+
+// resolveBatch handles the state decided from in-flight delivery and the
+// persisted thread inside a store transaction, without reading a page.
+func (s *Server) resolveBatch(pane string, t *projects.Thread, keepBusy bool) (batch string, followUp, decided bool) {
+	if t.Pane != pane {
+		return "", false, true
+	}
+	// Re-read in-flight state inside the transaction so a Send
+	// acknowledgement or start that raced in cannot leave an orphan turn.
+	sending, q := s.live.sending(t.ID)
+	if sending != "" {
+		return sending, false, true
+	}
+	if q != "" {
+		if turn := commandTurn(*t, "", q); turn != "" {
+			// Later commands and the acknowledgement keep this turn.
+			adoptTurn(t, turn)
+			return turn, false, true
+		}
+		if t.Busy && t.FollowUpEnd == 0 {
+			return t.Turn, false, true
+		}
+	}
+	if followUpReady(*t) {
+		beginFollowUp(t)
+		return t.Turn, true, true
+	}
+	if keepBusy && t.Turn != "" && t.Busy && t.FollowUpEnd == 0 && !t.FollowUp {
+		return t.Turn, false, true
+	}
+	return "", false, false
+}
+
+// Turn covers deliveries through SuperIU, including reports. The last user
+// record also separates prompts typed directly into the terminal. Never group
+// by elapsed time, a tool's timestamp or the worker's retry ID.
+func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) string {
+	current := caller
+	if turn, queue := s.live.sending(caller.ID); turn != "" {
+		return turn
+	} else if queue != "" {
+		if beforeDispatchCommit != nil {
+			beforeDispatchCommit()
+		}
+		var (
+			batch   string
+			decided bool
+		)
+		err := s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
+			batch, _, decided = s.resolveBatch(caller.Pane, t, true)
+			if !decided {
+				current = *t
+			}
+			return nil
+		})
+		if err != nil {
+			return ""
+		}
+		if decided {
+			return batch
+		}
+	} else if fresh := s.thread(caller.ID); fresh.ID != "" {
+		if fresh.Pane != caller.Pane {
+			return ""
+		}
+		current = fresh
+	}
+	var message harness.Message
+	if s.run.Messages != nil {
+		page, err := s.run.Messages(folder(p, caller), caller.Agent, caller.Pane, "", "")
+		if err == nil {
+			for i := len(page.Messages) - 1; i >= 0; i-- {
+				if m := page.Messages[i]; m.Role == "user" {
+					message = m
+					break
+				}
+			}
+		}
+	}
+	var batch string
+	err := s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
+		unchanged := t.Turn == current.Turn && t.TurnMessage == current.TurnMessage && t.PriorMessage == current.PriorMessage
+		mark := ""
+		if unchanged {
+			// A late page can still point at the previous input. Don't consume the
+			// new delivery's first binding with that ID. A timestamp can also rule
+			// out a record we never saw if the previous turn didn't dispatch.
+			mark = userMark(*t, message.ID)
+			if t.TurnMessage == "" && message.At > 0 && message.At < t.BusyAt {
+				mark = ""
+			}
+		}
+		if got, followUp, decided := s.resolveBatch(caller.Pane, t, false); decided {
+			if followUp && mark != "" {
+				t.TurnMessage = mark
+			}
+			batch = got
+			return nil
+		}
+		if !unchanged {
+			// A newer delivery or another dispatch overtook the page read.
+			batch = t.Turn
+			return nil
+		}
+		if mark == "" {
+			batch = t.Turn // no known boundary on legacy threads means no group
+			return nil
+		}
+		if t.Turn == "" || !t.FollowUp && t.TurnMessage != "" {
+			beginTurn(t, max(message.At, t.BusyAt), rand.Text())
+		}
+		// Claude exposes queued commands as user records before running
+		// them. Save the latest position without splitting the active batch.
+		t.TurnMessage = mark
+		batch = t.Turn
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+	return batch
+}
+
+// readPage identifies records by session:offset:part. Within a session a
+// late page can lag by several queued inputs. Keep the position sortable
+// without storing the session ID. Opaque and older marks use equality.
+func userMark(t projects.Thread, id string) string {
+	if id == "" {
+		return ""
+	}
+	digest := func(s string) string {
+		sum := sha256.Sum256([]byte(t.ID + "\x00" + s))
+		return fmt.Sprintf("%x", sum[:16])
+	}
+	mark := digest(id)
+	if mark == t.TurnMessage || mark == t.PriorMessage {
+		return ""
+	}
+	session, position, _ := strings.Cut(id, ":")
+	offset, part, hasPart := strings.Cut(position, ":")
+	row, rowErr := strconv.ParseUint(offset, 10, 64)
+	index, partErr := strconv.ParseUint(part, 10, 64)
+	if session == "" || rowErr != nil || hasPart && partErr != nil {
+		return mark
+	}
+	prefix := digest(session) + ":"
+	mark = fmt.Sprintf("%s%020d:%020d", prefix, row, index)
+	for _, prev := range []string{t.TurnMessage, t.PriorMessage} {
+		if strings.HasPrefix(prev, prefix) && mark <= prev {
+			return ""
+		}
+	}
+	return mark
 }

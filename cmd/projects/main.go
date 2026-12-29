@@ -211,6 +211,7 @@ type window struct {
 	collapsedGroups map[string]*ui.Signal[bool]
 	search          *ui.Signal[string]
 	order           []ref // what 下一条 goes through, from the page of all projects
+	chatFooter      ui.Element
 
 	closed bool
 }

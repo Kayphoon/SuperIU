@@ -353,7 +353,7 @@ func TestHCRevive(t *testing.T) {
 		return out
 	}
 	call(rpc.Request{Op: "update", Name: "p", Rev: p.Rev, Instructions: "不删旧入口", Memory: "每分钟五次", Dispatch: "先查日志"})
-	old := call(rpc.Request{Op: "start", Agent: "codex", Text: "begin"}).ID
+	old := call(rpc.Request{Op: "start", Agent: "codex", Model: "gpt-6.3-astra", Effort: "high", Text: "begin"}).ID
 	h.wait("a saved session", func(_ projects.Project, live map[string]rpc.Live) bool {
 		return live[old].State == "done" && live[old].Size > 0
 	})
@@ -386,8 +386,12 @@ func TestHCRevive(t *testing.T) {
 		return live[old].State == "idle" && live[next].State == "idle"
 	})
 	screen := call(rpc.Request{Op: "screen", Thread: old}).Text
-	if !strings.Contains(screen, "READY codex --no-daemon resume 018cc251-f400-7000-8000-000000000001") {
-		t.Fatal(screen)
+	// Check the full launch line independently of the production option builder.
+	guard := `hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type="command",command="SUPERIU_HOME='` + h.dir +
+		`' '` + filepath.Join(h.bin, "superiud") + `' guard codex",timeout=5}]}]`
+	want := "READY codex -c " + guard + " --no-daemon -m gpt-6.3-astra -c model_reasoning_effort=high resume 018cc251-f400-7000-8000-000000000001"
+	if strings.TrimSpace(screen) != want {
+		t.Fatalf("revived Codex screen = %q, want %q", screen, want)
 	}
 	screen = call(rpc.Request{Op: "screen", Thread: next}).Text
 	if !strings.Contains(screen, "READY claude --session-id ") || strings.Contains(screen, "--resume") {

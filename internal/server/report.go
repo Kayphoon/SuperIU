@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"slices"
 	"time"
 
@@ -17,6 +18,7 @@ const (
 // news is what one look at a thread means for the project.
 type news struct {
 	prev, state, reply, session string
+	sendingTurn, queueTurn      string
 	// since is when this state began, turnEnd when the last turn is known to
 	// have ended. A bare "idle" says nothing about a turn.
 	since, turnEnd        int64
@@ -24,7 +26,8 @@ type news struct {
 }
 
 func newsOf(prev string, v rpc.Live, o harness.Observation, r record) news {
-	return news{prev: prev, state: v.State, reply: o.Turn.Reply, session: o.Session, since: v.Since, turnEnd: r.turnEnd, settling: r.settling, interrupted: o.Turn.State == "interrupted" && v.State == "idle"}
+	return news{prev: prev, state: v.State, reply: o.Turn.Reply, session: o.Session, since: v.Since, turnEnd: r.turnEnd,
+		sendingTurn: r.sendingTurn, queueTurn: r.queueTurn, settling: r.settling, interrupted: o.Turn.State == "interrupted" && v.State == "idle"}
 }
 
 // over tells whether the turn that t is busy with has ended. Right after a
@@ -171,6 +174,49 @@ func (s *Server) reportHome(p projects.Project, all map[string]news) {
 	}
 }
 
+// The provisional result and the queued input can arrive in either order.
+// Remember the result without ending the turn. Work resuming without an
+// intervening input invalidates it, so a later send cannot reuse it.
+func observeTurn(t *projects.Thread, n news, now int64) bool {
+	if n.state != "working" {
+		return false
+	}
+	if n.settling {
+		if t.Busy && n.turnEnd >= t.BusyAt && n.turnEnd > t.FollowUpEnd {
+			t.FollowUpEnd = n.turnEnd
+			return true
+		}
+		return false
+	}
+	if t.Busy {
+		if t.FollowUpEnd == 0 {
+			return false
+		}
+		if !t.FollowUp {
+			// An input is in flight and the turn before it has finished,
+			// so work seen now is the new turn, whatever Send returns.
+			if turn := commandTurn(*t, n.sendingTurn, n.queueTurn); turn != "" && n.since >= t.FollowUpEnd {
+				beginTurn(t, min(n.since, now), turn)
+				return true
+			}
+			t.FollowUpEnd = 0
+			return true
+		}
+		if n.since < t.FollowUpEnd {
+			return false
+		}
+	}
+	if t.StoppedAt != 0 && n.since <= t.StoppedAt {
+		return false
+	}
+	turn := n.sendingTurn
+	if turn == "" {
+		turn = rand.Text() // queued input or a prompt typed directly into the terminal
+	}
+	beginTurn(t, min(n.since, now), turn)
+	return true
+}
+
 func step(p *projects.Project, all map[string]news, now int64) bool {
 	changed := false
 	p.EachThread(func(t *projects.Thread) {
@@ -179,6 +225,13 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 			t.Busy, t.Said, t.StoppedAt, changed = false, nil, now, true
 			if f := p.Owner(t.ID); f != nil && !f.Archived && t.ID != p.PrimaryID && t.ID != p.NextID && f.Status != "done" {
 				f.Status, f.UpdatedAt = "doing", now
+			}
+		}
+		if ok && t.ID == p.PrimaryID {
+			if t.Busy && !n.settling && n.over(t) {
+				t.Busy, changed = false, true
+			} else if observeTurn(t, n, now) {
+				changed = true
 			}
 		}
 		if ok && n.session != "" && t.Record != n.session {
@@ -214,9 +267,8 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 			}
 			switch n.state {
 			case "working":
-				if !t.Busy && !n.settling && (t.StoppedAt == 0 || n.since > t.StoppedAt) {
-					t.StoppedAt = 0
-					t.Busy, t.BusyAt, f.UpdatedAt, changed = true, min(n.since, now), now, true
+				if observeTurn(t, n, now) {
+					f.UpdatedAt, changed = now, true
 				}
 				// After a restart of superiud, a task that the user closed
 				// stays closed.

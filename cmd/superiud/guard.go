@@ -11,7 +11,8 @@ import (
 	"strings"
 )
 
-const guardReason = "你是主对话，只负责指挥，终端里只能用 superiud lead 和读文本的命令（cat、head、tail、ls、rg、grep、find、wc、git status/log/diff/show 等），不能重定向，也不能套命令。要改东西或跑构建，项目主对话用 superiud lead start 派给线程，SuperIU 助手用 superiud lead tell 转给项目。"
+const guardReason = "你是主对话，只负责指挥，终端里只能用 superiud lead 和读文本的命令（cat、head、tail、ls、rg、grep、find、wc、git status/log/diff/show 等），不能重定向，也不能套命令。" +
+	leadWaitReason + "要改东西或跑构建，项目主对话用 superiud lead start 派给线程，SuperIU 助手用 superiud lead tell 转给项目。"
 
 // guard answers Claude Code's PreToolUse hook for the shell of a main chat.
 // Dispatching needs no further question, because the user chose that. Reading
@@ -82,6 +83,11 @@ func checkCommand(command string) verdict {
 	}
 	if isLead(steps[0]) {
 		if len(steps) != 1 || fed && !leadInput(steps[0]) {
+			return refused
+		}
+		// The read allowlist already excludes sleep, hc, loops and shell wrappers.
+		// Only lead can otherwise dispatch a wait. Match the subcommand, never task text.
+		if len(steps[0]) >= 3 && steps[0][2] == "wait" {
 			return refused
 		}
 		return dispatching

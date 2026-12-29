@@ -41,6 +41,9 @@ type record struct {
 	stillSince       int64
 	retryAt          int64
 	delivering       bool
+	sendingTurn      string // visible to commands that run before hc acknowledges Send
+	queueTurn        string // turn the input in flight opens, if the previous one has already finished
+	heldTurn         string // queueTurn of a send that hc refused, kept for the retry
 	view             rpc.Live
 	turnEnd          int64  // when the last turn is known to have ended
 	settling         bool   // the turn just ended, but may go on
@@ -222,7 +225,10 @@ func (s *Server) sweep() {
 		}
 		kept.size, kept.sizeAt, kept.screen, kept.stillSince = r.size, r.sizeAt, r.screen, r.stillSince
 		kept.ready = kept.ready || r.ready
-		news[t.ID] = newsOf(kept.view.State, view, seen[i], r)
+		n := newsOf(kept.view.State, view, seen[i], r)
+		// A delivery may have begun while the screen was read.
+		n.sendingTurn, n.queueTurn = kept.sendingTurn, kept.queueTurn
+		news[t.ID] = n
 		if !reflect.DeepEqual(view, kept.view) {
 			kept.view, changed = view, true
 		}
@@ -382,12 +388,11 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 		r.ready, r.turnEnd = true, at
 		return set("error", at)
 	case "done":
-		r.ready = true
+		r.ready, r.turnEnd = true, at
 		if now-at < settleMS {
 			r.settling = true
 			return set("working", 0)
 		}
-		r.turnEnd = at
 		if at <= t.Seen {
 			return set("idle", at)
 		}
@@ -511,6 +516,8 @@ func (s *Server) deliver(project string, t projects.Thread) {
 		return
 	}
 	began := time.Now().UnixMilli()
+	s.live.startDelivery(t.ID, state, s.thread(t.ID).Turn)
+	defer s.live.endDelivery(t.ID)
 	err := s.run.Send(t.Pane, m.Text)
 	switch {
 	case err == nil:
@@ -518,10 +525,11 @@ func (s *Server) deliver(project string, t projects.Thread) {
 		// The evidence for the next turn and the acknowledgement must
 		// survive a restart together.
 		s.store.ChangeThread(t.ID, func(t *projects.Thread) error {
-			t.Busy, t.BusyAt, t.StoppedAt = true, began, 0
+			recordDelivery(t, began, s.live.ackTurn(t.ID, *t))
 			return editQueue(t, m.ID, "")
 		})
 	case errors.Is(err, harness.ErrNotSent):
+		s.live.refused(t.ID, s.thread(t.ID).Turn)
 		s.live.mu.Lock()
 		s.live.record(t.ID).retryAt = time.Now().UnixMilli() + retryMS
 		s.live.mu.Unlock()
@@ -600,13 +608,16 @@ func (s *Server) deliverText(p projects.Project, t projects.Thread, text string)
 	}
 	text, brief := s.attach(p, t, text)
 	began := time.Now().UnixMilli()
+	s.live.startDelivery(t.ID, state, s.thread(t.ID).Turn)
+	defer s.live.endDelivery(t.ID)
 	err := s.run.Send(t.Pane, text)
 	if errors.Is(err, harness.ErrNotSent) {
+		s.live.refused(t.ID, s.thread(t.ID).Turn)
 		return rpc.Response{Error: "message not sent"}
 	}
 	s.store.Change(p.ID, func(p *projects.Project) error {
 		briefed(p, t.ID, brief)
-		return p.ChangeThread(t.ID, func(t *projects.Thread) { t.Busy, t.BusyAt, t.StoppedAt = true, began, 0 })
+		return p.ChangeThread(t.ID, func(t *projects.Thread) { recordDelivery(t, began, s.live.ackTurn(t.ID, *t)) })
 	})
 	if err != nil {
 		return rpc.Response{Error: "send failed", Delivery: "uncertain"}
@@ -679,4 +690,137 @@ func (s *Server) watch(q rpc.Request) rpc.Response {
 		break
 	}
 	return s.snapshot()
+}
+
+// The terminal can issue note or lead start before hc confirms a send. Give
+// those calls the same turn as the eventual acknowledgement without making
+// them wait for the lock held by Send.
+func (l *liveState) startDelivery(id, state, turn string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.record(id)
+	if state == "working" {
+		// While the CLI is working it may queue the input, and the current
+		// worker can still report progress, even synchronously from inside
+		// Send. Whether this input opens a turn of its own depends on
+		// whether the previous one has finished, which may be seen only
+		// later. Reserve the identifier now, and let commandTurn, the
+		// observation and the acknowledgement agree on it.
+		r.queueTurn = rand.Text()
+		if r.heldTurn != "" && r.heldTurn == turn {
+			// A refused send may already have been used by commands. Its
+			// retry opens the same turn, so they stay together.
+			r.queueTurn = r.heldTurn
+		}
+		r.heldTurn = ""
+		return
+	}
+	r.heldTurn = ""
+	r.sendingTurn = rand.Text()
+}
+
+func (l *liveState) endDelivery(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.record(id)
+	r.sendingTurn, r.queueTurn = "", ""
+}
+
+// refused keeps the reserved turn when hc did not take the input, if the
+// thread has moved onto it.
+func (l *liveState) refused(id, current string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.record(id)
+	if r.queueTurn != "" && r.queueTurn == current {
+		r.heldTurn = r.queueTurn
+	}
+}
+
+func (l *liveState) sending(id string) (turn, queue string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.record(id)
+	return r.sendingTurn, r.queueTurn
+}
+
+// commandTurn is the turn a command or observation made while an input is in
+// flight belongs to. Completion evidence (FollowUpEnd, saved before the input
+// was acknowledged) makes it the reserved turn, and once any caller has used
+// that turn it stays so. Without evidence a queued input continues the
+// current turn.
+func commandTurn(t projects.Thread, sending, queue string) string {
+	if sending != "" || queue == "" {
+		return sending
+	}
+	if t.Turn == queue || t.Busy && t.FollowUpEnd != 0 && !t.FollowUp {
+		return queue
+	}
+	return ""
+}
+
+// adoptTurn moves a thread to the turn that an input in flight opens, ahead of
+// the acknowledgement, and keeps the message boundary the same way
+// beginTurn would.
+func adoptTurn(t *projects.Thread, turn string) {
+	if t.Turn == turn {
+		return
+	}
+	if !t.FollowUp {
+		nextMessage(t)
+	}
+	t.Turn, t.Progress = turn, nil
+}
+
+// ackTurn is the turn the acknowledgement of Send records. A queued input
+// opens the reserved turn only when a command or observation already used it.
+// Otherwise the next working observation starts the turn, as before.
+func (l *liveState) ackTurn(id string, t projects.Thread) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.record(id)
+	if r.sendingTurn == "" && (r.queueTurn == "" || t.Turn != r.queueTurn) {
+		return ""
+	}
+	return commandTurn(t, r.sendingTurn, r.queueTurn)
+}
+
+// A command from the terminal can precede the next working observation.
+// A queued input alone is not evidence that its predecessor finished.
+func followUpReady(t projects.Thread) bool {
+	return t.FollowUp && (!t.Busy || t.FollowUpEnd != 0)
+}
+
+func beginFollowUp(t *projects.Thread) {
+	beginTurn(t, max(time.Now().UnixMilli(), t.FollowUpEnd+1), rand.Text())
+}
+
+// A queued delivery opens a slot for its transcript record, but doesn't
+// advance the batch or discard progress. Keep that binding when the CLI
+// eventually starts the queued turn, even if the page then lags or is gone.
+func recordDelivery(t *projects.Thread, began int64, turn string) {
+	if turn == "" {
+		nextMessage(t)
+		t.FollowUp = true
+		return
+	}
+	t.FollowUp = false // a fresh delivery supersedes any pending binding
+	beginTurn(t, began, turn)
+}
+
+func nextMessage(t *projects.Thread) {
+	if t.TurnMessage != "" {
+		t.PriorMessage, t.TurnMessage = t.TurnMessage, ""
+	}
+}
+
+func beginTurn(t *projects.Thread, began int64, turn string) {
+	if t.Turn != turn {
+		if !t.FollowUp {
+			nextMessage(t)
+		}
+		t.Turn, t.Progress = turn, nil
+	}
+	t.Busy, t.BusyAt, t.StoppedAt = true, began, 0
+	t.FollowUp, t.FollowUpEnd = false, 0
 }

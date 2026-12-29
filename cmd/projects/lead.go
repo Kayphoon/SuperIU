@@ -407,6 +407,7 @@ func (w *window) firstWords(project string) {
 	if home {
 		hint = always("问进展，或者说要做什么")
 	}
+	w.workingStrip(project)
 	input = w.composer(t, hint, func() string {
 		switch {
 		case a.offline.Get():
@@ -458,14 +459,17 @@ func (w *window) mainTalk(project string, lead *ui.Memo[string]) {
 			p, _ := find(st, project)
 			return append(withTimeLabels(mainRows(st, p, messages)), waitingRows(p, id, t.bubbles.Get(), a.status(id).Queue)...)
 		}, empty, true)
-		hbox(s.Width(s.Fill), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-			vbox(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Padding(0, sp36), s.Gap(sp8)).Children(func() {
-				show := func() { term.Set(true); t.fetchScreen() }
-				w.askCard(project, id, show)
-				w.stopCard(project, id, show)
+		w.chatFooter = vbox(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+			hbox(s.Width(s.Fill), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				vbox(s.Width(s.Fill), s.MaxWidth(chatMaxW), s.Padding(0, sp36), s.Gap(sp8)).Children(func() {
+					show := func() { term.Set(true); t.fetchScreen() }
+					w.askCard(project, id, show)
+					w.stopCard(project, id, show)
+				})
 			})
+			w.workingStrip(project)
+			w.composer(t, hint, func() string { return w.whyNot(id) }, t.say, func() { w.agentPicker(project, true) })
 		})
-		w.composer(t, hint, func() string { return w.whyNot(id) }, t.say, func() { w.agentPicker(project, true) })
 		ui.Watch(func() bool { return a.status(id).State == "done" && w.ctx.WindowActive().Get() }, func(done, _ bool) {
 			if done {
 				a.seen(project, id)

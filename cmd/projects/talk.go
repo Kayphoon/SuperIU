@@ -342,7 +342,7 @@ func (w *window) row(t *talk, r row, hold func()) {
 			textBtn(r.title, func() { a.talk(t.project, r.item).fetch() })
 		})
 	case "task":
-		w.dispatchLine(t.project, r.item)
+		w.dispatchLine(t.project, r)
 	case "ask":
 		w.askLine(r.item, r.title, r.text)
 	case "note":
