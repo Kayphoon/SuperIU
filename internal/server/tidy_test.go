@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -279,5 +280,47 @@ func TestTidyShutdown(t *testing.T) {
 	s.Wait()
 	if p := s.project(id); p.TidyTrouble != "" || p.TidyAt != 0 || len(p.Tidies) != 0 {
 		t.Fatal(p)
+	}
+}
+
+func TestTidyWriteFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects.json")
+	store, err := projects.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.Create("p", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Change(id, func(p *projects.Project) error { p.TidyDue = 1; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s := New(store, Runner{Tidy: func(context.Context, string, string) (harness.TidyResult, error) {
+		calls++
+		if calls == 1 {
+			if err := os.Rename(path, path+".offline"); err != nil {
+				t.Error(err)
+			}
+		}
+		return harness.TidyResult{Text: "- 结论"}, nil
+	}})
+	s.sweep()
+	s.Wait()
+	if err := os.Rename(path+".offline", path); err != nil {
+		t.Fatal(err)
+	}
+	s.sweep()
+	s.Wait()
+	if calls != 1 || s.snapshot().State.Projects[0].TidyTrouble == "" || s.project(id).TidyDue != 1 {
+		t.Fatal(calls, s.project(id))
+	}
+	if out := s.call(rpc.Request{Op: "tidy", Project: id}); out.Error != "" {
+		t.Fatal(out)
+	}
+	s.Wait()
+	if calls != 2 || s.snapshot().State.Projects[0].TidyTrouble != "" || s.project(id).Digest != "- 结论" {
+		t.Fatal(calls, s.project(id))
 	}
 }

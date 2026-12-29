@@ -87,7 +87,6 @@ func (p *Project) ApplyTidy(start Project, run Tidy) bool {
 		return true
 	}
 	if len(run.Absorbed) > 0 {
-		run.Absorbed = slices.Clone(run.Absorbed)
 		run.Absorbed = found
 		p.Memory = remaining
 		p.Notes = slices.DeleteFunc(p.Notes, func(n Note) bool { return slices.Contains(run.Absorbed, n) })

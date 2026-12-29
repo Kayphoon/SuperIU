@@ -110,10 +110,16 @@ func (s *Server) snapshot() rpc.Response {
 	state := s.store.Snapshot()
 	s.tidier.mu.Lock()
 	running := s.tidier.project
-	s.tidier.mu.Unlock()
 	for i := range state.Projects {
 		p := &state.Projects[i]
 		p.Tidying = p.ID == running
+		if s.tidier.unsaved[p.ID] != 0 {
+			p.TidyTrouble = "整理结果未能保存，请检查磁盘空间和权限。"
+		}
+	}
+	s.tidier.mu.Unlock()
+	for i := range state.Projects {
+		p := &state.Projects[i]
 		p.TidySince = 0
 		for j := 0; j+1 < len(p.Tidies); j++ {
 			p.Tidies[j].Before, p.Tidies[j].After = "", ""

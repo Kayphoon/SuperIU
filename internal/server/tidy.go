@@ -21,6 +21,7 @@ var errTidyProject = errors.New("只能整理未归档的普通项目")
 type tidyState struct {
 	mu      sync.Mutex
 	project string
+	unsaved map[string]int64 // last attempt when even TidyAt could not be saved
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
@@ -52,6 +53,12 @@ func (s *Server) scanTidy(state projects.State) {
 	now := time.Now().UnixMilli()
 	for _, p := range state.Projects {
 		if s.readyToTidy(p, now) {
+			s.tidier.mu.Lock()
+			last := s.tidier.unsaved[p.ID]
+			s.tidier.mu.Unlock()
+			if last != 0 && now-last < tidyInterval {
+				continue
+			}
 			s.startTidy(p.ID, false)
 			return
 		}
@@ -84,8 +91,17 @@ func (s *Server) startTidy(id string, manual bool) error {
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
-		s.runTidy(t.ctx, p, now)
+		err := s.runTidy(t.ctx, p, now)
 		t.mu.Lock()
+		// A failed disk write must not trigger a paid request every sweep.
+		if err != nil {
+			if t.unsaved == nil {
+				t.unsaved = make(map[string]int64)
+			}
+			t.unsaved[id] = now
+		} else {
+			delete(t.unsaved, id)
+		}
 		t.project = ""
 		t.mu.Unlock()
 		s.live.bump()
@@ -94,7 +110,7 @@ func (s *Server) startTidy(id string, manual bool) error {
 	return nil
 }
 
-func (s *Server) runTidy(ctx context.Context, start projects.Project, at int64) {
+func (s *Server) runTidy(ctx context.Context, start projects.Project, at int64) error {
 	// A failed attempt counts for throttling, but its input still needs to
 	// be read. Keep the last successful cutoff even across daemon restarts.
 	input := start
@@ -103,11 +119,11 @@ func (s *Server) runTidy(ctx context.Context, start projects.Project, at int64) 
 	}
 	prompt, notes := s.tidyPrompt(input)
 	if ctx.Err() != nil {
-		return
+		return nil
 	}
 	out, err := s.run.Tidy(ctx, tidySystem, prompt)
 	if ctx.Err() != nil {
-		return
+		return nil
 	}
 	var digest, trouble string
 	var unchanged bool
@@ -126,7 +142,7 @@ func (s *Server) runTidy(ctx context.Context, start projects.Project, at int64) 
 		At: at, Model: out.Model, After: digest, Absorbed: notes,
 		InputTokens: out.InputTokens, OutputTokens: out.OutputTokens, CostUSD: out.CostUSD,
 	}
-	s.store.Change(start.ID, func(p *projects.Project) error {
+	return s.store.Change(start.ID, func(p *projects.Project) error {
 		if p.Archived || p.Home || ctx.Err() != nil {
 			return nil
 		}
