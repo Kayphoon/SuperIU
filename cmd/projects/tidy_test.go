@@ -99,6 +99,7 @@ func TestMemoryTidyRequestsAndTimeline(t *testing.T) {
 	waitText(t, tt, "模型超时，稍后重试")
 
 	// 4. undoTidy sends Item: "td2", updates to 已撤回.
+	tt.Scroll(ui.Point{X: 800, Y: 400}, 0, -200)
 	mustClick(t, tt, "撤回这次整理")
 	waitCond(t, tt, "undoTidy", func() bool { return len(s.callsOf("undoTidy")) == 1 })
 	if got := s.callsOf("undoTidy")[0]; got.Project != "p1" || got.Item != "td2" {
