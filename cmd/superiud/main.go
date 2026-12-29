@@ -38,7 +38,7 @@ func run() error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return serve(ctx, dir, server.Runner{
-			Start: harness.HCStart, Send: harness.HCSend, Write: harness.HCWrite, Key: harness.HCKey,
+			Start: guardedStart(dir, command), Send: harness.HCSend, Write: harness.HCWrite, Key: harness.HCKey,
 			Screen: harness.HCScreen, Messages: harness.HCMessages,
 			Interrupt: harness.HCInterrupt, End: harness.HCEnd,
 			Observe: harness.HCObserve, Session: harness.HCSession, Terminal: harness.HCTerminal,
@@ -49,6 +49,9 @@ func run() error {
 	}
 	if os.Args[1] == "lead" {
 		return lead(dir, os.Args[2:], os.Stdin, os.Stdout)
+	}
+	if len(os.Args) == 3 && os.Args[1] == "guard" {
+		return waitGuard(os.Args[2], os.Stdin, os.Stdout)
 	}
 	if len(os.Args) == 2 {
 		switch os.Args[1] {

@@ -13,46 +13,140 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// dispatchFeatures resolves the features represented by one main-chat dispatch
-// row. Non-empty batches fold only features sharing both Parent and Batch;
-// legacy empty-batch rows always resolve to their single feature.
-func dispatchFeatures(p projects.Project, item, parent, batch string) []projects.Feature {
-	if batch == "" {
-		if f, ok := taskOf(p, item); ok {
-			return []projects.Feature{f}
+// dispatchEntry pairs one dispatched thread with its owning feature.
+type dispatchEntry struct {
+	feature projects.Feature
+	thread  projects.Thread
+	multi   bool // true when the owning feature has more than one thread
+}
+
+func (e dispatchEntry) key() string {
+	if e.thread.ID != "" {
+		return e.thread.ID
+	}
+	return "feature:" + e.feature.ID
+}
+
+// dispatchThreads resolves every individual thread represented by one main-chat
+// dispatch row. Non-empty batches fold only threads sharing both Parent and
+// Batch; legacy empty-batch rows resolve to their single thread (or feature
+// fallback for hand-crafted rows without thread IDs).
+func dispatchThreads(p projects.Project, r row) []dispatchEntry {
+	if r.batch == "" {
+		if len(r.items) > 0 {
+			tid := r.items[0]
+			for _, f := range p.Features {
+				for _, t := range f.Threads {
+					if t.ID == tid {
+						return []dispatchEntry{{feature: f, thread: t, multi: len(f.Threads) > 1}}
+					}
+				}
+			}
+			return nil
+		}
+		if f, ok := taskOf(p, r.item); ok {
+			var t projects.Thread
+			if len(f.Threads) > 0 {
+				t = f.Threads[0]
+			}
+			return []dispatchEntry{{feature: f, thread: t, multi: len(f.Threads) > 1}}
 		}
 		return nil
 	}
-	var out []projects.Feature
+	var out []dispatchEntry
 	for _, f := range p.Features {
-		if len(f.Threads) == 0 {
-			continue
-		}
-		first := f.Threads[0]
-		if first.Parent == parent && first.Batch == batch {
-			out = append(out, f)
+		multi := len(f.Threads) > 1
+		for _, t := range f.Threads {
+			if t.ID != "" && t.Parent == r.thread && t.Batch == r.batch {
+				out = append(out, dispatchEntry{feature: f, thread: t, multi: multi})
+			}
 		}
 	}
-	slices.SortStableFunc(out, func(a, b projects.Feature) int {
-		return cmp.Compare(a.Threads[0].CreatedAt, b.Threads[0].CreatedAt)
+	slices.SortStableFunc(out, func(a, b dispatchEntry) int {
+		if c := cmp.Compare(a.thread.CreatedAt, b.thread.CreatedAt); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.thread.N, b.thread.N); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.thread.ID, b.thread.ID)
 	})
 	return out
 }
 
-// featureMainThread picks the thread that best represents a feature's current
-// live state, matching taskPage and describe priority.
-func featureMainThread(f projects.Feature, live map[string]rpc.Live) projects.Thread {
-	for _, t := range f.Threads {
-		if live[t.ID].State == "needs_you" {
-			return t
+// threadCardMark picks the drawn state of one specific thread without mixing
+// live state from sibling threads on the same feature.
+func threadCardMark(f projects.Feature, t projects.Thread, v rpc.Live) string {
+	if f.Archived {
+		return "archived"
+	}
+	if t.ID == "" {
+		return markOf(f, nil)
+	}
+	switch {
+	case v.State == "needs_you" || slices.ContainsFunc(v.Queue, func(m projects.Outgoing) bool { return m.State == "uncertain" }):
+		return "needs"
+	case v.State == "error":
+		return "error"
+	case v.State == "working" || v.State == "starting":
+		return "doing"
+	case v.State == "ended":
+		return "stopped"
+	case v.State == "done":
+		if f.Status == "done" {
+			return "done"
+		}
+		return "review"
+	case f.Status == "done" || f.Status == "review" || f.Status == "todo":
+		return f.Status
+	}
+	return "todo"
+}
+
+// threadCardDescribe returns the status label and progress line for one
+// specific thread.
+func threadCardDescribe(f projects.Feature, t projects.Thread, v rpc.Live) (state, detail string) {
+	if t.ID == "" {
+		return stageTitle(f.Status), firstLine(f.Notes)
+	}
+	switch {
+	case slices.ContainsFunc(v.Queue, func(m projects.Outgoing) bool { return m.State == "uncertain" }):
+		return "需要你", "有一条消息没能确认送达"
+	case v.State == "needs_you" && v.Ask != nil && v.Ask.Question != "":
+		return "需要你", v.Ask.Question
+	case v.State == "needs_you":
+		return "需要你", "请打开终端"
+	case v.State == "working":
+		return "正在做", v.Step
+	case v.State == "starting" || v.State == "error" || v.State == "unknown" || v.State == "ended":
+		return stateNames[v.State], firstLine(v.Reply)
+	case v.State == "done":
+		switch f.Status {
+		case "done":
+			return "已完成", firstLine(v.Reply)
+		case "review":
+			return "待验收", firstLine(v.Reply)
+		default:
+			return stateNames["done"], firstLine(v.Reply)
 		}
 	}
-	for _, t := range f.Threads {
-		if threadUrgent(live[t.ID]) {
-			return t
-		}
+	return stageTitle(f.Status), firstLine(v.Reply)
+}
+
+func threadButtonLabel(title string, n int, agent string, multi bool) string {
+	if !multi {
+		return title
 	}
-	return lastThread(f)
+	if n > 0 {
+		return fmt.Sprintf("%s #%d", title, n)
+	}
+	if agent != "" {
+		if name := agentNames[agent]; name != "" {
+			return title + " · " + name
+		}
+		return title + " · " + agent
+	}
+	return title
 }
 
 func todoCounts(todos []harness.Todo) (done, total int) {
@@ -64,43 +158,46 @@ func todoCounts(todos []harness.Todo) (done, total int) {
 	return done, len(todos)
 }
 
-func dispatchRowTitles(features []projects.Feature) string {
-	switch len(features) {
+func dispatchRowTitles(entries []dispatchEntry) string {
+	switch len(entries) {
 	case 0:
 		return ""
 	case 1:
-		return features[0].Title
+		return entries[0].feature.Title
 	case 2:
-		return features[0].Title + "、" + features[1].Title
+		if entries[0].feature.ID == entries[1].feature.ID {
+			return entries[0].feature.Title
+		}
+		return entries[0].feature.Title + "、" + entries[1].feature.Title
 	default:
-		return features[0].Title
+		return entries[0].feature.Title
 	}
 }
 
-func dispatchRowSummary(features []projects.Feature) (countText, titles string) {
-	if len(features) == 0 {
+func dispatchRowSummary(entries []dispatchEntry) (countText, titles string) {
+	if len(entries) == 0 {
 		return "", ""
 	}
-	return fmt.Sprintf("%d 条线程", len(features)), dispatchRowTitles(features)
+	return fmt.Sprintf("%d 条线程", len(entries)), dispatchRowTitles(entries)
 }
 
-func batchHeaderMeta(features []projects.Feature, live map[string]rpc.Live) string {
-	if len(features) == 0 {
+func batchHeaderMeta(entries []dispatchEntry, live map[string]rpc.Live) string {
+	if len(entries) == 0 {
 		return ""
 	}
-	if len(features) == 1 {
-		f := features[0]
-		state, _ := describe(f, live)
-		t := featureMainThread(f, live)
-		done, total := todoCounts(live[t.ID].Todos)
+	if len(entries) == 1 {
+		e := entries[0]
+		v := live[e.thread.ID]
+		state, _ := threadCardDescribe(e.feature, e.thread, v)
+		done, total := todoCounts(v.Todos)
 		if total > 0 {
 			return fmt.Sprintf("%s · %d/%d 步", state, done, total)
 		}
 		return state
 	}
 	counts := map[string]int{}
-	for _, f := range features {
-		counts[markOf(f, live)]++
+	for _, e := range entries {
+		counts[threadCardMark(e.feature, e.thread, live[e.thread.ID])]++
 	}
 	order := []struct{ key, label string }{
 		{"needs", "需要你"},
@@ -128,7 +225,11 @@ type dotSpec struct {
 }
 
 type cardThreadView struct {
+	key        string
 	featureID  string
+	threadID   string
+	n          int
+	multi      bool
 	title      string
 	agent      string
 	model      string
@@ -143,7 +244,11 @@ type cardThreadView struct {
 }
 
 func (a cardThreadView) equal(b cardThreadView) bool {
-	return a.featureID == b.featureID &&
+	return a.key == b.key &&
+		a.featureID == b.featureID &&
+		a.threadID == b.threadID &&
+		a.n == b.n &&
+		a.multi == b.multi &&
 		a.title == b.title &&
 		a.agent == b.agent &&
 		a.model == b.model &&
@@ -157,18 +262,21 @@ func (a cardThreadView) equal(b cardThreadView) bool {
 		slices.Equal(a.todos, b.todos)
 }
 
-func buildCardThreadView(f projects.Feature, live map[string]rpc.Live) cardThreadView {
-	t := featureMainThread(f, live)
-	v := live[t.ID]
-	state, detail := describe(f, live)
+func buildCardThreadView(e dispatchEntry, live map[string]rpc.Live) cardThreadView {
+	v := live[e.thread.ID]
+	state, detail := threadCardDescribe(e.feature, e.thread, v)
 	done, total := todoCounts(v.Todos)
 	return cardThreadView{
-		featureID:  f.ID,
-		title:      f.Title,
-		agent:      t.Agent,
-		model:      t.Model,
-		effort:     t.Effort,
-		mark:       markOf(f, live),
+		key:        e.key(),
+		featureID:  e.feature.ID,
+		threadID:   e.thread.ID,
+		n:          e.thread.N,
+		multi:      e.multi,
+		title:      e.feature.Title,
+		agent:      e.thread.Agent,
+		model:      e.thread.Model,
+		effort:     e.thread.Effort,
+		mark:       threadCardMark(e.feature, e.thread, v),
 		part:       partOf(v),
 		state:      state,
 		detail:     detail,
@@ -182,24 +290,24 @@ func buildCardThreadView(f projects.Feature, live map[string]rpc.Live) cardThrea
 // Hovering, clicking, or using the keyboard opens its live summary card.
 func (w *window) dispatchLine(project string, r row) {
 	a := w.app
-	resolve := func(st projects.State) []projects.Feature {
+	resolve := func(st projects.State) []dispatchEntry {
 		p, ok := find(st, project)
 		if !ok {
 			return nil
 		}
-		return dispatchFeatures(p, r.item, r.thread, r.batch)
+		return dispatchThreads(p, r)
 	}
-	features := func() []projects.Feature { return resolve(a.state.Get()) }
-	peekIDs := func() []string {
-		fs := resolve(a.state.Peek())
-		ids := make([]string, len(fs))
-		for i, f := range fs {
-			ids[i] = f.ID
+	entries := func() []dispatchEntry { return resolve(a.state.Get()) }
+	peekKeys := func() []string {
+		list := resolve(a.state.Peek())
+		keys := make([]string, len(list))
+		for i, e := range list {
+			keys[i] = e.key()
 		}
-		return ids
+		return keys
 	}
 
-	ui.Show(func() bool { return len(features()) > 0 }, func() {
+	ui.Show(func() bool { return len(entries()) > 0 }, func() {
 		open := ui.NewSignal(false)
 		pinned := ui.NewSignal(false)
 
@@ -211,7 +319,7 @@ func (w *window) dispatchLine(project string, r row) {
 			cancelClose    func()
 		)
 		alive := true
-		btnsByID := map[string]ui.Element{}
+		btnsByKey := map[string]ui.Element{}
 
 		stopClose := func() {
 			if cancelClose != nil {
@@ -236,18 +344,18 @@ func (w *window) dispatchLine(project string, r row) {
 			pinned.Set(false)
 			open.Set(false)
 		}
-		focusByOffset := func(curID string, delta int) bool {
-			ids := peekIDs()
-			if len(ids) == 0 {
+		focusByOffset := func(curKey string, delta int) bool {
+			keys := peekKeys()
+			if len(keys) == 0 {
 				return false
 			}
-			idx := slices.Index(ids, curID)
+			idx := slices.Index(keys, curKey)
 			if idx < 0 {
 				idx = 0
 			} else {
-				idx = (idx + delta + len(ids)) % len(ids)
+				idx = (idx + delta + len(keys)) % len(keys)
 			}
-			if el, ok := btnsByID[ids[idx]]; ok {
+			if el, ok := btnsByKey[keys[idx]]; ok {
 				el.Focus()
 				return true
 			}
@@ -272,7 +380,7 @@ func (w *window) dispatchLine(project string, r row) {
 
 		type headKey struct{ count, titles string }
 		rowLabel := func() string {
-			c, titles := dispatchRowSummary(features())
+			c, titles := dispatchRowSummary(entries())
 			if c == "" {
 				return ""
 			}
@@ -354,9 +462,9 @@ func (w *window) dispatchLine(project string, r row) {
 				case ui.KeyDown:
 					stopClose()
 					if open.Peek() {
-						ids := peekIDs()
-						if len(ids) > 0 {
-							if el, ok := btnsByID[ids[0]]; ok {
+						keys := peekKeys()
+						if len(keys) > 0 {
+							if el, ok := btnsByKey[keys[0]]; ok {
 								el.Focus()
 								return true
 							}
@@ -375,13 +483,14 @@ func (w *window) dispatchLine(project string, r row) {
 				}
 				return false
 			})
+
 		dots := ui.NewMemoFunc(func() []dotSpec {
-			fs := features()
+			list := entries()
 			live := a.live.Get()
-			out := make([]dotSpec, len(fs))
-			for i, f := range fs {
-				t := featureMainThread(f, live)
-				out[i] = dotSpec{id: f.ID, mark: markOf(f, live), part: partOf(live[t.ID])}
+			out := make([]dotSpec, len(list))
+			for i, e := range list {
+				v := live[e.thread.ID]
+				out[i] = dotSpec{id: e.key(), mark: threadCardMark(e.feature, e.thread, v), part: partOf(v)}
 			}
 			return out
 		}, slices.Equal)
@@ -389,7 +498,7 @@ func (w *window) dispatchLine(project string, r row) {
 		anchor.Children(func() {
 			icon(icoDispatch, 14, colorFaint)
 			ui.DynamicOn(func() headKey {
-				c, titles := dispatchRowSummary(features())
+				c, titles := dispatchRowSummary(entries())
 				return headKey{c, titles}
 			}, func(h headKey) {
 				spans := []ui.Span{{Text: h.count, Style: s.Of(typeUIStrong, tabular)}}
@@ -458,11 +567,11 @@ func (w *window) dispatchLine(project string, r row) {
 				vbox(s.Width(s.Fill), s.Gap(sp6)).Children(func() {
 					hbox(s.Width(s.Fill), s.Padding(sp2, sp4, sp2, sp8), s.Gap(sp8)).Children(func() {
 						ui.Text(func() string {
-							c, _ := dispatchRowSummary(features())
+							c, _ := dispatchRowSummary(entries())
 							return c
 						}).Style(typeUIStrong, tabular, s.NoShrink(true), s.NoWrap(true))
 						ui.Text(func() string {
-							return batchHeaderMeta(features(), a.live.Get())
+							return batchHeaderMeta(entries(), a.live.Get())
 						}).Style(typeCaption, s.TextColor(colorSoft), tabular, flex, oneLine)
 						press("关闭汇总卡片", closeCard, hoverWash, s.Width(24), s.Height(24), s.Justify(s.Center), s.NoShrink(true)).
 							Tooltip("关闭").Children(func() {
@@ -471,32 +580,38 @@ func (w *window) dispatchLine(project string, r row) {
 					})
 					hline()
 
-					featureIDs := ui.NewMemoFunc(func() []string {
-						fs := features()
-						ids := make([]string, len(fs))
-						for i, f := range fs {
-							ids[i] = f.ID
+					entryKeys := ui.NewMemoFunc(func() []string {
+						list := entries()
+						keys := make([]string, len(list))
+						for i, e := range list {
+							keys[i] = e.key()
 						}
-						return ids
+						return keys
 					}, slices.Equal)
 
 					ui.ScrollView().Style(s.Width(s.Fill), s.Dynamic(func() s.Attr { return s.MaxHeight(cardScrollMaxH.Get()) })).Children(func() {
 						vbox(s.Width(s.Fill), s.Gap(sp2)).Children(func() {
-							ui.For(featureIDs, func(id string) string { return id }, func(fid string) {
+							ui.For(entryKeys, func(id string) string { return id }, func(ekey string) {
 								entry := ui.NewMemoFunc(func() cardThreadView {
-									p, _ := find(a.state.Get(), project)
-									f, ok := taskOf(p, fid)
-									if !ok {
-										return cardThreadView{}
+									for _, e := range entries() {
+										if e.key() == ekey {
+											return buildCardThreadView(e, a.live.Get())
+										}
 									}
-									return buildCardThreadView(f, a.live.Get())
+									return cardThreadView{}
 								}, cardThreadView.equal)
 
 								btn := press("", func() {
+									cur := entry.Peek()
 									closeCard()
-									w.openTask(fid)
+									if cur.featureID != "" {
+										w.openTaskThread(cur.featureID, cur.threadID)
+									}
 								}, hoverWash, s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Stretch), s.Padding(sp6, sp8), s.Gap(sp2)).
-									Label(func() string { return entry.Get().title }).
+									Label(func() string {
+										e := entry.Get()
+										return threadButtonLabel(e.title, e.n, e.agent, e.multi)
+									}).
 									OnFocus(func(in bool) {
 										focusPanel = in
 										if in {
@@ -508,9 +623,9 @@ func (w *window) dispatchLine(project string, r row) {
 									OnKey(func(k ui.KeyEvent) bool {
 										switch k.Key {
 										case ui.KeyDown:
-											return focusByOffset(fid, 1)
+											return focusByOffset(ekey, 1)
 										case ui.KeyUp:
-											return focusByOffset(fid, -1)
+											return focusByOffset(ekey, -1)
 										case ui.KeyEscape:
 											closeCard()
 											anchor.Focus()
@@ -519,8 +634,8 @@ func (w *window) dispatchLine(project string, r row) {
 										return false
 									})
 
-								btnsByID[fid] = btn
-								ui.OnCleanup(func() { delete(btnsByID, fid) })
+								btnsByKey[ekey] = btn
+								ui.OnCleanup(func() { delete(btnsByKey, ekey) })
 
 								btn.Children(func() {
 									ui.Dynamic(func() {
@@ -531,6 +646,9 @@ func (w *window) dispatchLine(project string, r row) {
 										hbox(s.Width(s.Fill), s.Gap(sp8)).Children(func() {
 											mark(e.mark, markSize, e.part)
 											ui.Text(e.title).Style(typeUIStrong, flex, oneLine).TooltipTruncated()
+											if e.multi && e.n > 0 {
+												ui.Text(fmt.Sprintf("#%d", e.n)).Style(typeMicro, tabular, s.TextColor(colorFaint), s.NoShrink(true), s.NoWrap(true))
+											}
 											if e.agent != "" {
 												w.threadIcon(projects.Thread{Agent: e.agent, Model: e.model, Effort: e.effort}, 13, colorSoft)
 											}
@@ -587,8 +705,8 @@ func (w *window) dispatchLine(project string, r row) {
 							return
 						}
 						wantFocusFirst = false
-						if ids := peekIDs(); len(ids) > 0 {
-							if el, ok := btnsByID[ids[0]]; ok {
+						if keys := peekKeys(); len(keys) > 0 {
+							if el, ok := btnsByKey[keys[0]]; ok {
 								el.Focus()
 							}
 						}
@@ -603,7 +721,11 @@ type workingItem struct {
 	featureID  string
 	threadID   string
 	n          int
+	multi      bool
 	title      string
+	agent      string
+	model      string
+	effort     string
 	step       string
 	part       float32
 	doneTodos  int
@@ -611,9 +733,10 @@ type workingItem struct {
 	createdAt  int64
 }
 
-// workingThreads returns all currently working worker subthreads in project p.
-// The home assistant, archived features, non-working threads, and the main lead
-// thread itself are excluded.
+// workingThreads returns every currently working worker subthread in project p,
+// including multiple concurrent working threads on the same feature. The home
+// assistant, archived features, non-working threads, and the main lead thread
+// itself are excluded.
 func workingThreads(p projects.Project, live map[string]rpc.Live) []workingItem {
 	if p.ID == "" || p.Home {
 		return nil
@@ -623,6 +746,7 @@ func workingThreads(p projects.Project, live map[string]rpc.Live) []workingItem 
 		if f.Archived {
 			continue
 		}
+		multi := len(f.Threads) > 1
 		for _, t := range f.Threads {
 			if t.ID == "" || t.ID == p.PrimaryID {
 				continue
@@ -636,28 +760,41 @@ func workingThreads(p projects.Project, live map[string]rpc.Live) []workingItem 
 				featureID:  f.ID,
 				threadID:   t.ID,
 				n:          t.N,
+				multi:      multi,
 				title:      f.Title,
+				agent:      t.Agent,
+				model:      t.Model,
+				effort:     t.Effort,
 				step:       v.Step,
 				part:       partOf(v),
 				doneTodos:  done,
 				totalTodos: total,
 				createdAt:  t.CreatedAt,
 			})
-			break
 		}
 	}
 	slices.SortStableFunc(out, func(a, b workingItem) int {
 		if c := cmp.Compare(a.createdAt, b.createdAt); c != 0 {
 			return c
 		}
-		return cmp.Compare(a.n, b.n)
+		if c := cmp.Compare(a.n, b.n); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.threadID, b.threadID)
 	})
 	return out
 }
 
 func workingItemTip(it workingItem) string {
 	var b strings.Builder
-	b.WriteString(it.title)
+	b.WriteString(threadButtonLabel(it.title, it.n, it.agent, it.multi))
+	if it.multi && it.agent != "" {
+		if name := agentNames[it.agent]; name != "" {
+			b.WriteString(" (")
+			b.WriteString(name)
+			b.WriteString(")")
+		}
+	}
 	if it.step != "" {
 		b.WriteString(" · ")
 		b.WriteString(it.step)
@@ -693,7 +830,7 @@ func (w *window) workingStrip(project string) {
 			limit := min(len(list), maxInline())
 			ids := make([]string, limit)
 			for i := range limit {
-				ids[i] = list[i].featureID
+				ids[i] = list[i].threadID
 			}
 			return ids
 		}, slices.Equal)
@@ -701,13 +838,13 @@ func (w *window) workingStrip(project string) {
 			list := items.Get()
 			ids := make([]string, len(list))
 			for i, it := range list {
-				ids[i] = it.featureID
+				ids[i] = it.threadID
 			}
 			return ids
 		}, slices.Equal)
-		lookup := func(fid string) workingItem {
+		lookup := func(tid string) workingItem {
 			for _, it := range items.Get() {
-				if it.featureID == fid {
+				if it.threadID == tid {
 					return it
 				}
 			}
@@ -739,12 +876,19 @@ func (w *window) workingStrip(project string) {
 					return fmt.Sprintf("%d 条运行中", n)
 				}).Style(typeCaption, s.TextColor(colorSoft), tabular, s.NoShrink(true), s.NoWrap(true))
 
-				ui.For(inlineIDs, func(id string) string { return id }, func(fid string) {
-					cur := ui.NewMemoFunc(func() workingItem { return lookup(fid) }, func(x, y workingItem) bool { return x == y })
-					press("", func() { w.openTask(fid) },
+				ui.For(inlineIDs, func(id string) string { return id }, func(tid string) {
+					cur := ui.NewMemoFunc(func() workingItem { return lookup(tid) }, func(x, y workingItem) bool { return x == y })
+					press("", func() {
+						if it := cur.Peek(); it.featureID != "" {
+							w.openTaskThread(it.featureID, it.threadID)
+						}
+					},
 						s.Background(colorWash), hoverWash, s.Radius(rad8), s.Height(24), s.Padding(0, sp8), s.Gap(sp6),
 						s.Grow(1), s.Basis(0), s.MinWidth(0),
-					).Label(func() string { return "活跃线程：" + cur.Get().title }).
+					).Label(func() string {
+						it := cur.Get()
+						return "活跃线程：" + threadButtonLabel(it.title, it.n, it.agent, it.multi)
+					}).
 						Tooltip(func() string { return workingItemTip(cur.Get()) }).
 						Children(func() {
 							type chipView struct {
@@ -758,7 +902,14 @@ func (w *window) workingStrip(project string) {
 								if it.featureID == "" {
 									return
 								}
-								spans := []ui.Span{{Text: it.title, Style: s.Of(typeCaption, s.FontWeight(s.Medium), s.TextColor(colorInk))}}
+								if it.multi && it.agent != "" {
+									w.agentIcon(it.agent, 12, colorSoft)
+								}
+								titleText := it.title
+								if it.multi && it.n > 0 {
+									titleText = fmt.Sprintf("%s #%d", it.title, it.n)
+								}
+								spans := []ui.Span{{Text: titleText, Style: s.Of(typeCaption, s.FontWeight(s.Medium), s.TextColor(colorInk))}}
 								switch {
 								case it.step != "":
 									spans = append(spans, ui.Span{Text: " · " + it.step, Style: s.Of(typeCaption, s.TextColor(colorSoft))})
@@ -785,7 +936,7 @@ func (w *window) workingStrip(project string) {
 						list := workingThreads(p, a.live.Peek())
 						ids := make([]string, len(list))
 						for i, it := range list {
-							ids[i] = it.featureID
+							ids[i] = it.threadID
 						}
 						return ids
 					}
@@ -866,19 +1017,25 @@ func (w *window) workingStrip(project string) {
 							hline()
 							ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(runningPopMaxH)).Children(func() {
 								vbox(s.Width(s.Fill), s.Gap(sp2)).Children(func() {
-									ui.For(allIDs, func(id string) string { return id }, func(fid string) {
-										cur := ui.NewMemoFunc(func() workingItem { return lookup(fid) }, func(x, y workingItem) bool { return x == y })
+									ui.For(allIDs, func(id string) string { return id }, func(tid string) {
+										cur := ui.NewMemoFunc(func() workingItem { return lookup(tid) }, func(x, y workingItem) bool { return x == y })
 										btn := press("", func() {
+											it := cur.Peek()
 											overflowOpen.Set(false)
-											w.openTask(fid)
+											if it.featureID != "" {
+												w.openTaskThread(it.featureID, it.threadID)
+											}
 										}, hoverWash, s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Stretch), s.Padding(sp6, sp8), s.Gap(sp2)).
-											Label(func() string { return cur.Get().title }).
+											Label(func() string {
+												it := cur.Get()
+												return threadButtonLabel(it.title, it.n, it.agent, it.multi)
+											}).
 											OnKey(func(k ui.KeyEvent) bool {
 												switch k.Key {
 												case ui.KeyDown:
-													return focusOverflowOffset(fid, 1)
+													return focusOverflowOffset(tid, 1)
 												case ui.KeyUp:
-													return focusOverflowOffset(fid, -1)
+													return focusOverflowOffset(tid, -1)
 												case ui.KeyEscape:
 													overflowOpen.Set(false)
 													moreBtn.Focus()
@@ -886,8 +1043,8 @@ func (w *window) workingStrip(project string) {
 												}
 												return false
 											})
-										overflowBtns[fid] = btn
-										ui.OnCleanup(func() { delete(overflowBtns, fid) })
+										overflowBtns[tid] = btn
+										ui.OnCleanup(func() { delete(overflowBtns, tid) })
 
 										btn.Children(func() {
 											ui.DynamicOn(cur.Get, func(it workingItem) {
@@ -897,6 +1054,12 @@ func (w *window) workingStrip(project string) {
 												hbox(s.Width(s.Fill), s.Gap(sp8)).Children(func() {
 													mark("doing", 13, it.part)
 													ui.Text(it.title).Style(typeUIStrong, flex, oneLine).TooltipTruncated()
+													if it.multi && it.n > 0 {
+														ui.Text(fmt.Sprintf("#%d", it.n)).Style(typeMicro, tabular, s.TextColor(colorFaint), s.NoShrink(true), s.NoWrap(true))
+													}
+													if it.agent != "" {
+														w.threadIcon(projects.Thread{Agent: it.agent, Model: it.model, Effort: it.effort}, 13, colorSoft)
+													}
 													if it.totalTodos > 0 {
 														ui.Text(fmt.Sprintf("%d/%d 步", it.doneTodos, it.totalTodos)).Style(typeMicro, tabular, s.TextColor(colorSoft), s.NoShrink(true), s.NoWrap(true))
 													}

@@ -527,3 +527,302 @@ func TestProgressResponsiveAndDarkMode(t *testing.T) {
 	}
 	saveShot(t, ttDark, "progress-wide-card-dark")
 }
+
+func TestSameFeatureMultiWorkingThreadsCrossBatchAndTargetSelection(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UnixMilli()
+	st := projects.State{
+		Active: "p",
+		Projects: []projects.Project{{
+			ID: "p", Name: "商店", Root: "/work/shop", PrimaryID: "lead",
+			ProjectThreads: []projects.Thread{{ID: "lead", Agent: "claude"}},
+			Leads:          []projects.Lead{{Thread: "lead", At: now - 30*60*1000}},
+			Features: []projects.Feature{{
+				ID: "fDual", Title: "支付网关限流", Status: "doing", UpdatedAt: now - 2*60*1000,
+				Threads: []projects.Thread{
+					// Legacy empty-batch thread on the same feature.
+					{ID: "tOld", N: 1, Agent: "pi", Parent: "lead", Batch: "", CreatedAt: now - 25*60*1000},
+					// Another batch with needs_you on the same feature: must NOT leak into bDual.
+					{ID: "tNeed", N: 2, Agent: "agy", Parent: "lead", Batch: "bNeed", CreatedAt: now - 18*60*1000},
+					// Same batch bDual with TWO concurrent working threads (Codex + Pi) on the SAME feature.
+					{ID: "tCodex", N: 3, Agent: "codex", Model: "gpt-5", Parent: "lead", Batch: "bDual", CreatedAt: now - 10*60*1000},
+					{ID: "tPi", N: 4, Agent: "pi", Parent: "lead", Batch: "bDual", CreatedAt: now - 9*60*1000},
+				},
+			}},
+		}},
+	}
+	live := map[string]rpc.Live{
+		"lead": {Thread: "lead", State: "idle", Size: 3},
+		"tOld": {
+			Thread: "tOld", State: "done", Reply: "旧版限流调研已完成。",
+			Todos: []harness.Todo{{Text: "核对历史流量日志", State: "done"}},
+		},
+		"tNeed": {
+			Thread: "tNeed", State: "needs_you",
+			Ask: &harness.Ask{
+				ID:       "qNeed",
+				Question: "灰度开关是否默认开启？",
+				Options:  []harness.Option{{Label: "默认关闭", Recommended: true}, {Label: "默认开启"}},
+			},
+			Todos: []harness.Todo{{Text: "等待确认灰度策略", State: "working"}},
+		},
+		"tCodex": {
+			Thread: "tCodex", State: "working", Step: "实现令牌桶核心算法",
+			Todos: []harness.Todo{
+				{Text: "定义限流配置结构", State: "done"},
+				{Text: "编写滑动令牌桶实现", State: "working"},
+				{Text: "补充单测覆盖", State: "pending"},
+			},
+		},
+		"tPi": {
+			Thread: "tPi", State: "working", Step: "压测并发锁竞争",
+			Todos: []harness.Todo{
+				{Text: "搭建压测夹具", State: "done"},
+				{Text: "采集高并发延迟分位", State: "done"},
+				{Text: "分析锁争用火焰图", State: "working"},
+				{Text: "输出优化建议", State: "pending"},
+			},
+		},
+	}
+	s := newFakeServer(t, st, live)
+	s.messages["lead"] = []harness.Message{
+		{ID: "m1", Role: "user", Text: "给支付网关限流拆出多条线程并行推进", At: now - 26*60*1000},
+		{ID: "m2", Role: "assistant", Text: "先沿用旧调研，再确认灰度策略。", At: now - 20*60*1000},
+		{ID: "m3", Role: "assistant", Text: "同一任务已同时派出 Codex 和 Pi 两条线程并行推进。", At: now - 8*60*1000},
+	}
+	s.tasks["fDual"] = &rpc.Task{Summary: "支付网关限流改造任务。"}
+
+	tt := openTestUI(t, s, 1360, 860)
+	const dualRow = "2 条线程 · 支付网关限流"
+	waitText(t, tt, dualRow)
+	// Running strip must count BOTH concurrent working threads on the same feature (2, not 1).
+	waitText(t, tt, "2 条运行中")
+	waitText(t, tt, "活跃线程：支付网关限流 #3")
+	waitText(t, tt, "活跃线程：支付网关限流 #4")
+	waitText(t, tt, "实现令牌桶核心算法")
+	waitText(t, tt, "压测并发锁竞争")
+
+	// Open bDual card: must show 2 independent threads with distinct steps/todos and NO needs_you leak from bNeed.
+	mustClick(t, tt, dualRow)
+	waitText(t, tt, "线程汇总卡片")
+	waitText(t, tt, "2 进行中")
+	waitText(t, tt, "1/3 步")
+	waitText(t, tt, "2/4 步")
+	waitText(t, tt, "编写滑动令牌桶实现")
+	waitText(t, tt, "分析锁争用火焰图")
+	if tt.HasText("灰度开关是否默认开启？") && countSubstring(tt.Texts(), "灰度开关是否默认开启？") > 1 {
+		t.Fatalf("bNeed question leaked into bDual card: %q", tt.Texts())
+	}
+	cardBox, ok := tt.Find("线程汇总卡片")
+	if !ok {
+		t.Fatal("missing 线程汇总卡片")
+	}
+	assertInBounds(t, "same-feature dual card", cardBox, 1360, 860)
+	assertNoFooterOverlap(t, tt, "same-feature dual card", cardBox)
+	saveShot(t, tt, "progress-same-feature-dual-card")
+
+	// Click Pi thread (#4) in the card: opens task page focused specifically on Pi (2/4 steps, not tNeed/Codex).
+	mustClick(t, tt, "支付网关限流 #4")
+	waitGone(t, tt, "线程汇总卡片")
+	waitText(t, tt, "正在做 · 压测并发锁竞争")
+	waitText(t, tt, "2 / 4")
+	waitText(t, tt, "分析锁争用火焰图")
+
+	// Click Codex thread (#3) directly from the composer running strip: switches task page focus to Codex (1/3 steps).
+	mustClick(t, tt, "活跃线程：支付网关限流 #3")
+	waitText(t, tt, "正在做 · 实现令牌桶核心算法")
+	waitText(t, tt, "1 / 3")
+	waitText(t, tt, "编写滑动令牌桶实现")
+
+	// Verify legacy empty-batch row resolves ONLY to tOld (independent, not mixed with bDual/bNeed).
+	// Click the first "1 条线程 · 支付网关限流" row (tOld, created earliest).
+	oldRowBox, ok := tt.Find("1 条线程 · 支付网关限流")
+	if !ok {
+		t.Fatal("missing legacy 1 条线程 · 支付网关限流 row")
+	}
+	tt.ClickAt(oldRowBox.Center())
+	waitText(t, tt, "线程汇总卡片")
+	waitText(t, tt, "旧版限流调研已完成。")
+	waitText(t, tt, "核对历史流量日志")
+	if tt.HasText("1/3 步") || tt.HasText("2/4 步") {
+		t.Fatalf("legacy empty-batch card leaked sibling batch steps: %q", tt.Texts())
+	}
+	mustClick(t, tt, "关闭汇总卡片")
+	waitGone(t, tt, "线程汇总卡片")
+}
+
+func TestSameFeatureFiveWorkingThreadsOverflowAndKeyboard(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UnixMilli()
+	// 4 features, where f1 has 2 concurrent working threads (Codex + Pi) -> 5 working threads total!
+	st := projects.State{
+		Active: "p",
+		Projects: []projects.Project{{
+			ID: "p", Name: "商店", Root: "/work/shop", PrimaryID: "lead",
+			ProjectThreads: []projects.Thread{{ID: "lead", Agent: "claude"}},
+			Leads:          []projects.Lead{{Thread: "lead", At: now - 20*60*1000}},
+			Features: []projects.Feature{
+				{
+					ID: "f1", Title: "订单核心限流", Status: "doing", UpdatedAt: now - 5*60*1000,
+					Threads: []projects.Thread{
+						{ID: "t1c", N: 1, Agent: "codex", Parent: "lead", Batch: "b5", CreatedAt: now - 10*60*1000},
+						{ID: "t1p", N: 2, Agent: "pi", Parent: "lead", Batch: "b5", CreatedAt: now - 9*60*1000},
+					},
+				},
+				{
+					ID: "f2", Title: "重构库存扣减", Status: "doing", UpdatedAt: now - 4*60*1000,
+					Threads: []projects.Thread{{ID: "t2", N: 3, Agent: "claude", Parent: "lead", Batch: "b5", CreatedAt: now - 8*60*1000}},
+				},
+				{
+					ID: "f3", Title: "补齐异步对账", Status: "doing", UpdatedAt: now - 3*60*1000,
+					Threads: []projects.Thread{{ID: "t3", N: 4, Agent: "agy", Parent: "lead", Batch: "b5", CreatedAt: now - 7*60*1000}},
+				},
+				{
+					ID: "f4", Title: "升级链路追踪", Status: "doing", UpdatedAt: now - 2*60*1000,
+					Threads: []projects.Thread{{ID: "t4", N: 5, Agent: "pi", Parent: "lead", Batch: "b5", CreatedAt: now - 6*60*1000}},
+				},
+			},
+		}},
+	}
+	live := map[string]rpc.Live{
+		"lead": {Thread: "lead", State: "idle", Size: 1},
+		"t1c":  {Thread: "t1c", State: "working", Step: "实现令牌桶中间件", Todos: []harness.Todo{{Text: "写限流", State: "working"}, {Text: "跑单测", State: "pending"}}},
+		"t1p":  {Thread: "t1p", State: "working", Step: "跑并发压测基准", Todos: []harness.Todo{{Text: "建压测", State: "done"}, {Text: "跑基准", State: "working"}, {Text: "出报告", State: "pending"}}},
+		"t2":   {Thread: "t2", State: "working", Step: "拆分乐观锁重试"},
+		"t3":   {Thread: "t3", State: "working", Step: "校验对账分片"},
+		"t4":   {Thread: "t4", State: "working", Step: "注入 TraceID 上下文"},
+	}
+	s := newFakeServer(t, st, live)
+	s.messages["lead"] = []harness.Message{{ID: "m1", Role: "assistant", Text: "5 条并行线程已全部派出。", At: now - 5*60*1000}}
+	s.tasks["f1"] = &rpc.Task{Summary: "订单核心限流详情。"}
+
+	tt := openTestUI(t, s, 1360, 860)
+	// Batch row and running strip must both report 5 threads, NOT 4.
+	waitText(t, tt, "5 条线程 · 订单核心限流")
+	waitText(t, tt, "5 条运行中")
+	waitText(t, tt, "还有 3 条运行中线程")
+
+	// Open overflow popover: must show "5 条运行中线程" with both t1c (#1) and t1p (#2) listed separately.
+	mustClick(t, tt, "还有 3 条运行中线程")
+	waitText(t, tt, "全部运行中线程")
+	waitText(t, tt, "5 条运行中线程")
+	waitText(t, tt, "实现令牌桶中间件")
+	waitText(t, tt, "跑并发压测基准")
+	waitText(t, tt, "注入 TraceID 上下文")
+	popBox, ok := tt.Find("全部运行中线程")
+	if !ok {
+		t.Fatal("missing 全部运行中线程 popover")
+	}
+	assertInBounds(t, "5-thread overflow popover", popBox, 1360, 860)
+	saveShot(t, tt, "progress-same-feature-overflow-5")
+
+	// Keyboard ArrowDown moves from 订单核心限流 #1 to 订单核心限流 #2, then Enter jumps straight to Pi thread (#2).
+	waitCond(t, tt, "first overflow item focused", func() bool { return tt.Focused("订单核心限流 #1") })
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if !tt.Focused("订单核心限流 #2") {
+		t.Fatalf("ArrowDown did not move focus to 订单核心限流 #2")
+	}
+	tt.Key(0, ui.KeyEnter)
+	waitGone(t, tt, "全部运行中线程")
+	waitText(t, tt, "正在做 · 跑并发压测基准")
+	waitText(t, tt, "1 / 3")
+}
+
+func TestFirstWordsWorkingStripAndHidingRules(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UnixMilli()
+	// Project "p" has NO PrimaryID yet (stays on firstWords), but already has a manual task
+	// with TWO concurrent working subthreads (Codex + Pi).
+	// Project "pIdle" has NO PrimaryID and NO working subthreads.
+	// Project "home" is the assistant (Home: true) with NO PrimaryID.
+	st := projects.State{
+		Active: "p",
+		Projects: []projects.Project{
+			{
+				ID: "home", Name: "SuperIU 助手", Home: true,
+			},
+			{
+				ID: "p", Name: "商店", Root: "/work/shop",
+				Features: []projects.Feature{
+					{
+						ID: "fManual", Title: "手动启动支付重构", Status: "doing", UpdatedAt: now - 2*60*1000,
+						Threads: []projects.Thread{
+							{ID: "tmCodex", N: 1, Agent: "codex", CreatedAt: now - 5*60*1000},
+							{ID: "tmPi", N: 2, Agent: "pi", CreatedAt: now - 4*60*1000},
+						},
+					},
+				},
+			},
+			{
+				ID: "pIdle", Name: "官网", Root: "/work/site",
+				Features: []projects.Feature{
+					{
+						ID: "fDone", Title: "已完成任务", Status: "done", UpdatedAt: now - 10*60*1000,
+						Threads: []projects.Thread{{ID: "tDone", N: 1, Agent: "pi", CreatedAt: now - 10*60*1000}},
+					},
+				},
+			},
+		},
+	}
+	live := map[string]rpc.Live{
+		"tmCodex": {
+			Thread: "tmCodex", State: "working", Step: "重构回调验签逻辑",
+			Todos: []harness.Todo{{Text: "拆验签函数", State: "done"}, {Text: "补边界单测", State: "working"}},
+		},
+		"tmPi": {
+			Thread: "tmPi", State: "working", Step: "核对商户证书轮换",
+			Todos: []harness.Todo{{Text: "读证书加载路径", State: "working"}, {Text: "验证热更新", State: "pending"}, {Text: "写说明", State: "pending"}},
+		},
+		"tDone": {Thread: "tDone", State: "done", Reply: "做完了。"},
+	}
+	s := newFakeServer(t, st, live)
+	s.tasks["fManual"] = &rpc.Task{Summary: "未开主对话前手动启动的支付重构任务。"}
+
+	tt := openTestUI(t, s, 1360, 860)
+	// First load selects Home assistant (Home: true, no PrimaryID): MUST NOT show working strip.
+	waitText(t, tt, "有什么要做的，直接说")
+	if _, ok := tt.Find("活跃线程"); ok {
+		t.Fatalf("home firstWords must not show running strip; texts=%q", tt.Texts())
+	}
+
+	// Switch to pIdle (non-Home firstWords with no working subthreads, while p has 2): MUST NOT show.
+	mustClick(t, tt, "官网")
+	waitText(t, tt, "说目标，主对话来拆")
+	if _, ok := tt.Find("活跃线程"); ok {
+		t.Fatalf("pIdle firstWords must not show running strip from another project; texts=%q", tt.Texts())
+	}
+
+	// Switch to p (non-Home firstWords with 2 manual working subthreads): MUST show running strip above composer.
+	mustClick(t, tt, "商店")
+	waitText(t, tt, "说目标，主对话来拆")
+	waitText(t, tt, "2 条运行中")
+	waitText(t, tt, "活跃线程：手动启动支付重构 #1")
+	waitText(t, tt, "活跃线程：手动启动支付重构 #2")
+	stripBox, ok := tt.Find("活跃线程")
+	if !ok || stripBox.H > 38 {
+		t.Fatalf("firstWords running strip bad bounds: %+v ok=%v", stripBox, ok)
+	}
+	assertInBounds(t, "firstWords running strip", stripBox, 1360, 860)
+	if compBox, ok := tt.Find("消息输入区"); ok && stripBox.Y+stripBox.H > compBox.Y+2 {
+		t.Errorf("firstWords running strip overlaps composer: strip=%+v composer=%+v", stripBox, compBox)
+	}
+	saveShot(t, tt, "progress-firstwords-working")
+
+	// Click Pi thread (#2) on firstWords running strip -> opens task page targeting Pi (#2).
+	mustClick(t, tt, "活跃线程：手动启动支付重构 #2")
+	waitText(t, tt, "正在做 · 核对商户证书轮换")
+	waitText(t, tt, "0 / 3")
+
+	// Click Codex thread (#1) -> switches task page to Codex (#1).
+	mustClick(t, tt, "活跃线程：手动启动支付重构 #1")
+	waitText(t, tt, "正在做 · 重构回调验签逻辑")
+	waitText(t, tt, "1 / 2")
+
+	// Finish both working threads -> firstWords running strip disappears cleanly.
+	s.push(func() {
+		s.live["tmCodex"] = rpc.Live{Thread: "tmCodex", State: "done", Reply: "完成"}
+		s.live["tmPi"] = rpc.Live{Thread: "tmPi", State: "done", Reply: "完成"}
+	})
+	waitCond(t, tt, "firstWords running strip gone", func() bool {
+		_, ok := tt.Find("活跃线程")
+		return !ok
+	})
+}

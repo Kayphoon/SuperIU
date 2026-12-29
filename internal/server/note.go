@@ -37,7 +37,8 @@ func (s *Server) note(q rpc.Request) rpc.Response {
 			return errors.New(denied.Error)
 		}
 		var progress projects.Progress
-		if t.Progress != nil && (sending == "" || sending == t.Turn) {
+		followUp := sending == "" && followUpReady(t)
+		if !followUp && t.Progress != nil && (sending == "" || sending == t.Turn) {
 			progress = *t.Progress
 		}
 		if n := q.Note; n.Line != nil {
@@ -57,7 +58,9 @@ func (s *Server) note(q rpc.Request) rpc.Response {
 			progress.Done = *done
 		}
 		return p.ChangeThread(t.ID, func(t *projects.Thread) {
-			if sending != "" {
+			if followUp {
+				beginFollowUp(t)
+			} else if sending != "" {
 				t.Turn = sending
 			}
 			t.Progress = &progress

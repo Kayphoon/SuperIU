@@ -194,49 +194,65 @@ func marks(st projects.State, p projects.Project, from, to int64) []row {
 		}
 	}
 	type batchKey struct{ parent, batch string }
+	type batchEntry struct {
+		thread projects.Thread
+	}
 	type batchGroup struct {
 		key      batchKey
-		features []projects.Feature
+		entries  []batchEntry
 		latestAt int64
 	}
 	var batches []*batchGroup
 	batchIdx := map[batchKey]int{}
 	for _, f := range p.Features {
-		if len(f.Threads) == 0 || f.Threads[0].Parent == "" || !in(f.Threads[0].CreatedAt) {
-			continue
-		}
-		first := f.Threads[0]
-		if first.Batch == "" {
-			out = append(out, row{
-				key:    "task:" + f.ID,
-				kind:   "task",
-				item:   f.ID,
-				thread: first.Parent,
-				items:  []string{f.ID},
-				at:     first.CreatedAt,
-			})
-			continue
-		}
-		bk := batchKey{parent: first.Parent, batch: first.Batch}
-		idx, ok := batchIdx[bk]
-		if !ok {
-			idx = len(batches)
-			batchIdx[bk] = idx
-			batches = append(batches, &batchGroup{key: bk, latestAt: first.CreatedAt})
-		}
-		g := batches[idx]
-		g.features = append(g.features, f)
-		if first.CreatedAt > g.latestAt {
-			g.latestAt = first.CreatedAt
+		emptySeen := 0
+		for _, t := range f.Threads {
+			if t.ID == "" || t.Parent == "" || !in(t.CreatedAt) {
+				continue
+			}
+			if t.Batch == "" {
+				key := "task:" + f.ID
+				if emptySeen > 0 {
+					key = "task:" + f.ID + ":" + t.ID
+				}
+				emptySeen++
+				out = append(out, row{
+					key:    key,
+					kind:   "task",
+					item:   f.ID,
+					thread: t.Parent,
+					items:  []string{t.ID},
+					at:     t.CreatedAt,
+				})
+				continue
+			}
+			bk := batchKey{parent: t.Parent, batch: t.Batch}
+			idx, ok := batchIdx[bk]
+			if !ok {
+				idx = len(batches)
+				batchIdx[bk] = idx
+				batches = append(batches, &batchGroup{key: bk, latestAt: t.CreatedAt})
+			}
+			g := batches[idx]
+			g.entries = append(g.entries, batchEntry{thread: t})
+			if t.CreatedAt > g.latestAt {
+				g.latestAt = t.CreatedAt
+			}
 		}
 	}
 	for _, g := range batches {
-		slices.SortStableFunc(g.features, func(a, b projects.Feature) int {
-			return cmp.Compare(a.Threads[0].CreatedAt, b.Threads[0].CreatedAt)
+		slices.SortStableFunc(g.entries, func(a, b batchEntry) int {
+			if c := cmp.Compare(a.thread.CreatedAt, b.thread.CreatedAt); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.thread.N, b.thread.N); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.thread.ID, b.thread.ID)
 		})
-		ids := make([]string, len(g.features))
-		for i, f := range g.features {
-			ids[i] = f.ID
+		ids := make([]string, len(g.entries))
+		for i, e := range g.entries {
+			ids[i] = e.thread.ID
 		}
 		out = append(out, row{
 			key:    "batch:" + g.key.parent + ":" + g.key.batch,

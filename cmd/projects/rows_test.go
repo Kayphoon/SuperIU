@@ -489,14 +489,22 @@ func TestWithTimeLabels(t *testing.T) {
 func TestMarksBatchGrouping(t *testing.T) {
 	p := projects.Project{
 		Features: []projects.Feature{
-			{ID: "fLegacy1", Title: "旧记录甲", Threads: []projects.Thread{{ID: "tl1", Parent: "lead1", Batch: "", CreatedAt: 10}}},
-			{ID: "fLegacy2", Title: "旧记录乙", Threads: []projects.Thread{{ID: "tl2", Parent: "lead1", Batch: "", CreatedAt: 15}}},
-			{ID: "fB1a", Title: "批次甲一", Threads: []projects.Thread{{ID: "tb1", Parent: "lead1", Batch: "turn-1", CreatedAt: 30}}},
-			{ID: "fB1b", Title: "批次甲二", Threads: []projects.Thread{{ID: "tb2", Parent: "lead1", Batch: "turn-1", CreatedAt: 25}}},
-			{ID: "fB1c", Title: "批次甲三", Threads: []projects.Thread{{ID: "tb3", Parent: "lead1", Batch: "turn-1", CreatedAt: 40}}},
-			{ID: "fOtherParent", Title: "另一主对话同批次名", Threads: []projects.Thread{{ID: "to1", Parent: "lead2", Batch: "turn-1", CreatedAt: 35}}},
-			{ID: "fB2", Title: "批次乙", Threads: []projects.Thread{{ID: "tb4", Parent: "lead1", Batch: "turn-2", CreatedAt: 60}}},
-			{ID: "fManual", Title: "手动任务", Threads: []projects.Thread{{ID: "tm1", Parent: "", Batch: "turn-1", CreatedAt: 20}}},
+			{ID: "fLegacy1", Title: "旧记录甲", Threads: []projects.Thread{
+				{ID: "tl1", N: 1, Agent: "pi", Parent: "lead1", Batch: "", CreatedAt: 10},
+				{ID: "tl1b", N: 2, Agent: "codex", Parent: "lead1", Batch: "", CreatedAt: 12},
+			}},
+			{ID: "fLegacy2", Title: "旧记录乙", Threads: []projects.Thread{{ID: "tl2", N: 3, Agent: "pi", Parent: "lead1", Batch: "", CreatedAt: 15}}},
+			{ID: "fB1a", Title: "批次甲一", Threads: []projects.Thread{
+				{ID: "tb1", N: 4, Agent: "codex", Parent: "lead1", Batch: "turn-1", CreatedAt: 30},
+				// Second thread on the SAME feature in the SAME batch (Pi + Codex).
+				{ID: "tb1pi", N: 5, Agent: "pi", Parent: "lead1", Batch: "turn-1", CreatedAt: 32},
+				// Third thread on the SAME feature in a DIFFERENT batch: must NOT mix into turn-1.
+				{ID: "tb1later", N: 8, Agent: "agy", Parent: "lead1", Batch: "turn-2", CreatedAt: 58},
+			}},
+			{ID: "fB1b", Title: "批次甲二", Threads: []projects.Thread{{ID: "tb2", N: 6, Agent: "claude", Parent: "lead1", Batch: "turn-1", CreatedAt: 25}}},
+			{ID: "fOtherParent", Title: "另一主对话同批次名", Threads: []projects.Thread{{ID: "to1", N: 7, Agent: "pi", Parent: "lead2", Batch: "turn-1", CreatedAt: 35}}},
+			{ID: "fB2", Title: "批次乙", Threads: []projects.Thread{{ID: "tb4", N: 9, Agent: "codex", Parent: "lead1", Batch: "turn-2", CreatedAt: 60}}},
+			{ID: "fManual", Title: "手动任务", Threads: []projects.Thread{{ID: "tm1", N: 10, Agent: "pi", Parent: "", Batch: "turn-1", CreatedAt: 20}}},
 		},
 	}
 	got := marks(projects.State{}, p, 0, 0)
@@ -507,11 +515,12 @@ func TestMarksBatchGrouping(t *testing.T) {
 		at    int64
 	}
 	want := []wantRow{
-		{key: "task:fLegacy1", batch: "", items: []string{"fLegacy1"}, at: 10},
-		{key: "task:fLegacy2", batch: "", items: []string{"fLegacy2"}, at: 15},
-		{key: "batch:lead2:turn-1", batch: "turn-1", items: []string{"fOtherParent"}, at: 35},
-		{key: "batch:lead1:turn-1", batch: "turn-1", items: []string{"fB1b", "fB1a", "fB1c"}, at: 40},
-		{key: "batch:lead1:turn-2", batch: "turn-2", items: []string{"fB2"}, at: 60},
+		{key: "task:fLegacy1", batch: "", items: []string{"tl1"}, at: 10},
+		{key: "task:fLegacy1:tl1b", batch: "", items: []string{"tl1b"}, at: 12},
+		{key: "task:fLegacy2", batch: "", items: []string{"tl2"}, at: 15},
+		{key: "batch:lead1:turn-1", batch: "turn-1", items: []string{"tb2", "tb1", "tb1pi"}, at: 32},
+		{key: "batch:lead2:turn-1", batch: "turn-1", items: []string{"to1"}, at: 35},
+		{key: "batch:lead1:turn-2", batch: "turn-2", items: []string{"tb1later", "tb4"}, at: 60},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("marks = %+v, want %d rows", got, len(want))
@@ -522,14 +531,32 @@ func TestMarksBatchGrouping(t *testing.T) {
 		}
 	}
 
-	// Verify dispatchRowSummary for 1, 2, and 3+ threads.
-	if c, titles := dispatchRowSummary(p.Features[:1]); c != "1 条线程" || titles != "旧记录甲" {
+	// Verify dispatchThreads isolates each batch without cross-batch mixing.
+	turn1 := dispatchThreads(p, got[3])
+	if len(turn1) != 3 || turn1[0].thread.ID != "tb2" || turn1[1].thread.ID != "tb1" || turn1[2].thread.ID != "tb1pi" {
+		t.Fatalf("turn-1 threads = %+v", turn1)
+	}
+	turn2 := dispatchThreads(p, got[5])
+	if len(turn2) != 2 || turn2[0].thread.ID != "tb1later" || turn2[1].thread.ID != "tb4" {
+		t.Fatalf("turn-2 threads = %+v", turn2)
+	}
+	legacyA := dispatchThreads(p, got[0])
+	legacyB := dispatchThreads(p, got[1])
+	if len(legacyA) != 1 || legacyA[0].thread.ID != "tl1" || len(legacyB) != 1 || legacyB[0].thread.ID != "tl1b" {
+		t.Fatalf("legacy empty-batch threads = %+v / %+v", legacyA, legacyB)
+	}
+
+	// Verify dispatchRowSummary for 1, 2 (distinct vs same feature), and 3+ threads.
+	if c, titles := dispatchRowSummary(legacyA); c != "1 条线程" || titles != "旧记录甲" {
 		t.Errorf("1-thread summary = (%q, %q)", c, titles)
 	}
-	if c, titles := dispatchRowSummary(p.Features[:2]); c != "2 条线程" || titles != "旧记录甲、旧记录乙" {
-		t.Errorf("2-thread summary = (%q, %q)", c, titles)
+	if c, titles := dispatchRowSummary(turn2); c != "2 条线程" || titles != "批次甲一、批次乙" {
+		t.Errorf("2-feature summary = (%q, %q)", c, titles)
 	}
-	if c, titles := dispatchRowSummary(p.Features[2:5]); c != "3 条线程" || titles != "批次甲一" {
+	if c, titles := dispatchRowSummary(turn1[1:3]); c != "2 条线程" || titles != "批次甲一" {
+		t.Errorf("same-feature 2-thread summary = (%q, %q)", c, titles)
+	}
+	if c, titles := dispatchRowSummary(turn1); c != "3 条线程" || titles != "批次甲二" {
 		t.Errorf("3-thread summary = (%q, %q)", c, titles)
 	}
 }
@@ -539,28 +566,35 @@ func TestWorkingThreadsFiltering(t *testing.T) {
 		ID:        "p",
 		PrimaryID: "lead",
 		Features: []projects.Feature{
-			{ID: "f1", Title: "进行中甲", Status: "doing", Threads: []projects.Thread{{ID: "t1", N: 1, CreatedAt: 20}}},
-			{ID: "f2", Title: "需要你乙", Status: "doing", Threads: []projects.Thread{{ID: "t2", N: 2, CreatedAt: 10}}},
-			{ID: "f3", Title: "已归档丙", Status: "doing", Archived: true, Threads: []projects.Thread{{ID: "t3", N: 3, CreatedAt: 5}}},
-			{ID: "f4", Title: "进行中丁", Status: "doing", Threads: []projects.Thread{{ID: "t4", N: 4, CreatedAt: 15}}},
-			{ID: "f5", Title: "已完成戊", Status: "done", Threads: []projects.Thread{{ID: "t5", N: 5, CreatedAt: 25}}},
+			{ID: "f1", Title: "进行中甲", Status: "doing", Threads: []projects.Thread{
+				{ID: "t1a", N: 1, Agent: "codex", CreatedAt: 20},
+				{ID: "t1b", N: 2, Agent: "pi", CreatedAt: 22},
+			}},
+			{ID: "f2", Title: "需要你乙", Status: "doing", Threads: []projects.Thread{{ID: "t2", N: 3, CreatedAt: 10}}},
+			{ID: "f3", Title: "已归档丙", Status: "doing", Archived: true, Threads: []projects.Thread{{ID: "t3", N: 4, CreatedAt: 5}}},
+			{ID: "f4", Title: "进行中丁", Status: "doing", Threads: []projects.Thread{{ID: "t4", N: 5, CreatedAt: 15}}},
+			{ID: "f5", Title: "已完成戊", Status: "done", Threads: []projects.Thread{{ID: "t5", N: 6, CreatedAt: 25}}},
 			{ID: "fLead", Title: "主对话自身", Status: "doing", Threads: []projects.Thread{{ID: "lead", N: 0, CreatedAt: 1}}},
 		},
 	}
 	live := map[string]rpc.Live{
 		"lead": {Thread: "lead", State: "working", Step: "协调"},
-		"t1":   {Thread: "t1", State: "working", Step: "写单测", Todos: []harness.Todo{{Text: "a", State: "done"}, {Text: "b", State: "working"}}},
+		"t1a":  {Thread: "t1a", State: "working", Step: "写单测", Todos: []harness.Todo{{Text: "a", State: "done"}, {Text: "b", State: "working"}}},
+		"t1b":  {Thread: "t1b", State: "working", Step: "跑集成", Todos: []harness.Todo{{Text: "x", State: "working"}}},
 		"t2":   {Thread: "t2", State: "needs_you", Step: "等你"},
 		"t3":   {Thread: "t3", State: "working", Step: "已归档不应出现"},
 		"t4":   {Thread: "t4", State: "working", Step: "改样式"},
 		"t5":   {Thread: "t5", State: "done"},
 	}
 	got := workingThreads(p, live)
-	if len(got) != 2 || got[0].featureID != "f4" || got[1].featureID != "f1" {
-		t.Fatalf("workingThreads = %+v, want [f4 f1]", got)
+	if len(got) != 3 || got[0].threadID != "t4" || got[1].threadID != "t1a" || got[2].threadID != "t1b" {
+		t.Fatalf("workingThreads = %+v, want [t4 t1a t1b]", got)
 	}
-	if got[1].doneTodos != 1 || got[1].totalTodos != 2 {
-		t.Errorf("todo counts = %d/%d, want 1/2", got[1].doneTodos, got[1].totalTodos)
+	if !got[1].multi || !got[2].multi || got[0].multi {
+		t.Errorf("multi flags unexpected: %+v", got)
+	}
+	if got[1].doneTodos != 1 || got[1].totalTodos != 2 || got[2].doneTodos != 0 || got[2].totalTodos != 1 {
+		t.Errorf("todo counts mismatch: t1a=%d/%d t1b=%d/%d", got[1].doneTodos, got[1].totalTodos, got[2].doneTodos, got[2].totalTodos)
 	}
 	home := p
 	home.Home = true

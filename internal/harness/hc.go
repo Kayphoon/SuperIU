@@ -355,6 +355,12 @@ func SetHookCommand(command string) { hookCommand = command }
 
 // HCStart launches a local program directly, without a parent shell or keep recovery.
 func HCStart(spec Spec) (string, error) {
+	return HCStartWithGuard(spec, nil)
+}
+
+// HCStartWithGuard adds session options only to main chats. Place them before
+// subcommands (notably codex resume) and include them in the recorded argv.
+func HCStartWithGuard(spec Spec, guard func(string) ([]string, error)) (string, error) {
 	root, agent := spec.Root, spec.Agent
 	if err := spec.Check(); err != nil {
 		return "", err
@@ -379,6 +385,13 @@ func HCStart(spec Spec) (string, error) {
 	}
 	h := hcHandle{Session: c.session, Root: root, Agent: agent, Name: "siu-" + strings.ToLower(rand.Text()[:26]), Argv: []string{path}}
 	args, record := spec.arguments(path)
+	if spec.Lead && guard != nil {
+		options, err := guard(agent)
+		if err != nil {
+			return "", err
+		}
+		args = append(options, args...)
+	}
 	h.Argv, h.Record = append(h.Argv, args...), record
 	var run struct{ Address, Name, Cwd, State string }
 	args = []string{"run", "--bg", "--no-parent", "--no-notify", "--name", h.Name, "--cwd", root, "--"}

@@ -383,12 +383,11 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 		r.ready, r.turnEnd = true, at
 		return set("error", at)
 	case "done":
-		r.ready = true
+		r.ready, r.turnEnd = true, at
 		if now-at < settleMS {
 			r.settling = true
 			return set("working", 0)
 		}
-		r.turnEnd = at
 		if at <= t.Seen {
 			return set("idle", at)
 		}
@@ -512,7 +511,7 @@ func (s *Server) deliver(project string, t projects.Thread) {
 		return
 	}
 	began := time.Now().UnixMilli()
-	turn := s.live.startDelivery(t.ID)
+	turn := s.live.startDelivery(t.ID, state)
 	defer s.live.endDelivery(t.ID)
 	err := s.run.Send(t.Pane, m.Text)
 	switch {
@@ -603,7 +602,7 @@ func (s *Server) deliverText(p projects.Project, t projects.Thread, text string)
 	}
 	text, brief := s.attach(p, t, text)
 	began := time.Now().UnixMilli()
-	turn := s.live.startDelivery(t.ID)
+	turn := s.live.startDelivery(t.ID, state)
 	defer s.live.endDelivery(t.ID)
 	err := s.run.Send(t.Pane, text)
 	if errors.Is(err, harness.ErrNotSent) {
@@ -689,7 +688,12 @@ func (s *Server) watch(q rpc.Request) rpc.Response {
 // The terminal can issue note or lead start before hc confirms a send. Give
 // those calls the same turn as the eventual acknowledgement without making
 // them wait for the lock held by Send.
-func (l *liveState) startDelivery(id string) string {
+func (l *liveState) startDelivery(id, state string) string {
+	// While the CLI is working it may queue the input. The current worker
+	// can still report progress, even synchronously from inside Send.
+	if state == "working" {
+		return ""
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	turn := rand.Text()
@@ -709,9 +713,27 @@ func (l *liveState) sending(id string) string {
 	return l.record(id).sendingTurn
 }
 
+// A command from the terminal can precede the next working observation.
+// A queued input alone is not evidence that its predecessor finished.
+func followUpReady(t projects.Thread) bool {
+	return t.FollowUp && (!t.Busy || t.FollowUpEnd != 0)
+}
+
+func beginFollowUp(t *projects.Thread) {
+	beginTurn(t, max(time.Now().UnixMilli(), t.FollowUpEnd+1), rand.Text())
+}
+
 func beginTurn(t *projects.Thread, began int64, turn string) {
+	if turn == "" {
+		t.FollowUp = true
+		return // queued by the CLI, no new turn observed yet
+	}
 	t.Busy, t.BusyAt, t.StoppedAt = true, began, 0
+	t.FollowUp, t.FollowUpEnd = false, 0
 	if t.Turn != turn {
+		if t.TurnMessage != "" {
+			t.PriorMessage = t.TurnMessage
+		}
 		t.Turn, t.TurnMessage, t.Progress = turn, "", nil
 	}
 }

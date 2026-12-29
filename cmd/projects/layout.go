@@ -239,7 +239,7 @@ func (w *window) taskWindowLayout() {
 								case p.talking:
 									w.threadView(project, p)
 								default:
-									w.taskPage(project, taskID)
+									w.taskPage(project, taskID, p.thread)
 								}
 							})
 						})
@@ -453,7 +453,7 @@ func (w *window) tasks() {
 					case p.talking:
 						w.threadView(project, p)
 					default:
-						w.taskPage(project, p.task)
+						w.taskPage(project, p.task, p.thread)
 					}
 				})
 			})
@@ -487,13 +487,17 @@ func (w *window) closeTaskPane() {
 }
 
 func (w *window) openTask(id string) {
+	w.openTaskThread(id, "")
+}
+
+func (w *window) openTaskThread(id, threadID string) {
 	if w.kind == winMain && w.page.Peek() != mainChat {
 		if !w.leave() {
 			return
 		}
 		w.page.Set(mainChat)
 	}
-	w.pane.Set(pane{task: id})
+	w.pane.Set(pane{task: id, thread: threadID})
 	w.sidebarOpen.Set(false)
 	if w.kind == winMain {
 		w.openTaskPane()
@@ -512,7 +516,7 @@ func (w *window) back() {
 	switch {
 	case w.page.Peek().form():
 	case p.output != "" || p.talking:
-		w.pane.Set(pane{task: p.task})
+		w.pane.Set(pane{task: p.task, thread: p.thread})
 	case p.task != "" && w.kind != winTask:
 		w.pane.Set(pane{})
 	case w.kind == winMain && w.page.Peek() != allTasks && w.peekTaskPaneOpen() && w.widthClass() != widthWide:

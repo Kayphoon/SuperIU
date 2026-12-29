@@ -141,7 +141,8 @@ func (s *Server) snapshot() rpc.Response {
 			}
 			// These stay on this machine, or travel in the live view.
 			t.Pane, t.Queue, t.Seen, t.Record, t.Request, t.Said, t.Busy, t.BusyAt = t.ID, nil, 0, "", "", nil, false, 0
-			t.Turn, t.TurnMessage, t.Progress = "", "", nil
+			t.Turn, t.TurnMessage, t.PriorMessage, t.Progress = "", "", "", nil
+			t.FollowUp, t.FollowUpEnd = false, 0
 		})
 		for j := range p.Features {
 			p.Features[j].Request = ""

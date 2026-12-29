@@ -256,7 +256,8 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 				return
 			}
 			kept.Pane, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, t.Model, t.Effort, false, spec.Lead
-			kept.Turn, kept.TurnMessage, kept.Progress = "", "", nil
+			kept.Turn, kept.TurnMessage, kept.PriorMessage, kept.Progress = "", "", "", nil
+			kept.FollowUp, kept.FollowUpEnd = false, 0
 			if spec.Resume == "" {
 				kept.Record, kept.Briefs = "", nil
 			}
@@ -518,35 +519,47 @@ func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) strin
 	if turn := s.live.sending(caller.ID); turn != "" {
 		return turn
 	}
-	var message string
+	var message harness.Message
 	if s.run.Messages != nil {
 		page, err := s.run.Messages(folder(p, caller), caller.Agent, caller.Pane, "", "")
 		if err == nil {
 			for i := len(page.Messages) - 1; i >= 0; i-- {
 				if m := page.Messages[i]; m.Role == "user" {
-					message = m.ID
+					message = m
 					break
 				}
 			}
 		}
 	}
-	if message == "" {
-		return caller.Turn // no known boundary on legacy threads means no group
+	// A late page can still point at the previous input. Don't consume the
+	// new delivery's first binding with that ID. A timestamp can also rule
+	// out a record we never saw if the previous turn didn't dispatch.
+	var mark string
+	if message.ID != "" {
+		sum := sha256.Sum256([]byte(caller.ID + "\x00" + message.ID))
+		mark = fmt.Sprintf("%x", sum[:16])
+		if mark == caller.TurnMessage || mark == caller.PriorMessage ||
+			caller.TurnMessage == "" && message.At > 0 && message.At < caller.BusyAt {
+			mark = ""
+		}
 	}
-	// A transcript may appear late, or temporarily disappear while the
-	// terminal is busy. Bind the first observed message to the existing turn.
-	sum := sha256.Sum256([]byte(caller.ID + "\x00" + message))
-	mark := fmt.Sprintf("%x", sum[:16])
-	if mark == caller.TurnMessage {
-		return caller.Turn
+	if mark == "" && !followUpReady(caller) {
+		return caller.Turn // no known boundary on legacy threads means no group
 	}
 	var batch string
 	err := s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
-		if t.Pane != caller.Pane || t.Turn != caller.Turn && t.TurnMessage != mark {
-			return nil // a newer delivery overtook this read
+		if t.Pane != caller.Pane {
+			return nil
 		}
-		if t.Turn == "" || t.TurnMessage != "" && t.TurnMessage != mark {
-			t.Turn = rand.Text()
+		if t.Turn != caller.Turn || t.TurnMessage != caller.TurnMessage {
+			// A newer delivery or another dispatch overtook the page read.
+			batch = t.Turn
+			return nil
+		}
+		if followUpReady(*t) {
+			beginFollowUp(t)
+		} else if t.Turn == "" || t.TurnMessage != "" {
+			beginTurn(t, max(message.At, t.BusyAt), rand.Text())
 		}
 		t.TurnMessage, batch = mark, t.Turn
 		return nil

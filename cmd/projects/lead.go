@@ -407,6 +407,7 @@ func (w *window) firstWords(project string) {
 	if home {
 		hint = always("问进展，或者说要做什么")
 	}
+	w.workingStrip(project)
 	input = w.composer(t, hint, func() string {
 		switch {
 		case a.offline.Get():

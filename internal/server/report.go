@@ -174,6 +174,34 @@ func (s *Server) reportHome(p projects.Project, all map[string]news) {
 	}
 }
 
+// A quick follow-up may go from done to working without a visible idle
+// frame. Only treat a provisional result as a boundary when the CLI also
+// has queued input and we see subsequent work.
+func observeTurn(t *projects.Thread, n news, now int64) bool {
+	if n.state != "working" {
+		return false
+	}
+	if n.settling {
+		if t.FollowUp && n.turnEnd >= t.BusyAt && n.turnEnd > t.FollowUpEnd {
+			t.FollowUpEnd = n.turnEnd
+			return true
+		}
+		return false
+	}
+	if t.Busy && (t.FollowUpEnd == 0 || n.since < t.FollowUpEnd) {
+		return false
+	}
+	if t.StoppedAt != 0 && n.since <= t.StoppedAt {
+		return false
+	}
+	turn := n.sendingTurn
+	if turn == "" {
+		turn = rand.Text() // queued input or a prompt typed directly into the terminal
+	}
+	beginTurn(t, min(n.since, now), turn)
+	return true
+}
+
 func step(p *projects.Project, all map[string]news, now int64) bool {
 	changed := false
 	p.EachThread(func(t *projects.Thread) {
@@ -182,6 +210,13 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 			t.Busy, t.Said, t.StoppedAt, changed = false, nil, now, true
 			if f := p.Owner(t.ID); f != nil && !f.Archived && t.ID != p.PrimaryID && t.ID != p.NextID && f.Status != "done" {
 				f.Status, f.UpdatedAt = "doing", now
+			}
+		}
+		if ok && t.ID == p.PrimaryID {
+			if t.Busy && !n.settling && n.over(t) {
+				t.Busy, changed = false, true
+			} else if observeTurn(t, n, now) {
+				changed = true
 			}
 		}
 		if ok && n.session != "" && t.Record != n.session {
@@ -217,12 +252,7 @@ func step(p *projects.Project, all map[string]news, now int64) bool {
 			}
 			switch n.state {
 			case "working":
-				if !t.Busy && !n.settling && (t.StoppedAt == 0 || n.since > t.StoppedAt) {
-					turn := n.sendingTurn
-					if turn == "" {
-						turn = rand.Text() // user typed directly into the terminal
-					}
-					beginTurn(t, min(n.since, now), turn)
+				if observeTurn(t, n, now) {
 					f.UpdatedAt, changed = now, true
 				}
 				// After a restart of superiud, a task that the user closed

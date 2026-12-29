@@ -149,10 +149,16 @@ type Thread struct {
 	// Record is the provider's session, Request the call that created it.
 	Record  string `json:",omitempty"`
 	Request string `json:",omitempty"`
-	// Turn changes on delivery, even for identical texts in the same millisecond.
-	Turn        string    `json:",omitempty"`
-	TurnMessage string    `json:",omitempty"` // digest of the last user record observed at dispatch
-	Progress    *Progress `json:",omitempty"`
+	// Turn identifies the active input, not a follow-up still queued by the CLI.
+	// Only digests of provider message IDs are stored. The last turn's record
+	// may still be the newest one available after the next delivery.
+	Turn         string    `json:",omitempty"`
+	TurnMessage  string    `json:",omitempty"`
+	PriorMessage string    `json:",omitempty"`
+	Progress     *Progress `json:",omitempty"`
+	// A CLI can start queued input while the previous result is settling.
+	FollowUp    bool  `json:",omitempty"`
+	FollowUpEnd int64 `json:",omitempty"`
 	// Busy: a turn began at BusyAt whose result has not been reported. Said is
 	// what the user told the thread directly since then.
 	Busy      bool     `json:",omitempty"`
