@@ -315,7 +315,7 @@ func TestInboxAssistantNeedsYou(t *testing.T) {
 	if err := tt.ChooseMenuItem("打开 SuperIU 助手"); err != nil {
 		t.Fatal(err)
 	}
-	waitText(t, tt, "选一项")
+	waitText(t, tt, "就这样做")
 }
 
 func TestAssistantScreenshots(t *testing.T) {

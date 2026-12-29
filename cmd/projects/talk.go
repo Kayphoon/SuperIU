@@ -305,18 +305,28 @@ func (w *window) row(t *talk, r row, hold func()) {
 		}
 		fold(title, func() {
 			ui.Text(r.text).Selectable().Style(typeUI)
-			var open []reportTarget
-			st := a.state.Get()
-			for _, target := range r.targets {
-				if proj, ok := find(st, target.id); ok && !proj.Archived {
-					open = append(open, target)
-				}
-			}
-			if len(open) > 0 {
-				hbox(s.Gap(sp6), s.Wrap(true)).Children(func() {
-					for _, target := range open {
-						sideBtn("打开 "+target.name, func() { w.selectProject(target.id) })
+			if len(r.targets) > 0 {
+				ui.DynamicOn(func() string {
+					var ids []string
+					st := a.state.Get()
+					for _, target := range r.targets {
+						if proj, ok := find(st, target.id); ok && !proj.Archived {
+							ids = append(ids, target.id)
+						}
 					}
+					return strings.Join(ids, "\x00")
+				}, func(joined string) {
+					if joined == "" {
+						return
+					}
+					openIDs := strings.Split(joined, "\x00")
+					hbox(s.Gap(sp6), s.Wrap(true)).Children(func() {
+						for _, target := range r.targets {
+							if slices.Contains(openIDs, target.id) {
+								sideBtn("打开 "+target.name, func() { w.selectProject(target.id) })
+							}
+						}
+					})
 				})
 			}
 		})

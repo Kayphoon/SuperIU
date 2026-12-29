@@ -21,13 +21,7 @@ jobs:
           go-version-file: go.mod
       - run: go mod verify
       - run: go vet ./...
-      - run: SIU_SCREENSHOTS="$RUNNER_TEMP/shots" go test -race -count=1 ./...
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: assistant-screenshots
-          path: ${{ runner.temp }}/shots/assistant-*.png
-          if-no-files-found: ignore
+      - run: go test -race -count=1 ./...
       - name: Build Linux servers
         run: |
           for arch in amd64 arm64; do
