@@ -252,7 +252,7 @@ func (w *window) agentPickerWith(project string, hasLead bool, p *pick, popOpen 
 		icon(icoChevronDown, 13, colorFaint)
 	})
 	ui.Popover(btn, popOpen, func(panel ui.Element) {
-		panel.Style(sheet, s.Radius(rad12), s.Padding(sp6), s.Width(popoverW))
+		panel.Style(sheet, s.Radius(rad12), s.Padding(sp6), s.Width(popoverW), s.Shadow(s.BoxShadow{}))
 		vbox(s.Width(s.Fill), s.Gap(sp2)).Children(func() {
 			rows := make([]ui.Element, len(agents))
 			selIdx := 0
