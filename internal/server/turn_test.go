@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Kayphoon/SuperIU/internal/harness"
@@ -526,5 +527,85 @@ func TestTurnSettlingSendNotSent(t *testing.T) {
 			}
 			x.check(t)
 		})
+	}
+}
+
+func batchOf(d *desk, title string) string {
+	d.Helper()
+	for _, f := range d.state().Features {
+		if f.Title == title && len(f.Threads) > 0 {
+			return f.Threads[0].Batch
+		}
+	}
+	d.Fatalf("missing feature %q", title)
+	return ""
+}
+
+func TestTurnDispatchBatchAckRace(t *testing.T) {
+	x := newSettled(t, "lead", true)
+	d := x.d
+	var once sync.Once
+	inBranch := make(chan struct{})
+	afterAck := make(chan struct{})
+	respA := make(chan rpc.Response, 1)
+	beforeDispatchCommit = func() {
+		once.Do(func() {
+			close(inBranch)
+			<-afterAck
+		})
+	}
+	t.Cleanup(func() { beforeDispatchCommit = nil })
+	send := d.s.run.Send
+	d.s.run.Send = func(handle, text string) error {
+		if handle == x.pane {
+			go func() {
+				respA <- d.lead(x.pane, rpc.Request{Event: "start", Title: "第二轮甲", Agent: "pi", ReadOnly: true, Text: "检查"})
+			}()
+			<-inBranch
+		}
+		return send(handle, text)
+	}
+	if r := d.call(rpc.Request{Op: "send", Thread: x.id, Text: "追加"}); r.Delivery != "queued" {
+		t.Fatal(r.Delivery)
+	}
+	close(afterAck)
+	if r := <-respA; r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	beforeDispatchCommit = nil
+	a := batchOf(d, "第二轮甲")
+	b := startBatchWorker(d, "第二轮乙")
+	if a == "" || a == x.first || a != b {
+		t.Fatalf("ack race split or reused batch: first=%q a=%q b=%q turn=%q", x.first, a, b, d.s.thread(x.id).Turn)
+	}
+}
+
+func TestTurnStaleCallerSnapshot(t *testing.T) {
+	d := newDesk(t)
+	id := d.state().PrimaryID
+	d.show("pane-claude", working)
+	d.f.pages["pane-claude"] = []harness.Message{{Role: "user", ID: "session:1:0"}}
+	first := startBatchWorker(d, "第一轮")
+	if r := d.call(rpc.Request{Op: "send", Thread: id, Text: "追加"}); r.Delivery != "queued" {
+		t.Fatal(r.Delivery)
+	}
+	end := finished("第一轮结束")
+	var once sync.Once
+	d.s.run.Messages = func(_, _, _, _, _ string) (harness.Page, error) {
+		once.Do(func() {
+			d.f.set("pane-claude", end, ">")
+			d.s.sweep()
+			if got := d.s.thread(id); got.FollowUpEnd != end.Turn.At {
+				t.Errorf("sweep did not record FollowUpEnd: %+v", got)
+			}
+		})
+		return harness.Page{}, nil
+	}
+	second := startBatchWorker(d, "第二轮甲")
+	if second == first {
+		t.Fatalf("stale caller snapshot reused old batch: %q", second)
+	}
+	if got := startBatchWorker(d, "第二轮乙"); got != second {
+		t.Fatalf("second turn split: %q != %q", second, got)
 	}
 }

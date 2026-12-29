@@ -18,6 +18,9 @@ import (
 
 var errStart = errors.New("thread start failed")
 
+// Tests pause between reading in-flight delivery state and updating the thread.
+var beforeDispatchCommit func()
+
 func specOf(p projects.Project, t projects.Thread, lead bool) harness.Spec {
 	return harness.Spec{Root: folder(p, t), Agent: t.Agent, Model: t.Model, Effort: t.Effort, Lead: lead}
 }
@@ -516,27 +519,66 @@ func (s *Server) terminalOwner(state projects.State, terminal string) (projects.
 // record also separates prompts typed directly into the terminal. Never group
 // by elapsed time, a tool's timestamp or the worker's retry ID.
 func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) string {
+	current := caller
 	if turn, queue := s.live.sending(caller.ID); turn != "" {
 		return turn
 	} else if queue != "" {
-		// The snapshot may predate the completion that decides the turn.
-		current := s.thread(caller.ID)
-		if current.ID == "" {
-			current = caller
+		if beforeDispatchCommit != nil {
+			beforeDispatchCommit()
 		}
-		if turn := commandTurn(current, "", queue); turn != "" {
-			// Later commands and the acknowledgement keep this turn.
-			s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
-				if t.Pane == caller.Pane && commandTurn(*t, "", queue) == turn {
-					adoptTurn(t, turn)
-				}
+		var (
+			batch   string
+			decided bool
+		)
+		err := s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
+			if t.Pane != caller.Pane {
+				batch, decided = "", true
 				return nil
-			})
-			return turn
+			}
+			// Re-read in-flight state inside the transaction so a Send
+			// acknowledgement that raced in cannot leave an orphan turn.
+			sending, q := s.live.sending(caller.ID)
+			if sending != "" {
+				batch, decided = sending, true
+				return nil
+			}
+			if q != "" {
+				if turn := commandTurn(*t, "", q); turn != "" {
+					// Later commands and the acknowledgement keep this turn.
+					adoptTurn(t, turn)
+					batch, decided = turn, true
+					return nil
+				}
+				if t.Busy && t.FollowUpEnd == 0 {
+					batch, decided = t.Turn, true
+					return nil
+				}
+				current = *t
+				return nil
+			}
+			if followUpReady(*t) {
+				beginFollowUp(t)
+				batch, decided = t.Turn, true
+				return nil
+			}
+			if t.Turn != "" && t.Busy && t.FollowUpEnd == 0 && !t.FollowUp {
+				batch, decided = t.Turn, true
+				return nil
+			}
+			current = *t
+			return nil
+		})
+		if err != nil {
+			return ""
 		}
-		if current.Busy && current.FollowUpEnd == 0 {
-			return current.Turn
+		if decided {
+			return batch
 		}
+	} else if fresh := s.thread(caller.ID); fresh.ID != "" {
+		if fresh.Pane != caller.Pane {
+			return ""
+		}
+		current = fresh
 	}
 	var message harness.Message
 	if s.run.Messages != nil {
@@ -550,24 +592,25 @@ func (s *Server) dispatchBatch(p projects.Project, caller projects.Thread) strin
 			}
 		}
 	}
-	// A late page can still point at the previous input. Don't consume the
-	// new delivery's first binding with that ID. A timestamp can also rule
-	// out a record we never saw if the previous turn didn't dispatch.
-	mark := userMark(caller, message.ID)
-	if caller.TurnMessage == "" && message.At > 0 && message.At < caller.BusyAt {
-		mark = ""
-	}
-	if mark == "" && !followUpReady(caller) {
-		return caller.Turn // no known boundary on legacy threads means no group
-	}
 	var batch string
 	err := s.store.ChangeThread(caller.ID, func(t *projects.Thread) error {
 		if t.Pane != caller.Pane {
 			return nil
 		}
-		if t.Turn != caller.Turn || t.TurnMessage != caller.TurnMessage || t.PriorMessage != caller.PriorMessage {
+		if t.Turn != current.Turn || t.TurnMessage != current.TurnMessage || t.PriorMessage != current.PriorMessage {
 			// A newer delivery or another dispatch overtook the page read.
 			batch = t.Turn
+			return nil
+		}
+		// A late page can still point at the previous input. Don't consume the
+		// new delivery's first binding with that ID. A timestamp can also rule
+		// out a record we never saw if the previous turn didn't dispatch.
+		mark := userMark(*t, message.ID)
+		if t.TurnMessage == "" && message.At > 0 && message.At < t.BusyAt {
+			mark = ""
+		}
+		if mark == "" && !followUpReady(*t) {
+			batch = t.Turn // no known boundary on legacy threads means no group
 			return nil
 		}
 		if followUpReady(*t) {
