@@ -21,6 +21,14 @@ jobs:
           go-version-file: go.mod
       - run: go mod verify
       - run: go vet ./...
+      - run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk fonts-inter
+      - run: SIU_FONT="Inter, Noto Sans CJK SC" SIU_SCREENSHOTS="$RUNNER_TEMP/shots" go test -race -count=1 -run 'TestAssistantScreenshots' ./cmd/projects
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-icon-screenshots
+          path: ${{ runner.temp }}/shots/agent-icons-*.png
+          if-no-files-found: ignore
       - run: go test -race -count=1 ./...
       - name: Build Linux servers
         run: |

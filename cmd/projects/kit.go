@@ -21,10 +21,10 @@ func mustSVG(name string) *ui.SVG {
 
 var (
 	icoArrowUp       = mustSVG("arrow-up")
-	icoAgentAgy      = mustSVG("planet")
-	icoAgentClaude   = mustSVG("asterisk")
-	icoAgentCodex    = mustSVG("code-circle")
-	icoAgentPi       = mustSVG("math-pi")
+	icoAgentAgy      = mustSVG("agent-agy")
+	icoAgentClaude   = mustSVG("agent-claude")
+	icoAgentCodex    = mustSVG("agent-codex")
+	icoAgentPi       = mustSVG("agent-pi")
 	icoCheck         = mustSVG("check")
 	icoChecklist     = mustSVG("checklist")
 	icoChevronDown   = mustSVG("chevron-down")

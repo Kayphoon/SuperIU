@@ -8,6 +8,7 @@ import (
 	"github.com/Kayphoon/SuperIU/internal/harness"
 	"github.com/Kayphoon/SuperIU/internal/projects"
 	"github.com/Kayphoon/SuperIU/internal/rpc"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -566,5 +567,43 @@ func TestAssistantScreenshots(t *testing.T) {
 		mustClick(t, tt, "补齐单测")
 		waitText(t, tt, "交给谁做")
 		saveShot(t, tt, "assistant-"+mode+"-1360-assign")
+
+		// 7. 四个 agent 图标放大核对图（96、32、16、14）
+		it := openIconSheet(t, opt)
+		waitText(t, it, "Claude Code")
+		saveShot(t, it, "agent-icons-"+mode)
 	})
+}
+
+func openIconSheet(t *testing.T, opt ui.TesterOptions) *ui.Tester {
+	t.Helper()
+	it := ui.NewTesterWith(func() {
+		theme(ui.Current())
+		vbox(s.Width(s.Fill), s.Height(s.Fill), s.Padding(sp24), s.Gap(sp16), s.Background(colorBg)).Children(func() {
+			for _, ag := range agents {
+				hbox(s.Gap(sp24), s.Align(s.Center)).Children(func() {
+					ui.Text(agentNames[ag]).Style(typeUIStrong, s.Width(110))
+					for _, sz := range []float32{96, 32, 16, 14} {
+						agentIcon(ag, sz, colorSoft)
+					}
+				})
+			}
+		})
+	}, 640, 560, opt)
+	t.Cleanup(it.Close)
+	return it
+}
+
+func TestAgentIconsDistinctAndNotTerminal(t *testing.T) {
+	seen := map[*ui.SVG]string{}
+	for _, ag := range agents {
+		svg := agentSVG(ag)
+		if svg == icoTerminal {
+			t.Fatalf("agent %q fell back to terminal icon", ag)
+		}
+		if prev, dup := seen[svg]; dup {
+			t.Fatalf("agent %q shares icon with %q", ag, prev)
+		}
+		seen[svg] = ag
+	}
 }

@@ -394,7 +394,7 @@ func (w *window) threadPart(project, id, thread string, data *ui.Signal[*rpc.Tas
 	ui.Show(func() bool { return a.status(thread).Reply != "" }, func() {
 		hbox(s.Margin(sp28, 0, sp10, 0), s.Gap(sp8)).Children(func() {
 			ui.Text("最近回报").Style(typeUIStrong, s.NoShrink(true))
-			threadIcon(t, 14, colorFaint)
+			threadIcon(t, 14, colorSoft)
 		})
 		ui.DynamicOn(func() string { return a.status(thread).Reply }, func(reply string) { markdown.View(reply, &proseSmall) })
 	})
@@ -746,7 +746,7 @@ func (w *window) dispatchLine(project, id string) {
 			icon(icoDispatch, markSize, colorFaint)
 			ui.Text(l.title).Style(typeStrong, oneLine)
 			if l.agent != "" {
-				threadIcon(projects.Thread{Agent: l.agent, Model: l.model, Effort: l.effort}, 14, colorFaint)
+				threadIcon(projects.Thread{Agent: l.agent, Model: l.model, Effort: l.effort}, 14, colorSoft)
 			}
 		})
 	})
