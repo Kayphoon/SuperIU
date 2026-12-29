@@ -318,6 +318,143 @@ func TestInboxAssistantNeedsYou(t *testing.T) {
 	waitText(t, tt, "就这样做")
 }
 
+func TestAgentPopoverFourPlacesAndBehavior(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UnixMilli()
+	s := newFakeServer(t, projects.State{
+		Active: "p1",
+		Projects: []projects.Project{
+			{ID: "home", Name: "SuperIU 助手", Home: true},
+			{
+				ID: "p1", Name: "项目甲", Root: "/p1", PrimaryID: "l1",
+				ProjectThreads: []projects.Thread{
+					{ID: "l0", Agent: "pi", Model: "p-model", Effort: "low"},
+					{ID: "l1", Agent: "claude", Model: "opus", Effort: "high"},
+				},
+				Leads: []projects.Lead{
+					{Thread: "l0", At: now - 60_000},
+					{Thread: "l1", At: now - 10_000, Soft: true},
+				},
+				Features: []projects.Feature{
+					{ID: "f_todo", Title: "待分配任务", Status: "todo", UpdatedAt: now},
+				},
+			},
+			{ID: "p2", Name: "项目乙", Root: "/p2"},
+		},
+	}, map[string]rpc.Live{
+		"l1": {Thread: "l1", State: "idle", Size: 1},
+	})
+	s.messages["l1"] = []harness.Message{{ID: "m1", Role: "assistant", Text: "你好", At: now}}
+	s.messages["l0"] = []harness.Message{{ID: "m0", Role: "assistant", Text: "旧对话", At: now - 60_000}}
+
+	// 1. Assistant firstWords: open popover, pick codex + model + effort, start sends them.
+	tt := openTestUI(t, s, 1360, 860)
+	waitText(t, tt, "有什么要做的，直接说")
+	mustClick(t, tt, "Claude Code")
+	waitText(t, tt, "模型")
+	mustClick(t, tt, "Codex")
+	mustClick(t, tt, "模型")
+	tt.Type("gpt-5")
+	// Esc closes popover without leaving page.
+	tt.Key(0, ui.KeyEscape)
+	waitGone(t, tt, "模型")
+	if !tt.HasExactText("有什么要做的，直接说") {
+		t.Fatal("Esc should close popover first")
+	}
+	mustClick(t, tt, "消息草稿")
+	tt.Type("开始干活")
+	mustClick(t, tt, "发送")
+	waitCond(t, tt, "start call", func() bool { return len(s.callsOf("start")) == 1 })
+	if got := s.callsOf("start")[0]; got.Agent != "codex" || got.Model != "gpt-5" {
+		t.Fatalf("start = %+v, want codex/gpt-5", got)
+	}
+
+	// 2. Regular project firstWords: open popover works.
+	mustClick(t, tt, "项目乙")
+	waitText(t, tt, "说目标，主对话来拆")
+	mustClick(t, tt, "Claude Code")
+	waitText(t, tt, "模型")
+	tt.Key(0, ui.KeyEscape)
+	waitGone(t, tt, "模型")
+
+	// 3. Regular project with existing lead: unchanged hides 换过去; changed shows 换过去; busy disables; previous leads switch.
+	mustClick(t, tt, "项目甲")
+	waitText(t, tt, "你好")
+	mustClick(t, tt, "Claude Code · opus · high")
+	waitText(t, tt, "模型")
+	if tt.HasExactText("换过去") {
+		t.Fatal("换过去 must not appear when selection matches current lead")
+	}
+	if !tt.HasExactText("这个 agent 只靠说明约束。") {
+		t.Fatal("expected soft constraint notice in popover")
+	}
+	if _, ok := tt.Find("接着上次的 Pi · p-model · low"); !ok {
+		t.Fatal("expected previous lead with full engineText label")
+	}
+	mustClick(t, tt, "Codex")
+	waitText(t, tt, "换过去")
+	// Busy disables 换过去.
+	s.push(func() { s.live["l1"] = rpc.Live{Thread: "l1", State: "working", Step: "跑测试"} })
+	waitText(t, tt, "这一轮停下后才能换。")
+	s.push(func() { s.live["l1"] = rpc.Live{Thread: "l1", State: "idle", Size: 1} })
+	waitText(t, tt, "线程照常跑，回报送给新的主对话。")
+	mustClick(t, tt, "换过去")
+	waitCond(t, tt, "switchLead", func() bool { return len(s.callsOf("switchLead")) == 1 })
+	if got := s.callsOf("switchLead")[0]; got.Agent != "codex" || got.Model != "opus" || got.Effort != "high" {
+		t.Fatalf("switchLead = %+v", got)
+	}
+
+	// Switch to previous lead.
+	mustClick(t, tt, "Claude Code · opus · high")
+	waitText(t, tt, "接着以前的")
+	mustClick(t, tt, "接着上次的 Pi · p-model · low")
+	waitCond(t, tt, "switchLead thread", func() bool { return len(s.callsOf("switchLead")) == 2 })
+	if got := s.callsOf("switchLead")[1]; got.Thread != "l0" {
+		t.Fatalf("switchLead prev = %+v", got)
+	}
+
+	// 4. Task assign card: open popover works, Esc closes popover without closing task pane.
+	mustClick(t, tt, "待分配任务")
+	waitText(t, tt, "交给谁做")
+	mustClick(t, tt, "Claude Code")
+	waitText(t, tt, "模型")
+	tt.Key(0, ui.KeyEscape)
+	waitGone(t, tt, "模型")
+	if !tt.HasExactText("交给谁做") {
+		t.Fatal("Esc should close popover before task pane")
+	}
+
+	// 5. At 760 width, popover stays inside window bounds.
+	tt.Resize(760, 860)
+	mustClick(t, tt, "Claude Code · opus · high")
+	waitText(t, tt, "模型")
+	r, ok := tt.Find("模型")
+	if !ok || r.X < 0 || r.X+r.W > 760 {
+		t.Fatalf("popover out of 760 bounds: %+v", r)
+	}
+}
+
+func TestQueuedRelayShowsHeader(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UnixMilli()
+	s := newFakeServer(t, projects.State{
+		Active: "p1",
+		Projects: []projects.Project{
+			{ID: "home", Name: "SuperIU 助手", Home: true},
+			{
+				ID: "p1", Name: "项目甲", Root: "/p1", PrimaryID: "l1",
+				ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}},
+				Asks:           []projects.Ask{{ID: "ask1", At: now, Text: "请跑测试"}},
+			},
+		},
+	}, map[string]rpc.Live{
+		"l1": {Thread: "l1", State: "working", Queue: []projects.Outgoing{{ID: "ask1", Text: "请跑一下全部单测", State: "queued"}}},
+	})
+	s.messages["l1"] = []harness.Message{{ID: "m1", Role: "assistant", Text: "在忙", At: now}}
+	tt := openTestUI(t, s, 1360, 860)
+	mustClick(t, tt, "项目甲")
+	waitText(t, tt, "SuperIU 助手转来")
+	waitText(t, tt, "请跑一下全部单测")
+}
+
 func TestAssistantScreenshots(t *testing.T) {
 	bothModes(t, func(t *testing.T, mode string, opt ui.TesterOptions) {
 		now := time.Unix(1_000_000, 0).UnixMilli()
@@ -330,9 +467,17 @@ func TestAssistantScreenshots(t *testing.T) {
 				},
 				{
 					ID: "p1", Name: "前端改版", Root: "/web", PrimaryID: "l1", Pinned: true,
-					ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}},
+					ProjectThreads: []projects.Thread{
+						{ID: "l0", Agent: "pi"},
+						{ID: "l1", Agent: "claude", Model: "opus", Effort: "high"},
+					},
+					Leads: []projects.Lead{
+						{Thread: "l0", At: now + 500},
+						{Thread: "l1", At: now + 1500},
+					},
 					Features: []projects.Feature{
-						{ID: "f1", Title: "导航栏样式", Status: "review", UpdatedAt: now, Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex"}}},
+						{ID: "f1", Title: "导航栏样式", Status: "review", UpdatedAt: now, Threads: []projects.Thread{{ID: "t1", N: 1, Agent: "codex", Parent: "l1", CreatedAt: now + 1800}}},
+						{ID: "f2", Title: "补齐单测", Status: "todo", UpdatedAt: now},
 					},
 				},
 				{
@@ -351,25 +496,26 @@ func TestAssistantScreenshots(t *testing.T) {
 			"t1": {Thread: "t1", State: "done"},
 		})
 
-		// 1. 1360 助手第一次打开
+		// 1. 助手首页
 		tt := openTestUI(t, s, 1360, 860, opt)
 		waitText(t, tt, "有什么要做的，直接说")
 		saveShot(t, tt, "assistant-"+mode+"-1360-first")
 
-		// 2. 助手设置
-		mustClick(t, tt, "项目更多")
-		if err := tt.ChooseMenuItem("助手设置"); err != nil {
-			t.Fatal(err)
-		}
-		waitText(t, tt, "助手设置")
-		saveShot(t, tt, "assistant-"+mode+"-settings")
-		mustClick(t, tt, "取消")
+		// 2. 首页菜单打开
+		mustClick(t, tt, "Claude Code")
+		waitText(t, tt, "模型")
+		saveShot(t, tt, "assistant-"+mode+"-1360-first-menu")
+		tt.Key(0, ui.KeyEscape)
+		waitGone(t, tt, "模型")
 
-		// 3. 1360 助手有对话、三行不同状态的转交和项目回报
+		// 3. 有对话时菜单打开并选了别的 agent
 		s.messages["h1"] = []harness.Message{
 			{ID: "m1", Role: "user", Text: "帮我安排前端改版、接口网关和文档站点的任务", At: now + 1000},
 			{ID: "m2", Role: "assistant", Text: "好的，我把三件事分别转给对应项目：", At: now + 1500},
 			{ID: "m3", Role: "user", Kind: "report", Text: "[SuperIU 回报 r1]\n文档站点已完成构建。", At: now + 4000},
+		}
+		s.messages["l0"] = []harness.Message{
+			{ID: "lm0", Role: "user", Text: "先看看导航栏", At: now + 600},
 		}
 		s.messages["l1"] = []harness.Message{
 			{ID: "lm1", Role: "user", Kind: "relay", Title: "SuperIU 助手", Text: "请确认导航栏配色方案", At: now + 2000},
@@ -391,17 +537,28 @@ func TestAssistantScreenshots(t *testing.T) {
 			s.live["l2"] = rpc.Live{Thread: "l2", State: "working", Step: "跑压测"}
 		})
 		waitText(t, tt, "项目回报：文档站点")
-		saveShot(t, tt, "assistant-"+mode+"-1360-chat")
+		mustClick(t, tt, "Claude Code")
+		waitText(t, tt, "模型")
+		mustClick(t, tt, "Codex")
+		waitText(t, tt, "换过去")
+		saveShot(t, tt, "assistant-"+mode+"-1360-chat-menu")
 
-		// 4. 1360 项目里有 relay 行且有两个置顶
+		// 4. 760 宽菜单打开
+		tt.Resize(760, 860)
+		saveShot(t, tt, "assistant-"+mode+"-760-menu")
+		tt.Key(0, ui.KeyEscape)
+		waitGone(t, tt, "模型")
+
+		// 5. 项目对话带派工行和“接手”分隔线
+		tt.Resize(1360, 860)
 		mustClick(t, tt, "前端改版")
 		waitText(t, tt, "SuperIU 助手转来")
-		saveShot(t, tt, "assistant-"+mode+"-1360-project")
+		waitText(t, tt, "接手")
+		saveShot(t, tt, "assistant-"+mode+"-1360-project-dispatch")
 
-		// 5. 760 抽屉
-		tt.Resize(760, 860)
-		mustClick(t, tt, "侧栏")
-		waitText(t, tt, "SuperIU 助手")
-		saveShot(t, tt, "assistant-"+mode+"-760-drawer")
+		// 6. 任务页“交给谁做”
+		mustClick(t, tt, "补齐单测")
+		waitText(t, tt, "交给谁做")
+		saveShot(t, tt, "assistant-"+mode+"-1360-assign")
 	})
 }

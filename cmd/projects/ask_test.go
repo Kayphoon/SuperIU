@@ -369,7 +369,7 @@ func TestResponsiveWidthsLightAndDark(t *testing.T) {
 				waitText(t, tt, "读了 1 个文件，跑了 1 条命令")
 
 				// Verify header icon buttons sit cleanly inside window bounds without overlapping.
-				buttons := []string{"终端", "全部停止", "换 agent", "发送"}
+				buttons := []string{"终端", "全部停止", "Claude Code", "发送"}
 				if w < mediumAt {
 					buttons = append([]string{"侧栏"}, buttons...)
 				}

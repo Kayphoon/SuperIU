@@ -449,26 +449,27 @@ func TestSwitchLeadConnectsStretches(t *testing.T) {
 	tt := openTestUI(t, s, 1360, 860)
 	waitText(t, tt, "第一段话")
 
-	mustClick(t, tt, "换 agent")
-	waitText(t, tt, "换主对话的 agent")
-	mustClick(t, tt, "切换")
+	mustClick(t, tt, "Claude Code")
+	waitText(t, tt, "模型")
+	mustClick(t, tt, "Codex")
+	mustClick(t, tt, "换过去")
 
-	waitText(t, tt, "已换成 Codex · gpt-5")
+	waitText(t, tt, "接手")
 	waitText(t, tt, "第二段话")
 	if !tt.HasText("第一段话") {
 		t.Fatalf("previous lead stretch disconnected: %q", tt.Texts())
 	}
 
-	// Opening fresh with earlier stretch unloaded shows "看之前和 Claude Code 的对话", clicking loads & connects.
+	// Opening fresh with earlier stretch unloaded shows "看之前的对话", clicking loads & connects.
 	s2 := newFakeServer(t, s.cloneState(), s.cloneLive())
 	s2.messages["lead"] = s.messages["lead"]
 	s2.messages["lead2"] = s.messages["lead2"]
 	tt2 := openTestUI(t, s2, 1360, 860)
-	waitText(t, tt2, "看之前和 Claude Code 的对话")
+	waitText(t, tt2, "看之前的对话")
 	waitText(t, tt2, "第二段话")
-	mustClick(t, tt2, "看之前和 Claude Code 的对话")
+	mustClick(t, tt2, "看之前的对话")
 	waitText(t, tt2, "第一段话")
-	waitGone(t, tt2, "看之前和 Claude Code 的对话")
+	waitGone(t, tt2, "看之前的对话")
 }
 
 func TestHoldAndResume(t *testing.T) {

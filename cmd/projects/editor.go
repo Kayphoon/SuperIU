@@ -68,7 +68,7 @@ func (w *window) editor() {
 					ui.Text("助手设置").Style(typeTitle)
 					field("指令", "约定工作方式、代码规范或验收步骤", d.notes, fieldAreaH)
 					field("记忆", "记录决策与需要保留的上下文", d.memory, fieldAreaH)
-					ui.Text("指令和记忆会附在每条会话的第一条消息里。主对话也能往记忆里加，加过的会在对话里显示，可以撤回。").Style(typeUI, s.TextColor(colorSoft))
+					ui.Text("指令和记忆会附在每次新会话的第一条消息里。助手也能往记忆里加，加过的会在对话里显示，可以撤回。").Style(typeUI, s.TextColor(colorSoft))
 					submit = "保存设置"
 					save = func() {
 						q := rpc.Request{Op: "update", Project: p.ID, Name: p.Name, Instructions: d.notes.Peek(), Memory: d.memory.Peek()}

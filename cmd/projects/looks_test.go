@@ -126,10 +126,10 @@ func TestFormsAndFirstWords(t *testing.T) {
 		s.screens["lead"] = "$ claude\n> 等待输入"
 		tt := openTestUI(t, s, 1200, 860, opt)
 		waitText(t, tt, "主对话已就绪")
-		mustClick(t, tt, "换 agent")
-		waitText(t, tt, "换主对话的 agent")
+		mustClick(t, tt, "Claude Code")
+		waitText(t, tt, "模型")
 		saveShot(t, tt, "form-"+mode+"-switch")
-		mustClick(t, tt, "取消")
+		tt.Key(0, ui.KeyEscape)
 		mustClick(t, tt, "终端")
 		waitText(t, tt, "等待输入")
 		saveShot(t, tt, "form-"+mode+"-terminal")

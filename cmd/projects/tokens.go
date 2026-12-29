@@ -73,6 +73,7 @@ const (
 	fieldAreaH       float32 = 120
 	fieldNotesH      float32 = 180
 	modelFieldW      float32 = 170
+	popoverW         float32 = 280
 	detailScrollMaxH float32 = 160
 	dirScrollMaxH    float32 = 180
 	switchTermH      float32 = 260

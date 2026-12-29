@@ -279,7 +279,7 @@ func TestMarks(t *testing.T) {
 			{ID: "n2", Text: "原则二", At: 120},
 		},
 	}
-	got := marks(p, 20, 140)
+	got := marks(projects.State{}, p, 20, 140)
 	var keys []string
 	for _, r := range got {
 		keys = append(keys, r.key)
@@ -302,7 +302,7 @@ func TestWaitingRows(t *testing.T) {
 		{id: "b2", text: "刚发出的", state: "sending"},
 		{id: "b3", text: "没发出去", state: "failed"},
 	}
-	got := waitingRows("t1", bubbles, queue, reports)
+	got := waitingRows(projects.Project{Reports: reports}, "t1", bubbles, queue)
 	type wantRow struct{ key, kind, text, title string }
 	want := []wantRow{
 		{"queue:q1", "waiting", "等启动发", "queued"},
@@ -339,7 +339,7 @@ func TestMainRows(t *testing.T) {
 		"l2": {{ID: "b1", Role: "user", Text: "第二段", At: 120}},
 	}
 	t.Run("earlier unloaded shows button", func(t *testing.T) {
-		rows := mainRows(p, func(id string) ([]harness.Message, bool) {
+		rows := mainRows(projects.State{}, p, func(id string) ([]harness.Message, bool) {
 			if id == "l1" {
 				return store[id], true
 			}
@@ -353,7 +353,7 @@ func TestMainRows(t *testing.T) {
 		}
 	})
 	t.Run("all loaded connects stretches with dividers and unique keys", func(t *testing.T) {
-		rows := mainRows(p, func(id string) ([]harness.Message, bool) { return store[id], true })
+		rows := mainRows(projects.State{}, p, func(id string) ([]harness.Message, bool) { return store[id], true })
 		var kinds, texts, keys []string
 		for _, r := range rows {
 			kinds = append(kinds, r.kind)
@@ -363,7 +363,7 @@ func TestMainRows(t *testing.T) {
 		if !slices.Equal(kinds, []string{"user", "divider", "user", "divider", "user"}) {
 			t.Fatalf("kinds = %v", kinds)
 		}
-		if !slices.Equal(texts, []string{"第一段", "已换成 Codex · gpt-5", "第二段", "已换成 Claude Code", "第三段"}) {
+		if !slices.Equal(texts, []string{"第一段", "Codex · gpt-5接手", "第二段", "Claude Code接手", "第三段"}) {
 			t.Fatalf("texts = %v", texts)
 		}
 		if !slices.Equal(keys, []string{"a1", "lead:100", "b1", "lead:200", "200:a2"}) {
@@ -372,7 +372,7 @@ func TestMainRows(t *testing.T) {
 	})
 	t.Run("empty Leads falls back to PrimaryID", func(t *testing.T) {
 		simple := projects.Project{PrimaryID: "l1", ProjectThreads: []projects.Thread{{ID: "l1", Agent: "claude"}}}
-		rows := mainRows(simple, func(id string) ([]harness.Message, bool) {
+		rows := mainRows(projects.State{}, simple, func(id string) ([]harness.Message, bool) {
 			return []harness.Message{{ID: "m1", Role: "user", Text: "hi", At: 1}}, true
 		})
 		if len(rows) != 1 || rows[0].text != "hi" {
@@ -385,7 +385,7 @@ func TestMainRows(t *testing.T) {
 			"l2": {{ID: "b1", Role: "user", Text: "另一段"}},
 		}
 		// Only current resumed lead loaded: must still show its messages.
-		rows := mainRows(p, func(id string) ([]harness.Message, bool) {
+		rows := mainRows(projects.State{}, p, func(id string) ([]harness.Message, bool) {
 			if id == "l1" {
 				return noTime[id], true
 			}
@@ -401,7 +401,7 @@ func TestMainRows(t *testing.T) {
 			t.Fatalf("resumed timeless lead texts = %v, want [无时间一 无时间二]", texts)
 		}
 		// All stretches loaded: each timeless record appears once, not duplicated.
-		all := mainRows(p, func(id string) ([]harness.Message, bool) { return noTime[id], true })
+		all := mainRows(projects.State{}, p, func(id string) ([]harness.Message, bool) { return noTime[id], true })
 		texts = nil
 		for _, r := range all {
 			if r.kind == "user" || r.kind == "assistant" {

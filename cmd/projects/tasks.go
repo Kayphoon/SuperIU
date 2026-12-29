@@ -336,16 +336,20 @@ func section(name string, note func() string) {
 // assign starts a thread by hand, for a task that the user wrote down.
 func (w *window) assign(project, id string) {
 	p := w.pick(project + "/" + id)
+	popOpen := ui.NewSignal(false)
+	only := ui.NewSignal(false)
 	card(colorWash, func() {
 		ui.Text("交给谁做").Style(typeHeading)
-		p.fields()
-		only := ui.NewSignal(false)
 		ui.Checkbox(only, "只查不改，用项目目录").Style(typeUI)
-		fillBtn(always("开始"), func() {
-			q := p.request("start", project)
-			q.Feature, q.ReadOnly = id, only.Peek()
-			w.write("启动 "+agentNames[q.Agent], q, func(rpc.Response) { p.open.Set(false) })
-		}).Disabled(w.app.locked).Style(s.AlignSelf(s.Start))
+		hbox(s.Gap(sp8), s.Width(s.Fill)).Children(func() {
+			w.agentPickerWith(project, false, p, popOpen)
+			ui.Spacer()
+			fillBtn(always("开始"), func() {
+				q := p.request("start", project)
+				q.Feature, q.ReadOnly = id, only.Peek()
+				w.write("正在启动", q, func(rpc.Response) { p.open.Set(false) })
+			}).Disabled(w.app.locked)
+		})
 	})
 }
 
@@ -388,7 +392,10 @@ func (w *window) threadPart(project, id, thread string, data *ui.Signal[*rpc.Tas
 		ui.For(outputs, func(o rpc.Output) string { return o.Thread + "/" + o.Path }, func(o rpc.Output) { w.outputRow(id, o) })
 	})
 	ui.Show(func() bool { return a.status(thread).Reply != "" }, func() {
-		section("最近回报", always(engineText(t)))
+		hbox(s.Margin(sp28, 0, sp10, 0), s.Gap(sp8)).Children(func() {
+			ui.Text("最近回报").Style(typeUIStrong, s.NoShrink(true))
+			threadIcon(t, 14, colorFaint)
+		})
 		ui.DynamicOn(func() string { return a.status(thread).Reply }, func(reply string) { markdown.View(reply, &proseSmall) })
 	})
 	others := func() []projects.Thread {
@@ -401,7 +408,11 @@ func (w *window) threadPart(project, id, thread string, data *ui.Signal[*rpc.Tas
 			press(fmt.Sprintf("线程 #%d", o.N), func() {
 				w.pane.Set(pane{task: id, thread: o.ID, talking: true})
 			}, hoverWash, s.Height(iconBtnSize), s.Padding(0, sp8), s.Margin(0, -sp8)).Children(func() {
-				ui.Text(func() string { return fmt.Sprintf("#%d · %s · %s", o.N, engineText(o), stateText(a.status(o.ID))) }).Style(typeUI, s.TextColor(colorSoft), tabular, oneLine)
+				hbox(s.Gap(sp6), s.Width(s.Fill)).Children(func() {
+					ui.Text(fmt.Sprintf("#%d", o.N)).Style(typeUI, s.TextColor(colorSoft), tabular, s.NoShrink(true))
+					threadIcon(o, 14, colorSoft)
+					ui.Text(func() string { return stateText(a.status(o.ID)) }).Style(typeUI, s.TextColor(colorSoft), flex, oneLine)
+				})
 			})
 		})
 	})
@@ -413,7 +424,7 @@ func (w *window) queueNotes(project, thread string) {
 	a := w.app
 	t := a.talk(project, thread)
 	ui.For(func() []row {
-		return waitingRows(thread, nil, a.status(thread).Queue, w.project().Reports)
+		return waitingRows(w.project(), thread, nil, a.status(thread).Queue)
 	}, func(r row) string { return r.key + r.title }, func(r row) { w.row(t, r, nil) })
 }
 
@@ -662,12 +673,15 @@ func (w *window) threadView(project string, p pane) {
 		if th.ReadOnly {
 			where += " · 只查不改"
 		}
-		ui.Text(func() string { return engineText(th) + " · " + pageStateText(a.status(p.thread)) }).Style(typeCaption, oneLine)
+		hbox(s.Gap(sp6)).Children(func() {
+			threadIcon(th, 14, colorSoft)
+			ui.Text(func() string { return pageStateText(a.status(p.thread)) }).Style(typeCaption, flex, oneLine)
+		})
 		ui.Text(where).Selectable().Style(typeMicro, oneLine)
 	})
 	hline()
 	w.conversation(t, func() []row {
-		return append(withTimeLabels(messageRows(p.thread, t.messages.Get(), nil)), waitingRows(p.thread, t.bubbles.Get(), a.status(p.thread).Queue, nil)...)
+		return append(withTimeLabels(messageRows(p.thread, t.messages.Get(), nil)), waitingRows(projects.Project{}, p.thread, t.bubbles.Get(), a.status(p.thread).Queue)...)
 	}, "还没有对话。写一句话就开始。", false)
 	vbox(s.Padding(0, sp20, sp12, sp20)).Children(func() {
 		show := func() { term.Set(true); t.fetchScreen() }
@@ -715,14 +729,15 @@ func (w *window) conversation(t *talk, rows func() []row, empty string, centered
 // dispatchLine says who took a task, where the main chat handed it out. How
 // it stands is in the sidebar only.
 func (w *window) dispatchLine(project, id string) {
-	type line struct{ title, agent string }
+	type line struct{ title, agent, model, effort string }
 	ui.DynamicOn(func() line {
 		p, _ := find(w.app.state.Get(), project)
 		f, ok := taskOf(p, id)
 		if !ok {
 			return line{}
 		}
-		return line{f.Title, agentNames[lastThread(f).Agent]}
+		t := lastThread(f)
+		return line{f.Title, t.Agent, t.Model, t.Effort}
 	}, func(l line) {
 		if l.title == "" {
 			return
@@ -731,7 +746,7 @@ func (w *window) dispatchLine(project, id string) {
 			icon(icoDispatch, markSize, colorFaint)
 			ui.Text(l.title).Style(typeStrong, oneLine)
 			if l.agent != "" {
-				ui.Text("交给 "+l.agent).Style(typeUI, s.TextColor(colorFaint), s.NoShrink(true), s.NoWrap(true))
+				threadIcon(projects.Thread{Agent: l.agent, Model: l.model, Effort: l.effort}, 14, colorFaint)
 			}
 		})
 	})

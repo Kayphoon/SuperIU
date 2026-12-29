@@ -19,16 +19,16 @@ type reportTarget struct {
 // tools, report, homeReport, brief, divider, time, task, ask, note, pending,
 // waiting or earlier.
 type row struct {
-	key, kind, title, text string
-	at                     int64
-	thread                 string
-	item                   string // the queued message, task, project, note or bubble
-	calls                  []harness.Message
-	targets                []reportTarget
+	key, kind, title, text, head string
+	at                           int64
+	thread                       string
+	item                         string // the queued message, task, project, note or bubble
+	calls                        []harness.Message
+	targets                      []reportTarget
 }
 
 func (a row) equal(b row) bool {
-	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls) && slices.Equal(a.targets, b.targets)
+	return a.key == b.key && a.kind == b.kind && a.title == b.title && a.text == b.text && a.head == b.head && a.at == b.at && a.item == b.item && slices.Equal(a.calls, b.calls) && slices.Equal(a.targets, b.targets)
 }
 
 // bubble is a message that was sent and the record does not show yet.
@@ -172,11 +172,7 @@ func between(messages []harness.Message, from, to int64) []harness.Message {
 
 // marks are the cards of a project's main chat: tasks that it dispatched and
 // lines that it remembered.
-func marks(p projects.Project, from, to int64) []row {
-	return marksIn(projects.State{}, p, from, to)
-}
-
-func marksIn(st projects.State, p projects.Project, from, to int64) []row {
+func marks(st projects.State, p projects.Project, from, to int64) []row {
 	var out []row
 	in := func(at int64) bool { return at >= from && (to == 0 || at < to) }
 	if p.Home {
@@ -211,19 +207,18 @@ func marksIn(st projects.State, p projects.Project, from, to int64) []row {
 
 // waitingRows shows what is on its way: this window's bubbles, and messages
 // that superiud keeps until the CLI can take them.
-func waitingRows(thread string, bubbles []bubble, queue []projects.Outgoing, reports []projects.Report) []row {
-	return waitingRowsIn(thread, bubbles, queue, reports, false)
-}
-
-func waitingRowsIn(thread string, bubbles []bubble, queue []projects.Outgoing, reports []projects.Report, home bool) []row {
+func waitingRows(p projects.Project, thread string, bubbles []bubble, queue []projects.Outgoing) []row {
 	var out []row
 	for _, m := range queue {
 		r := row{key: "queue:" + m.ID, kind: "waiting", item: m.ID, text: m.Text, title: m.State, thread: thread}
-		if slices.ContainsFunc(reports, func(r projects.Report) bool { return r.ID == m.ID }) {
+		if slices.ContainsFunc(p.Reports, func(r projects.Report) bool { return r.ID == m.ID }) {
 			r.text = "线程回报"
-			if home {
+			if p.Home {
 				r.text = "项目回报"
 			}
+		}
+		if slices.ContainsFunc(p.Asks, func(a projects.Ask) bool { return a.ID == m.ID }) {
+			r.head = "SuperIU 助手转来"
 		}
 		out = append(out, r)
 	}
@@ -270,11 +265,7 @@ func homeReport(r *row, p projects.Project) {
 }
 
 // lead conversations read as one. Earlier stretches show once they are loaded.
-func mainRows(p projects.Project, messages func(thread string) ([]harness.Message, bool)) []row {
-	return mainRowsIn(projects.State{}, p, messages)
-}
-
-func mainRowsIn(st projects.State, p projects.Project, messages func(thread string) ([]harness.Message, bool)) []row {
+func mainRows(st projects.State, p projects.Project, messages func(thread string) ([]harness.Message, bool)) []row {
 	var rows []row
 	leads := p.Leads
 	if len(leads) == 0 && p.PrimaryID != "" {
@@ -288,7 +279,7 @@ func mainRowsIn(st projects.State, p projects.Project, messages func(thread stri
 	}
 	if first > 0 {
 		old, _ := p.Thread(leads[first-1].Thread)
-		rows = append(rows, row{key: "earlier", kind: "earlier", item: old.ID, title: "看之前和 " + agentNames[old.Agent] + " 的对话"})
+		rows = append(rows, row{key: "earlier", kind: "earlier", item: old.ID, title: "看之前的对话"})
 	}
 	for i := max(first, 0); i < len(leads); i++ {
 		l := leads[i]
@@ -304,14 +295,14 @@ func mainRowsIn(st projects.State, p projects.Project, messages func(thread stri
 		}
 		if i > 0 {
 			t, _ := p.Thread(l.Thread)
-			rows = append(rows, row{key: fmt.Sprintf("lead:%d", l.At), kind: "divider", title: "已换成 " + engineText(t), at: l.At})
+			rows = append(rows, row{key: fmt.Sprintf("lead:%d", l.At), kind: "divider", title: "接手", item: t.Agent, text: engineText(t), at: l.At})
 		}
 		start := l.At
 		if i == 0 {
 			start = 0
 		}
 		m, _ := messages(l.Thread)
-		part := messageRows(l.Thread, between(m, from, msgTo), marksIn(st, p, start, to))
+		part := messageRows(l.Thread, between(m, from, msgTo), marks(st, p, start, to))
 		if p.Home {
 			for j := range part {
 				if part[j].kind == "report" {

@@ -283,7 +283,12 @@ func (w *window) row(t *talk, r row, hold func()) {
 	case "divider":
 		hbox(s.Grow(1), s.Gap(sp12)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Height(hair), s.Background(colorLine))
-			ui.Text(r.title).Style(typeCaption, s.TextColor(colorFaint))
+			hbox(s.Gap(sp4)).Children(func() {
+				if r.item != "" {
+					agentIcon(r.item, 14, colorFaint).Label(r.text).Tooltip(r.text)
+				}
+				ui.Text(r.title).Style(typeCaption, s.TextColor(colorFaint))
+			})
 			ui.Box().Style(s.Grow(1), s.Height(hair), s.Background(colorLine))
 		})
 	case "tools":
@@ -371,7 +376,7 @@ func (w *window) row(t *talk, r row, hold func()) {
 			}
 		})
 	case "waiting":
-		mine("", r.text, func() {
+		mine(r.head, r.text, func() {
 			ui.Text(map[string]string{"queued": "等它能收的时候发", "sending": "正在发…", "uncertain": "未确认送达，没有自动重发"}[r.title]).Style(typeCaption, s.TextColor(deliveryInk(r.title)))
 			act := func(op string) func() {
 				return func() {
@@ -437,10 +442,10 @@ func (w *window) askLine(projectID, askID, text string) {
 			ui.Text(l.status).Style(typeCaption, s.TextColor(stateInk(l.mark)), s.NoShrink(true), s.NoWrap(true))
 		}
 		if l.clickable {
-			press("转给 "+l.name, func() { w.selectProject(projectID) }, hoverWash, s.Width(s.Fill), s.Height(iconBtnSize), s.Padding(0, sp8), s.Gap(sp10)).Children(body)
+			press("转给 "+l.name, func() { w.selectProject(projectID) }, hoverWash, s.Grow(1), s.Height(iconBtnSize), s.Margin(0, -sp8), s.Padding(0, sp8), s.Gap(sp10)).Children(body)
 			return
 		}
-		hbox(s.Width(s.Fill), s.Height(iconBtnSize), s.Padding(0, sp8), s.Gap(sp10)).Children(body)
+		hbox(s.Grow(1), s.Height(iconBtnSize), s.Margin(0, -sp8), s.Padding(0, sp8), s.Gap(sp10)).Children(body)
 	})
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 
+	"github.com/Kayphoon/SuperIU/internal/projects"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -20,6 +21,10 @@ func mustSVG(name string) *ui.SVG {
 
 var (
 	icoArrowUp       = mustSVG("arrow-up")
+	icoAgentAgy      = mustSVG("planet")
+	icoAgentClaude   = mustSVG("asterisk")
+	icoAgentCodex    = mustSVG("code-circle")
+	icoAgentPi       = mustSVG("math-pi")
 	icoCheck         = mustSVG("check")
 	icoChecklist     = mustSVG("checklist")
 	icoChevronDown   = mustSVG("chevron-down")
@@ -56,6 +61,29 @@ func vbox(attrs ...s.Attr) ui.Element { return ui.Column().Style(s.MinWidth(0)).
 
 func icon(svg *ui.SVG, size float32, c s.Color) ui.Element {
 	return ui.Icon(svg).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.TextColor(c))
+}
+
+func agentSVG(agent string) *ui.SVG {
+	switch agent {
+	case "claude":
+		return icoAgentClaude
+	case "codex":
+		return icoAgentCodex
+	case "agy":
+		return icoAgentAgy
+	case "pi":
+		return icoAgentPi
+	}
+	return icoTerminal
+}
+
+func agentIcon(agent string, size float32, c s.Color) ui.Element {
+	return icon(agentSVG(agent), size, c)
+}
+
+func threadIcon(t projects.Thread, size float32, c s.Color) ui.Element {
+	full := engineText(t)
+	return agentIcon(t.Agent, size, c).Label(full).Tooltip(full)
 }
 
 func hline() {
