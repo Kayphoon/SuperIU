@@ -29,6 +29,7 @@ import {
   taskStatusLabel,
 } from './AgentIcon';
 import { MergeTrainView } from '../mergetrain';
+import { ReviewDiffPanel } from './ReviewDiffPanel';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -74,34 +75,6 @@ function memorySource(source: string): { label: string; tone: string } {
     return { label: '主对话', tone: 'lead' };
   }
   return { label: '子线程', tone: 'worker' };
-}
-
-function diffLineKind(line: string): string {
-  if (
-    line.startsWith('diff --git') ||
-    line.startsWith('index ') ||
-    line.startsWith('---') ||
-    line.startsWith('+++')
-  ) {
-    return 'is-meta';
-  }
-  if (line.startsWith('@@')) return 'is-hunk';
-  if (line.startsWith('+')) return 'is-add';
-  if (line.startsWith('-')) return 'is-del';
-  return 'is-ctx';
-}
-
-function DiffBody({ text }: { text: string }) {
-  const lines = text.replace(/\n$/, '').split('\n');
-  return (
-    <pre className="siu-diff-body" tabIndex={0}>
-      {lines.map((line, i) => (
-        <span key={i} className={cx('siu-diff-line', diffLineKind(line))}>
-          {line.length > 0 ? line : ' '}
-        </span>
-      ))}
-    </pre>
-  );
 }
 
 function PinIcon({ off = false }: { off?: boolean }) {
@@ -183,32 +156,6 @@ function ColumnsIcon() {
   );
 }
 
-function BranchIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <circle cx="4.5" cy="3.5" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <circle cx="4.5" cy="12.5" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <circle cx="11.5" cy="6" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M4.5 5v6M11.5 7.5c0 2-2 2.5-4 3" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path
-        d="M13 8a5 5 0 1 1-1.5-3.6M13 2.8v2.7h-2.7"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 function BrainIcon() {
   return (
     <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
@@ -281,7 +228,6 @@ export function RightPanel({
   const [diff, setDiff] = useState<GitStatus | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
-  const [diffExpanded, setDiffExpanded] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -432,7 +378,6 @@ export function RightPanel({
     setRememberError(null);
     setDiff(null);
     setDiffError(null);
-    setDiffExpanded(new Set());
     setDetail(null);
     setDetailTaskId(null);
     setDetailError(null);
@@ -709,15 +654,6 @@ export function RightPanel({
     } finally {
       if (mountedRef.current) setFileBusy(null);
     }
-  };
-
-  const toggleDiffFile = (path: string) => {
-    setDiffExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
   };
 
   const renderTasks = () => {
@@ -1291,83 +1227,20 @@ export function RightPanel({
   };
 
   const renderDiff = () => {
-    if (diffLoading && !diff) {
-      return <div className="siu-rp-state">加载 Diff 中…</div>;
-    }
-    if (diffError && !diff) {
-      return (
-        <div className="siu-rp-state">
-          <span>{diffError}</span>
-          <button type="button" className="siu-btn siu-btn-sm" onClick={() => void loadDiff()}>
-            重试
-          </button>
-        </div>
-      );
-    }
-    const files = diff?.files ?? [];
     return (
       <div className="siu-rp-diff">
         {renderFileLinks(true)}
-        <div className="siu-diff-summary">
-          <span className="siu-branch-badge">
-            <BranchIcon />
-            <span>{diff?.branch || '未知分支'}</span>
-          </span>
-          <span className="siu-ahead-behind">
-            <span className={(diff?.ahead ?? 0) > 0 ? 'is-ahead' : ''}>↑ {diff?.ahead ?? 0}</span>
-            <span className={(diff?.behind ?? 0) > 0 ? 'is-behind' : ''}>↓ {diff?.behind ?? 0}</span>
-          </span>
-          <button
-            type="button"
-            className="siu-icon-btn siu-icon-btn-sm siu-diff-refresh"
-            title="刷新 Diff"
-            aria-label="刷新 Diff"
-            onClick={() => void loadDiff()}
-          >
-            <RefreshIcon />
-          </button>
-        </div>
-        {files.length === 0 ? (
-          <div className="siu-rp-state">工作区干净，没有待展示的变更</div>
-        ) : (
-          <div className="siu-diff-files">
-            {files.map((file) => {
-              const open = diffExpanded.has(file.path);
-              return (
-                <div className="siu-diff-file" key={file.path}>
-                  <button
-                    type="button"
-                    className="siu-diff-file-head"
-                    onClick={() => toggleDiffFile(file.path)}
-                    aria-expanded={open}
-                  >
-                    <span className={cx('siu-file-status', `is-${file.status.toLowerCase()}`)}>{file.status}</span>
-                    <span className="siu-diff-path" title={file.path}>
-                      {file.path}
-                    </span>
-                    <span className="siu-diff-stat">
-                      <span className="add">+{file.additions}</span>
-                      <span className="del">-{file.deletions}</span>
-                    </span>
-                    <ChevronIcon open={open} />
-                  </button>
-                  <div className="siu-diff-file-actions">
-                    <button
-                      type="button"
-                      className="siu-icon-btn siu-icon-btn-sm"
-                      title={`查看 ${file.path}`}
-                      aria-label={`查看 ${file.path}`}
-                      onClick={() => onOpenFile?.(file.path)}
-                    >
-                      <FileIcon />
-                    </button>
-                  </div>
-                  {open && <DiffBody text={file.diff} />}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <ReviewDiffPanel
+          key={projectId}
+          diff={diff}
+          error={diffError}
+          onReload={() => void loadDiff()}
+          allFiles={context?.files ?? null}
+          allFilesLoading={ctxLoading}
+          allFilesError={ctxError}
+          onRequestAllFiles={() => void loadContext(context !== null)}
+          onOpenFile={onOpenFile}
+        />
       </div>
     );
   };
