@@ -156,35 +156,35 @@ func (m *MockBridge) seed() {
 	m.threads = []WorkerThread{
 		{
 			ID: "t1", ProjectID: "p1", TaskID: "task1", Batch: "b1",
-			Title: "WebUI 骨架与数据桥", Agent: "claude", Model: "claude-opus-4-6",
+			Title: "TUI 转 Chat", Agent: "claude", Model: "claude-opus-4-6",
 			Status: "working", Gtd: "in_progress",
-			Summary: "搭建 Mygo 窗口、embed 前端资源与 HTTP/SSE 桥。",
+			Summary: "把 TUI 会话流改造成 Chat 时间线，保留工具卡、进度卡与回报卡。",
 			Steps: []StepItem{
-				{Text: "创建 internal/webui 包与 embed 占位", Done: true},
-				{Text: "实现 HTTP 路由与 SSE 事件中心", Done: true},
-				{Text: "补齐 MockBridge 数据与交互", Done: false},
-				{Text: "跑 go vet / go test -race 验证", Done: false},
+				{Text: "实现 Chat 消息流与 messageMerge 合并", Done: true},
+				{Text: "接入 Composer 与流式发送/中断", Done: true},
+				{Text: "联调 transcript 事件与滚动钉底", Done: false},
+				{Text: "跑通发送/中断 e2e 并合入 master", Done: false},
 			},
 			StepDone: 2, StepTotal: 4,
-			LastNote: "正在跑 go vet ./internal/webui",
-			Worktree: "/home/dev/.superiu/worktrees/superiu-webui-shell",
-			Branch:   "feat/webui-shell", ContextPercent: 42, CostUsd: 1.23,
+			LastNote: "正在联调 sendMessage 流式增量",
+			Worktree: "/home/dev/.superiu/worktrees/superiu-tui-chat",
+			Branch:   "feat/tui-chat", ContextPercent: 42, CostUsd: 1.23,
 			UpdatedAt: mockTS(base, 18), Unread: false,
 		},
 		{
 			ID: "t2", ProjectID: "p1", TaskID: "task1", Batch: "b1",
-			Title: "Mygo 窗口集成", Agent: "codex", Model: "gpt-5.3-codex",
+			Title: "侧栏与看板", Agent: "codex", Model: "gpt-5.3-codex",
 			Status: "done", Gtd: "done",
-			Summary: "用 mygo.NewWindow 加载 loopback URL，窗口关闭后干净退出。",
+			Summary: "左侧项目/线程树与四列需求看板联动，选中态用底色块而非边框。",
 			Steps: []StepItem{
-				{Text: "确认 mygo v1.0.0-beta.17 WindowOptions 字段", Done: true},
-				{Text: "实现 window.go 与 --serve 模式", Done: true},
-				{Text: "验证无头浏览器可访问 HTTP 服务", Done: true},
+				{Text: "项目分组与线程树渲染", Done: true},
+				{Text: "看板四列与任务进度条", Done: true},
+				{Text: "侧栏与看板联动并合入 master", Done: true},
 			},
 			StepDone: 3, StepTotal: 3,
-			LastNote: "窗口骨架已完成，等待合并验收。",
-			Worktree: "/home/dev/.superiu/worktrees/superiu-mygo-window",
-			Branch:   "feat/mygo-window", ContextPercent: 71, CostUsd: 0.84,
+			LastNote: "侧栏与看板已合入 master，等待验收。",
+			Worktree: "/home/dev/.superiu/worktrees/superiu-sidebar-board",
+			Branch:   "feat/sidebar-board", ContextPercent: 71, CostUsd: 0.84,
 			UpdatedAt: mockTS(base, 34), Unread: true,
 		},
 		{
@@ -289,8 +289,8 @@ func (m *MockBridge) seed() {
 
 	m.tasks = []FeatureTask{
 		{
-			ID: "task1", ProjectID: "p1", Title: "Mygo WebUI 客户端骨架",
-			Status: "running", Description: "Mygo 窗口 + go:embed 前端 + loopback HTTP/SSE 桥。",
+			ID: "task1", ProjectID: "p1", Title: "ADE 工作台：TUI 转 Chat 与侧栏看板",
+			Status: "running", Description: "把 TUI 会话流改造成 Chat，并并行完成侧栏与看板，测完直接合 master。",
 			ThreadIDs: []string{"t1", "t2"}, StepDone: 5, StepTotal: 7,
 			UpdatedAt: mockTS(base, 34),
 		},
@@ -404,11 +404,11 @@ func (m *MockBridge) seed() {
 			},
 			{
 				Path: "internal/webui/mock.go", Status: "M", Additions: 24, Deletions: 3,
-				Diff: "--- a/internal/webui/mock.go\n+++ b/internal/webui/mock.go\n@@ -120,7 +120,28 @@ func (m *MockBridge) seed() {\n \tm.threads = []WorkerThread{\n-\t\t{ID: \"t1\", Title: \"WebUI\"},\n+\t\t{ID: \"t1\", ProjectID: \"p1\", TaskID: \"task1\", Batch: \"b1\",\n+\t\t\tTitle: \"WebUI 骨架与数据桥\", Agent: \"claude\"},\n \t}\n }\n",
+				Diff: "--- a/internal/webui/mock.go\n+++ b/internal/webui/mock.go\n@@ -120,7 +120,28 @@ func (m *MockBridge) seed() {\n \tm.threads = []WorkerThread{\n-\t\t{ID: \"t1\", Title: \"WebUI\"},\n+\t\t{ID: \"t1\", ProjectID: \"p1\", TaskID: \"task1\", Batch: \"b1\",\n+\t\t\tTitle: \"TUI 转 Chat\", Agent: \"claude\"},\n \t}\n }\n",
 			},
 			{
-				Path: "web/src/SkeletonApp.tsx", Status: "M", Additions: 12, Deletions: 8,
-				Diff: "--- a/web/src/SkeletonApp.tsx\n+++ b/web/src/SkeletonApp.tsx\n@@ -1,10 +1,14 @@\n-export function SkeletonApp() {\n-  return <div>loading</div>;\n-}\n+export function SkeletonApp() {\n+  const [data, setData] = useState<BootstrapData | null>(null);\n+  useEffect(() => { window.superiu?.getBootstrap().then(setData); }, []);\n+  return <main>{data?.connection.label}</main>;\n+}\n",
+				Path: "web/src/App.tsx", Status: "M", Additions: 24, Deletions: 18,
+				Diff: "--- a/web/src/App.tsx\n+++ b/web/src/App.tsx\n@@ -1,6 +1,8 @@\n export function App() {\n-  const [view, setView] = useState<MainView>('chat');\n+  const [view, setView] = useState<MainView>('chat');\n+  // topbar is now icon-only; the thread title lives in ThreadTabs\n   return <div className=\"siu-app siu-app--int2\">...</div>;\n }\n",
 			},
 		},
 	}
@@ -428,8 +428,8 @@ func (m *MockBridge) seed() {
 
 func (m *MockBridge) seedMainMessages(base time.Time) {
 	items1 := []ProgressCardItem{
-		{ThreadID: "t1", Title: "WebUI 骨架与数据桥", Agent: "claude", Status: "working", StepDone: 2, StepTotal: 4, CurrentLine: "正在跑 go vet ./internal/webui"},
-		{ThreadID: "t2", Title: "Mygo 窗口集成", Agent: "codex", Status: "done", StepDone: 3, StepTotal: 3, CurrentLine: "窗口骨架已完成"},
+		{ThreadID: "t1", Title: "TUI 转 Chat", Agent: "claude", Status: "working", StepDone: 2, StepTotal: 4, CurrentLine: "正在联调 sendMessage 流式增量"},
+		{ThreadID: "t2", Title: "侧栏与看板", Agent: "codex", Status: "done", StepDone: 3, StepTotal: 3, CurrentLine: "已合入 master，等待验收"},
 		{ThreadID: "t3", Title: "RPC 桥接", Agent: "agy", Status: "working", StepDone: 2, StepTotal: 5, CurrentLine: "映射 send/answer 写操作"},
 		{ThreadID: "t4", Title: "Mock 数据与交互", Agent: "pi", Status: "done", StepDone: 4, StepTotal: 4, CurrentLine: "Mock 数据已覆盖全部结构"},
 	}
@@ -441,15 +441,15 @@ func (m *MockBridge) seedMainMessages(base time.Time) {
 	msgs := []ChatMessage{
 		{
 			ID: "m1", Role: "user", AuthorLabel: "你", CreatedAt: mockTS(base, 0),
-			Parts: []ContentPart{textPart("把 SuperIU 新版 Mygo WebUI 桌面客户端的可运行骨架搭起来：窗口、embed 前端、loopback HTTP/SSE 桥、Mock 数据和真实 superiud RPC 桥。")},
+			Parts: []ContentPart{textPart("把 TUI 转 Chat 做了，顺便并行搞侧栏和看板，做好直接合 master。")},
 		},
 		{
 			ID: "m2", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 1), CostUsd: 0.02,
 			Usage: &MessageUsage{Input: 1840, Output: 620, CacheRead: 1200, CacheWrite: 300},
 			Parts: []ContentPart{
-				thinkingPart("先确认 types.ts 的 ApiBridge 20 个方法和扁平 ContentPart 结构，再决定 Go 包划分。", 3200),
-				textPart("# WebUI 骨架方案\n\n整体分为四层：\n\n- **前端**：`web/` 下的 React 骨架，由 esbuild 打包到 `internal/webui/dist/`。\n- **资源**：`//go:embed all:dist`，保证干净目录可直接 `go build`。\n- **桥接**：loopback HTTP 服务提供 `POST /api/<camelCaseMethod>` 与 `GET /api/events`。\n- **窗口**：Mygo `WindowOptions{URL: ...}` 加载本地页面，服务端自动注入 `/bridge.js`。\n\n```go\nsrv := webui.NewHTTPServer(bridge)\nhttp.ListenAndServe(\"127.0.0.1:0\", srv)\n```\n\n| 层 | 文件 | 说明 |\n| --- | --- | --- |\n| Bridge | `internal/webui/bridge.go` | 类型、路由、SSE |\n| Mock | `internal/webui/mock.go` | 丰富演示数据 |\n| RPC | `internal/webui/rpcbridge.go` | 真实 superiud 映射 |\n| Window | `internal/webui/window.go` | Mygo 窗口模式 |"),
+				thinkingPart("拆三路并行：TUI 转 Chat 是主线，侧栏/看板和 RPC 桥接各自开 worktree，避免互相踩文件。", 3200),
+				textPart("# 拆成三路并行\n\n- **TUI 转 Chat**（claude）：把会话流改造成 Chat 时间线，保留工具卡、进度卡和回报卡。\n- **侧栏与看板**（codex）：项目分组、线程树、四列看板联动。\n- **RPC 桥接**（agy）：继续把 `ApiBridge` 剩余方法映射到 superiud。\n\n| 线程 | 负责人 | 分支 | 目标 |\n| --- | --- | --- | --- |\n| TUI 转 Chat | claude | `feat/tui-chat` | Chat 消息流与流式发送 |\n| 侧栏与看板 | codex | `feat/sidebar-board` | 侧栏 + 看板 |\n| RPC 桥接 | agy | `feat/rpc-bridge` | 20 个 ApiBridge 方法 |\n\n三路各自开 worktree，测完直接合 `master`。\n\n```bash\ngit worktree add /tmp/wt-tui-chat -b feat/tui-chat origin/master\ngit worktree add /tmp/wt-sidebar-board -b feat/sidebar-board origin/master\n```"),
 			},
 		},
 		{
@@ -457,9 +457,9 @@ func (m *MockBridge) seedMainMessages(base time.Time) {
 			CreatedAt: mockTS(base, 2),
 			Parts: []ContentPart{
 				toolPart(ToolPart{
-					ID: "tool-1", Name: "Bash", Summary: "go test -race ./internal/webui",
-					ArgsPreview: `{"command":"go test -race ./internal/webui"}`,
-					Input:       map[string]any{"command": "go test -race ./internal/webui"},
+					ID: "tool-1", Name: "Bash", Summary: "go test -count=1 ./internal/webui",
+					ArgsPreview: `{"command":"go test -count=1 ./internal/webui"}`,
+					Input:       map[string]any{"command": "go test -count=1 ./internal/webui"},
 					Result:      "ok  github.com/Kayphoon/SuperIU/internal/webui  0.842s",
 					Status:      "done", DurationMs: 1240,
 				}),
@@ -470,11 +470,11 @@ func (m *MockBridge) seedMainMessages(base time.Time) {
 			CreatedAt: mockTS(base, 3),
 			Parts: []ContentPart{
 				toolPart(ToolPart{
-					ID: "tool-2", Name: "Read", Summary: "web/src/api/types.ts",
-					ArgsPreview: `{"file_path":"web/src/api/types.ts"}`,
-					Input:       map[string]any{"file_path": "web/src/api/types.ts"},
-					Result:      "export interface ApiBridge { getBootstrap... }",
-					Status:      "done", DurationMs: 86, FilePath: "web/src/api/types.ts",
+					ID: "tool-2", Name: "Read", Summary: "web/src/components/chat/ChatView.tsx",
+					ArgsPreview: `{"file_path":"web/src/components/chat/ChatView.tsx"}`,
+					Input:       map[string]any{"file_path": "web/src/components/chat/ChatView.tsx"},
+					Result:      "export function ChatView({ projectId, threadId, ... }: ChatViewProps) { ... }",
+					Status:      "done", DurationMs: 86, FilePath: "web/src/components/chat/ChatView.tsx",
 				}),
 			},
 		},
@@ -483,12 +483,12 @@ func (m *MockBridge) seedMainMessages(base time.Time) {
 			CreatedAt: mockTS(base, 4),
 			Parts: []ContentPart{
 				toolPart(ToolPart{
-					ID: "tool-3", Name: "Edit", Summary: "更新 internal/webui/bridge.go",
-					ArgsPreview: `{"file_path":"internal/webui/bridge.go"}`,
-					Input:       map[string]any{"file_path": "internal/webui/bridge.go"},
-					Result:      "Updated bridge.go",
-					Status:      "done", DurationMs: 142, FilePath: "internal/webui/bridge.go",
-					Additions: 86, Deletions: 4,
+					ID: "tool-3", Name: "Edit", Summary: "精简 web/src/App.tsx 顶栏与右侧动作",
+					ArgsPreview: `{"file_path":"web/src/App.tsx"}`,
+					Input:       map[string]any{"file_path": "web/src/App.tsx"},
+					Result:      "Updated App.tsx",
+					Status:      "done", DurationMs: 142, FilePath: "web/src/App.tsx",
+					Additions: 24, Deletions: 18,
 				}),
 			},
 		},
@@ -513,32 +513,32 @@ func (m *MockBridge) seedMainMessages(base time.Time) {
 			ID: "m8", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 7),
 			Parts: []ContentPart{
-				reportPart("t2", "Mygo 窗口集成", "task1", "Mygo 窗口模式已完成：随机 loopback 端口、URL 加载、关闭后干净退出。", "done"),
+				reportPart("t2", "侧栏与看板", "task1", "侧栏与看板已完成：项目分组、线程树、四列看板联动，已合入 master。", "done"),
 			},
 		},
 		{
 			ID: "m9", Role: "user", AuthorLabel: "你", CreatedAt: mockTS(base, 8),
-			Parts: []ContentPart{textPart("顺便把 Mock 数据丰富一点，主对话要有 20 条以上，覆盖所有 ContentPart 类型。")},
+			Parts: []ContentPart{textPart("侧栏选中态别用边框，改成淡底色块；右侧任务卡也去掉外框，进度条细一点。")},
 		},
 		{
 			ID: "m10", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 9),
-			Parts:     []ContentPart{textPart("## Mock 数据覆盖\n\n| 类型 | 数量 | 状态 |\n| --- | --- | --- |\n| 项目 | 3 | SuperIU / Magpie / SMA |\n| 线程 | 8 | claude / codex / agy / pi |\n| 任务 | 6 | todo / running / review / done |\n| 收件箱 | 3 | 带 options |\n| 主对话 | 22 | 含 thinking / tool / progress_card / report |\n\n所有写操作都会真实修改内存并广播事件。")},
+			Parts:     []ContentPart{textPart("## 视觉统一\n\n| 区域 | 旧样式 | 新样式 |\n| --- | --- | --- |\n| 左栏 | 1px 边框 + 方框搜索 | 底色块分层，搜索无边框 |\n| 标签栏 | 方盒 + 紫色下划线 | 无边框淡底色激活态 |\n| 右侧任务卡 | 灰描边 + 黑粗进度条 | 无边框卡片 + 状态色细条 |\n| 消息正文 | 行内代码描边、表格竖线 | 通透底色块、仅横线 |\n\nWebUI 亮/暗两套都跟着 token 走，截图验收在 18889 上做。")},
 		},
 		{
 			ID: "m11", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 10),
-			Parts:     []ContentPart{thinkingPart("检查 progress_card 的 JSON 结构，确认 Go struct 序列化后是扁平的 batchId / items，而不是多包一层。", 1800)},
+			Parts:     []ContentPart{thinkingPart("检查 shell-override.css 的覆盖顺序，确认 main.tsx 最后引入它，避免被组件 CSS 反向覆盖。", 1800)},
 		},
 		{
 			ID: "m12", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 11),
 			Parts: []ContentPart{
 				toolPart(ToolPart{
-					ID: "tool-5", Name: "Bash", Summary: "npm install --no-audit --no-fund",
-					ArgsPreview: `{"command":"npm install --no-audit --no-fund"}`,
-					Input:       map[string]any{"command": "npm install --no-audit --no-fund"},
-					Result:      "npm ERR! code ENOTFOUND\nnpm ERR! network request failed",
+					ID: "tool-5", Name: "Bash", Summary: "cd web && npx tsc --noEmit",
+					ArgsPreview: `{"command":"cd web && npx tsc --noEmit"}`,
+					Input:       map[string]any{"command": "cd web && npx tsc --noEmit"},
+					Result:      "src/App.tsx(253,18): error TS2339: Property 'hideHeader' does not exist on type 'IntrinsicAttributes & ChatViewProps'.",
 					Status:      "error", DurationMs: 5120,
 				}),
 			},
@@ -546,7 +546,7 @@ func (m *MockBridge) seedMainMessages(base time.Time) {
 		{
 			ID: "m13", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 12),
-			Parts:     []ContentPart{textPart("安装依赖失败时不影响骨架验证：\n\n1. 先运行 `go test -race ./internal/webui`。\n2. 用 `--mock --serve 127.0.0.1:4189` 启动纯 HTTP 服务。\n3. 用 `curl` 验证 `/api/getBootstrap` 与 `/bridge.js`。\n4. 有网络时再执行 `node web/build.mjs` 生成完整前端资源。")},
+			Parts:     []ContentPart{textPart("类型报错是因为给 `ChatView` 传了未声明的 `hideHeader`，改为在 `shell-override.css` 里隐藏内嵌头部即可：\n\n1. `cd web && npx tsc --noEmit` 通过。\n2. `node web/build.mjs` 生成 `internal/webui/dist/`。\n3. `--mock --serve 127.0.0.1:4189` 起服务，Playwright 截图核对亮/暗主题。")},
 		},
 		{
 			ID: "m14", Role: "user", AuthorLabel: "你", CreatedAt: mockTS(base, 13),
@@ -590,25 +590,25 @@ func (m *MockBridge) seedMainMessages(base time.Time) {
 		{
 			ID: "m20", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 19),
-			Parts:     []ContentPart{textPart("## 已记录\n\n### 断线重连\n- 初始重试间隔 **2 秒**。\n- 每次失败翻倍，上限 **30 秒**。\n- 收到消息后重置间隔。\n\n### 待办\n- [ ] 把退避参数写入 `SkeletonApp` 的事件日志。\n- [ ] 在 `window.superiu.onEvent` 中暴露连接状态。")},
+			Parts:     []ContentPart{textPart("## 已记录\n\n### 断线重连\n- 初始重试间隔 **2 秒**。\n- 每次失败翻倍，上限 **30 秒**。\n- 收到消息后重置间隔。\n\n### 待办\n- [x] 在 `web/src/main.tsx` 共享单一 EventSource，避免连接池耗尽。\n- [ ] 把重连状态暴露到顶部连接指示灯。")},
 		},
 		{
 			ID: "m21", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 20),
 			Parts: []ContentPart{
 				toolPart(ToolPart{
-					ID: "tool-7", Name: "Read", Summary: "internal/webui/window.go",
-					ArgsPreview: `{"file_path":"internal/webui/window.go"}`,
-					Input:       map[string]any{"file_path": "internal/webui/window.go"},
-					Result:      "mygo.NewWindow(mygo.WindowOptions{Title: ..., URL: ...})",
-					Status:      "done", DurationMs: 64, FilePath: "internal/webui/window.go",
+					ID: "tool-7", Name: "Read", Summary: "web/src/styles/shell-override.css",
+					ArgsPreview: `{"file_path":"web/src/styles/shell-override.css"}`,
+					Input:       map[string]any{"file_path": "web/src/styles/shell-override.css"},
+					Result:      ":root { --siu-surface-sidebar: #f5f5f7; --siu-surface-main: #ffffff; }",
+					Status:      "done", DurationMs: 64, FilePath: "web/src/styles/shell-override.css",
 				}),
 			},
 		},
 		{
 			ID: "m22", Role: "assistant", AuthorLabel: "SuperIU", Agent: "claude", Model: "claude-opus-4-6",
 			CreatedAt: mockTS(base, 21),
-			Parts:     []ContentPart{textPart("骨架已就绪，汇总如下：\n\n| 检查项 | 结果 |\n| --- | --- |\n| `go build ./cmd/webui` | 通过 |\n| `go vet ./internal/webui ./cmd/webui` | 通过 |\n| `go test -race ./internal/webui` | 通过 |\n| `--mock --serve` HTTP 桥 | 可用 |\n| `/bridge.js` | 已注入 `window.superiu` |\n\n下一步等待集成真实前端页面。")},
+			Parts:     []ContentPart{textPart("三路并行已收口，汇总如下：\n\n| 检查项 | 结果 |\n| --- | --- |\n| `npx tsc --noEmit` | 通过 |\n| `node web/build.mjs` | 通过 |\n| `go build ./cmd/... ./internal/...` | 通过 |\n| `go test -count=1 ./internal/webui` | 通过 |\n| 亮/暗主题截图 | 已核对 |\n\n- **TUI 转 Chat**：会话流、Composer、流式发送已联调。\n- **侧栏与看板**：无边框标签 + 底色块分层已合入 `master`。\n- **待你拍板**：SSE 断线重连策略（已按指数退避记录）。")},
 		},
 	}
 	m.messages["p1"] = msgs
