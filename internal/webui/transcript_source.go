@@ -52,7 +52,7 @@ func rawFromTranscript(msgs []transcript.Message) []chatmerge.RawMessage {
 		rm := chatmerge.RawMessage{
 			ID:             m.ID,
 			Role:           m.Role,
-			Author:         m.Author,
+			Author:         m.AuthorLabel,
 			Agent:          m.Agent,
 			Model:          m.Model,
 			CreatedAt:      m.CreatedAt,
