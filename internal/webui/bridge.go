@@ -364,6 +364,7 @@ type PushEvent struct {
 	ProjectID string        `json:"projectId,omitempty"`
 	ThreadID  string        `json:"threadId,omitempty"`
 	Messages  []ChatMessage `json:"messages,omitempty"`
+	Streaming bool          `json:"streaming,omitempty"`
 	Items     []InboxItem   `json:"items,omitempty"`
 }
 
@@ -381,6 +382,9 @@ func (e PushEvent) MarshalJSON() ([]byte, error) {
 		m["messages"] = msgs
 		if e.ThreadID != "" {
 			m["threadId"] = e.ThreadID
+		}
+		if e.Streaming {
+			m["streaming"] = true
 		}
 	case "inbox":
 		items := e.Items
