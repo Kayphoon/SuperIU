@@ -37,6 +37,9 @@ type MockBridge struct {
 	files           map[string]string
 	streamCancels   map[string]chan struct{}
 
+	featureProgress          []FeatureProgressItem
+	featureProgressMasterSha string
+
 	nextMsgID     int
 	nextNoteID    int
 	nextTaskID    int

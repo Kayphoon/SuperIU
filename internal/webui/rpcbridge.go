@@ -205,6 +205,9 @@ type RPCBridge struct {
 	// create RPC only stores name and root.
 	leadMu    sync.Mutex
 	leadPrefs map[string]CreateProjectParams
+
+	fpMu    sync.Mutex
+	fpCache map[string]featureProgressCacheEntry
 }
 
 func NewRPCBridge(addr string) (*RPCBridge, error) {
@@ -236,6 +239,7 @@ func NewRPCBridge(addr string) (*RPCBridge, error) {
 		lastMsgSig:      map[string]string{},
 		pollWake:        make(chan struct{}, 1),
 		leadPrefs:       map[string]CreateProjectParams{},
+		fpCache:         map[string]featureProgressCacheEntry{},
 		rightPanelWidth: 380,
 		rightPanelOpen:  true,
 	}
