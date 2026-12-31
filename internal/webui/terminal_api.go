@@ -193,6 +193,12 @@ func (b *RPCBridge) GetScreen(ctx context.Context, p GetScreenParams) (ScreenRes
 	defer cancel()
 	resp, err := b.call(callCtx, rpc.Request{Op: "screen", Project: project, Thread: thread})
 	if err != nil {
+		// A thread that has not started or has ended has no screen; superiud
+		// reports that as "screen failed". Show an empty terminal instead of a
+		// failed HTTP request.
+		if strings.Contains(err.Error(), "screen failed") {
+			return ScreenResult{Text: ""}, nil
+		}
 		return ScreenResult{}, fmt.Errorf("getScreen failed: %w", err)
 	}
 	return ScreenResult{Text: resp.Text}, nil
