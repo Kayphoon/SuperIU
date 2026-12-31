@@ -2217,6 +2217,19 @@ html[lang="zh-CN"] .siu-app *,
   }
 }
 
+@media (max-width: 640px) {
+  .siu-app--int2 .siu-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 300;
+    width: 260px;
+    height: 100%;
+    box-shadow: var(--shadow-pop);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .siu-app *,
   .fv-overlay *,

@@ -156,7 +156,9 @@ export function App() {
   const [bootstrap, setBootstrap] = React.useState<BootstrapData | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [view, setView] = React.useState<MainView>(INITIAL_QUERY.view);
-  const [sidebarOpen, setSidebarOpen] = React.useState<boolean>(INITIAL_QUERY.sidebarOpen);
+  const [sidebarOpen, setSidebarOpen] = React.useState<boolean>(
+    () => INITIAL_QUERY.sidebarOpen && (typeof window === 'undefined' || window.innerWidth > 640),
+  );
   const [activeProjectId, setActiveProjectId] = React.useState<string>(INITIAL_QUERY.projectId);
   const [threadId, setThreadId] = React.useState<string | undefined>(INITIAL_QUERY.threadId || undefined);
   const [rightTab, setRightTab] = React.useState<RightPanelTab>(INITIAL_QUERY.rightTab);
