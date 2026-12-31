@@ -764,6 +764,9 @@ func (s *HTTPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 		if err = decodeJSON(r, &p); err == nil {
 			result, err = s.Bridge.SetRightPanel(ctx, p)
 		}
+	case "readFile", "writeFile", "searchMessages", "listProjectFiles", "getFileDiff":
+		s.handleExtraAPI(w, r, method)
+		return
 	default:
 		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown bridge method: %s", method))
 		return
