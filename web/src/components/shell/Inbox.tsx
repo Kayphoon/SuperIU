@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { ApiBridge, BootstrapData, InboxItem } from '../../api/types';
 import { cx, formatRelative, resolveBridge } from './AgentIcon';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -70,6 +71,7 @@ export function Inbox({ bridge, onOpenThread, onAnswered, quickActions = true }:
   const [quickBusyId, setQuickBusyId] = useState<string | null>(null);
   const [quickError, setQuickError] = useState<{ id: string; message: string } | null>(null);
   const mountedRef = useRef(true);
+  const bootSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -88,18 +90,21 @@ export function Inbox({ bridge, onOpenThread, onAnswered, quickActions = true }:
         }
         return;
       }
+      const pending = fetchVisibleBootstrap(b);
+      if (!pending) return;
+      const req = ++bootSeqRef.current;
       try {
-        const data = await b.getBootstrap();
-        if (!mountedRef.current) return;
+        const data = await pending;
+        if (!mountedRef.current || req !== bootSeqRef.current || isPageHidden()) return;
         setBoot(data);
         setItems(data.inbox);
         setError(null);
       } catch (e) {
-        if (mountedRef.current && !silent) {
+        if (mountedRef.current && !silent && req === bootSeqRef.current && !isPageHidden()) {
           setError(e instanceof Error ? e.message : '加载待拍板事项失败');
         }
       } finally {
-        if (mountedRef.current) setLoading(false);
+        if (mountedRef.current && req === bootSeqRef.current && !isPageHidden()) setLoading(false);
       }
     },
     [bridge],
@@ -111,18 +116,44 @@ export function Inbox({ bridge, onOpenThread, onAnswered, quickActions = true }:
     const b = resolveBridge(bridge);
     if (!b) return;
     const off = b.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'inbox') {
         setItems(ev.items);
       } else if (ev.type === 'snapshot' || ev.type === 'threads') {
         void load(true);
       }
     });
-    const timer = window.setInterval(() => {
-      void load(true);
-    }, 5000);
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      timer = window.setInterval(() => {
+        if (!isPageHidden()) void load(true);
+      }, 5000);
+    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          bootSeqRef.current += 1;
+          stopTimer();
+        } else {
+          startTimer();
+          void load(true);
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        void load(true);
+      }
+    });
+    startTimer();
     return () => {
       off();
-      window.clearInterval(timer);
+      stopTimer();
+      unsubLifecycle();
     };
   }, [bridge, load]);
 

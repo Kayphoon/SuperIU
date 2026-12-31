@@ -31,6 +31,7 @@ import { LiveDot } from './LiveStatus';
 import { computeLiveStatus, liveStatusText, useLiveStatus } from './live-status';
 import { MergeTrainView } from '../mergetrain';
 import { ReviewDiffPanel } from './ReviewDiffPanel';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -191,6 +192,7 @@ export function RightPanel({
   const mountedRef = useRef(true);
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
+  const bootSeqRef = useRef(0);
   const contextReqSeqRef = useRef(0);
   const diffReqSeqRef = useRef(0);
   const detailReqSeqRef = useRef(0);
@@ -250,14 +252,16 @@ export function RightPanel({
         if (mountedRef.current && !silent) setBootError('未连接 SuperIU 后端');
         return;
       }
+      const pending = fetchVisibleBootstrap(b);
+      if (!pending) return;
+      const req = ++bootSeqRef.current;
       try {
-        const data = await b.getBootstrap();
-        if (mountedRef.current) {
-          setBoot(data);
-          setBootError(null);
-        }
+        const data = await pending;
+        if (!mountedRef.current || req !== bootSeqRef.current || isPageHidden()) return;
+        setBoot(data);
+        setBootError(null);
       } catch (e) {
-        if (mountedRef.current && !silent) {
+        if (mountedRef.current && !silent && req === bootSeqRef.current && !isPageHidden()) {
           setBootError(e instanceof Error ? e.message : '加载任务失败');
         }
       }
@@ -272,12 +276,18 @@ export function RightPanel({
         if (!silent) setCtxError('未连接 SuperIU 后端');
         return;
       }
+      if (isPageHidden()) return;
       const seq = ++contextReqSeqRef.current;
       const pid = projectId;
       if (!silent) setCtxLoading(true);
       try {
         const data = await b.getContext({ projectId });
-        if (mountedRef.current && seq === contextReqSeqRef.current && projectIdRef.current === pid) {
+        if (
+          mountedRef.current &&
+          seq === contextReqSeqRef.current &&
+          projectIdRef.current === pid &&
+          !isPageHidden()
+        ) {
           setContext(data);
           setCtxError(null);
         }
@@ -286,7 +296,8 @@ export function RightPanel({
           mountedRef.current &&
           !silent &&
           seq === contextReqSeqRef.current &&
-          projectIdRef.current === pid
+          projectIdRef.current === pid &&
+          !isPageHidden()
         ) {
           setCtxError(e instanceof Error ? e.message : '加载 Context 失败');
         }
@@ -295,7 +306,8 @@ export function RightPanel({
           mountedRef.current &&
           !silent &&
           seq === contextReqSeqRef.current &&
-          projectIdRef.current === pid
+          projectIdRef.current === pid &&
+          !isPageHidden()
         ) {
           setCtxLoading(false);
         }
@@ -311,12 +323,18 @@ export function RightPanel({
         if (!silent) setDiffError('未连接 SuperIU 后端');
         return;
       }
+      if (isPageHidden()) return;
       const seq = ++diffReqSeqRef.current;
       const pid = projectId;
       if (!silent) setDiffLoading(true);
       try {
         const data = await b.getProjectDiff({ projectId });
-        if (mountedRef.current && seq === diffReqSeqRef.current && projectIdRef.current === pid) {
+        if (
+          mountedRef.current &&
+          seq === diffReqSeqRef.current &&
+          projectIdRef.current === pid &&
+          !isPageHidden()
+        ) {
           setDiff(data);
           setDiffError(null);
         }
@@ -325,7 +343,8 @@ export function RightPanel({
           mountedRef.current &&
           !silent &&
           seq === diffReqSeqRef.current &&
-          projectIdRef.current === pid
+          projectIdRef.current === pid &&
+          !isPageHidden()
         ) {
           setDiffError(e instanceof Error ? e.message : '加载 Diff 失败');
         }
@@ -334,7 +353,8 @@ export function RightPanel({
           mountedRef.current &&
           !silent &&
           seq === diffReqSeqRef.current &&
-          projectIdRef.current === pid
+          projectIdRef.current === pid &&
+          !isPageHidden()
         ) {
           setDiffLoading(false);
         }
@@ -343,16 +363,28 @@ export function RightPanel({
     [bridge, projectId],
   );
 
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  const diffRef = useRef(diff);
+  diffRef.current = diff;
+  const ctxLoadingRef = useRef(ctxLoading);
+  ctxLoadingRef.current = ctxLoading;
+  const diffLoadingRef = useRef(diffLoading);
+  diffLoadingRef.current = diffLoading;
+
   useEffect(() => {
     void loadBoot();
     const b = resolveBridge(bridge);
     if (!b) return;
     const off = b.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'tasks' || ev.type === 'threads' || ev.type === 'snapshot') {
         void loadBoot(true);
       }
     });
-    // Pause polling while hidden; resync immediately when visible again.
+    // Pause polling while hidden; shared lifecycle resyncs current tab on return.
     let timer: number | undefined;
     const stopTimer = () => {
       if (timer !== undefined) {
@@ -361,32 +393,43 @@ export function RightPanel({
       }
     };
     const startTimer = () => {
-      if (timer !== undefined || document.hidden) return;
+      if (timer !== undefined || isPageHidden()) return;
       timer = window.setInterval(() => {
-        if (!document.hidden) void loadBoot(true);
+        if (!isPageHidden()) void loadBoot(true);
       }, 5000);
     };
-    const onVisibility = () => {
-      if (document.hidden) {
-        stopTimer();
-      } else {
-        startTimer();
-        void loadBoot(true);
+    const resume = () => {
+      void loadBoot(true);
+      if (activeTabRef.current === 'context') {
+        // A pre-hide non-silent load may have left loading set; retry openly.
+        void loadContext(contextRef.current === null || ctxLoadingRef.current);
+      }
+      if (activeTabRef.current === 'diff') {
+        void loadDiff(diffRef.current === null || diffLoadingRef.current);
       }
     };
-    const onOnline = () => {
-      if (!document.hidden) void loadBoot(true);
-    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          bootSeqRef.current += 1;
+          contextReqSeqRef.current += 1;
+          diffReqSeqRef.current += 1;
+          stopTimer();
+        } else {
+          startTimer();
+          resume();
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        resume();
+      }
+    });
     startTimer();
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('online', onOnline);
     return () => {
       off();
       stopTimer();
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('online', onOnline);
+      unsubLifecycle();
     };
-  }, [bridge, loadBoot]);
+  }, [bridge, loadBoot, loadContext, loadDiff]);
 
   // Drop tool signals whenever the authoritative base status leaves working.
   useEffect(() => {
@@ -438,6 +481,7 @@ export function RightPanel({
     const b = resolveBridge(bridge);
     if (!b) return;
     const off = b.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'context' && ev.projectId === projectId) {
         void loadContext(true);
       }

@@ -21,6 +21,7 @@ import { InlineApprovalBar } from './InlineApprovalBar';
 import { EmptyState } from './EmptyState';
 import { WorkingStrip } from './WorkingStrip';
 import { matchesConversationEvent, mergeChatMessages } from './messageMerge';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 import '../../styles/tokens.css';
 import './ChatView.css';
 
@@ -82,6 +83,8 @@ export function ChatView({
   const initialReqRef = React.useRef(0);
   const silentSeqRef = React.useRef(0);
   const bootReqRef = React.useRef(0);
+  const loadedKeyRef = React.useRef<string | null>(null);
+  const lastResumeRef = React.useRef(0);
   const mountedRef = React.useRef(true);
   const bootstrapRef = React.useRef<BootstrapData | null>(null);
   const errorSourceRef = React.useRef<'messages' | 'bootstrap' | null>(null);
@@ -124,6 +127,8 @@ export function ChatView({
         if (!silent) setLoading(false);
         return;
       }
+      if (isPageHidden()) return;
+      const key = `${projectId}:${currentThreadId ?? ''}`;
 
       if (silent) {
         // Silent refresh: never invalidates a non-silent load's request id.
@@ -135,14 +140,15 @@ export function ChatView({
             threadId: currentThreadId,
             limit: 200,
           });
-          if (!mountedRef.current || seq !== silentSeqRef.current) return;
+          if (!mountedRef.current || seq !== silentSeqRef.current || isPageHidden()) return;
           setMessages((prev) => mergeChatMessages(prev, res.messages ?? [], { replaceAll: true }));
           if (res.title) setFetchedTitle(res.title);
           setScopedError('messages', null);
+          loadedKeyRef.current = key;
         } catch {
           // Silent refresh failures are intentionally not surfaced in the banner.
         } finally {
-          if (mountedRef.current && seq === silentSeqRef.current) {
+          if (mountedRef.current && seq === silentSeqRef.current && !isPageHidden()) {
             setLoading(false);
           }
         }
@@ -159,17 +165,18 @@ export function ChatView({
           threadId: currentThreadId,
           limit: 200,
         });
-        if (!mountedRef.current || reqId !== initialReqRef.current) return;
+        if (!mountedRef.current || reqId !== initialReqRef.current || isPageHidden()) return;
         setMessages((prev) => mergeChatMessages(prev, res.messages ?? []));
         if (res.title) setFetchedTitle(res.title);
         setScopedError('messages', null);
         forceScrollRef.current = true;
+        loadedKeyRef.current = key;
       } catch (e) {
-        if (mountedRef.current && reqId === initialReqRef.current) {
+        if (mountedRef.current && reqId === initialReqRef.current && !isPageHidden()) {
           setScopedError('messages', '无法加载对话，请检查连接后重试');
         }
       } finally {
-        if (mountedRef.current && reqId === initialReqRef.current) {
+        if (mountedRef.current && reqId === initialReqRef.current && !isPageHidden()) {
           setLoading(false);
         }
       }
@@ -180,15 +187,17 @@ export function ChatView({
   const loadBootstrap = React.useCallback(
     async (silent?: boolean) => {
       if (!bridge) return;
+      const pending = fetchVisibleBootstrap(bridge);
+      if (!pending) return;
       const req = ++bootReqRef.current;
       try {
-        const data = await bridge.getBootstrap();
-        if (!mountedRef.current || req !== bootReqRef.current) return;
+        const data = await pending;
+        if (!mountedRef.current || req !== bootReqRef.current || isPageHidden()) return;
         setBootstrap(data);
         bootstrapRef.current = data;
         setScopedError('bootstrap', null);
       } catch (e) {
-        if (!silent && mountedRef.current && req === bootReqRef.current) {
+        if (!silent && mountedRef.current && req === bootReqRef.current && !isPageHidden()) {
           setScopedError('bootstrap', '无法加载项目信息，请检查连接后重试');
         }
       }
@@ -214,6 +223,7 @@ export function ChatView({
     setAtBottom(true);
     scrolledRef.current = false;
     setScrolled(false);
+    loadedKeyRef.current = null;
     void loadMessages();
   }, [loadMessages]);
 
@@ -221,10 +231,43 @@ export function ChatView({
     void loadBootstrap();
   }, [loadBootstrap]);
 
+  // Shared visibility lifecycle: drop in-flight pre-hide responses on hide;
+  // on return fetch bootstrap + latest messages for the current conversation.
+  React.useEffect(() => {
+    if (!bridge) return;
+    const resume = () => {
+      void loadBootstrap(true);
+      const key = `${projectId}:${currentThreadId ?? ''}`;
+      if (loadedKeyRef.current === key) void loadMessages({ silent: true });
+      else void loadMessages();
+    };
+    return subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          initialReqRef.current += 1;
+          silentSeqRef.current += 1;
+          bootReqRef.current += 1;
+          lastResumeRef.current = 0;
+          return;
+        }
+        lastResumeRef.current = Date.now();
+        resume();
+        return;
+      }
+      if (ev.type === 'online' && !ev.hidden) {
+        const now = Date.now();
+        if (now - lastResumeRef.current < 180) return;
+        lastResumeRef.current = now;
+        resume();
+      }
+    });
+  }, [bridge, projectId, currentThreadId, loadBootstrap, loadMessages]);
+
   // Live push events.
   React.useEffect(() => {
     if (!bridge) return;
     const off = bridge.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'messages') {
         const matched = matchesConversationEvent(
           { projectId: ev.projectId, threadId: ev.threadId },

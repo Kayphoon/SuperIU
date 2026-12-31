@@ -20,6 +20,7 @@ import {
   statusLabel,
   taskStatusLabel,
 } from './AgentIcon';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -63,6 +64,7 @@ export function BoardView({ projectId, onOpenThread, onOpenTask, bridge }: Board
   const [updatingStatus, setUpdatingStatus] = useState<TaskStatus | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const bootSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -81,18 +83,20 @@ export function BoardView({ projectId, onOpenThread, onOpenTask, bridge }: Board
         }
         return;
       }
+      const pending = fetchVisibleBootstrap(b);
+      if (!pending) return;
+      const req = ++bootSeqRef.current;
       try {
-        const data = await b.getBootstrap();
-        if (mountedRef.current) {
-          setBoot(data);
-          setError(null);
-        }
+        const data = await pending;
+        if (!mountedRef.current || req !== bootSeqRef.current || isPageHidden()) return;
+        setBoot(data);
+        setError(null);
       } catch (e) {
-        if (mountedRef.current && !silent) {
+        if (mountedRef.current && !silent && req === bootSeqRef.current && !isPageHidden()) {
           setError(e instanceof Error ? e.message : '加载看板失败');
         }
       } finally {
-        if (mountedRef.current) setLoading(false);
+        if (mountedRef.current && req === bootSeqRef.current && !isPageHidden()) setLoading(false);
       }
     },
     [bridge],
@@ -104,16 +108,42 @@ export function BoardView({ projectId, onOpenThread, onOpenTask, bridge }: Board
     const b = resolveBridge(bridge);
     if (!b) return;
     const off = b.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'tasks' || ev.type === 'threads' || ev.type === 'snapshot') {
         void load(true);
       }
     });
-    const timer = window.setInterval(() => {
-      void load(true);
-    }, 5000);
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      timer = window.setInterval(() => {
+        if (!isPageHidden()) void load(true);
+      }, 5000);
+    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          bootSeqRef.current += 1;
+          stopTimer();
+        } else {
+          startTimer();
+          void load(true);
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        void load(true);
+      }
+    });
+    startTimer();
     return () => {
       off();
-      window.clearInterval(timer);
+      stopTimer();
+      unsubLifecycle();
     };
   }, [bridge, load]);
 

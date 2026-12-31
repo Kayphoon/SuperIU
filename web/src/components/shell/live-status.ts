@@ -10,6 +10,7 @@ import type {
 } from '../../api/types';
 import { mergeChatMessages } from '../chat/messageMerge';
 import { resolveBridge } from './AgentIcon';
+import { subscribePageLifecycle } from '../../lib/visibility';
 
 export type LiveTone = 'active' | 'waiting' | 'failed' | 'done' | 'idle';
 
@@ -81,9 +82,7 @@ class LiveStatusStore {
   private attached = false;
   private hidden = false;
   private offEvent?: () => void;
-  private onVisibility?: () => void;
-  private onOnline?: () => void;
-  private onOffline?: () => void;
+  private offLifecycle?: () => void;
 
   constructor(private readonly bridge?: ApiBridge) {}
 
@@ -124,22 +123,20 @@ class LiveStatusStore {
     if (typeof document !== 'undefined') {
       this.hidden = document.hidden;
       this.syncHiddenAttribute();
-      this.onVisibility = () => {
+    }
+    this.offLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
         const wasHidden = this.hidden;
-        this.hidden = document.hidden;
+        this.hidden = ev.hidden;
         this.syncHiddenAttribute();
         // Paused in the background; on return drop stale tool signals and let
-        // the panels resync bootstrap from their own visibility handlers.
+        // the panels resync bootstrap from their shared visibility handler.
         if (!this.hidden && wasHidden) this.clearSignals();
-      };
-      document.addEventListener('visibilitychange', this.onVisibility);
-    }
-    if (typeof window !== 'undefined') {
-      this.onOnline = () => this.clearSignals();
-      this.onOffline = () => this.clearSignals();
-      window.addEventListener('online', this.onOnline);
-      window.addEventListener('offline', this.onOffline);
-    }
+      } else if (ev.type === 'online' || ev.type === 'offline') {
+        // While hidden the panels stay frozen; resume clears them on show.
+        if (!this.hidden) this.clearSignals();
+      }
+    });
     if (this.bridge) {
       this.offEvent = this.bridge.onEvent((ev) => this.handleEvent(ev));
     }
@@ -150,16 +147,8 @@ class LiveStatusStore {
     this.attached = false;
     this.offEvent?.();
     this.offEvent = undefined;
-    if (typeof document !== 'undefined' && this.onVisibility) {
-      document.removeEventListener('visibilitychange', this.onVisibility);
-    }
-    if (typeof window !== 'undefined') {
-      if (this.onOnline) window.removeEventListener('online', this.onOnline);
-      if (this.onOffline) window.removeEventListener('offline', this.onOffline);
-    }
-    this.onVisibility = undefined;
-    this.onOnline = undefined;
-    this.onOffline = undefined;
+    this.offLifecycle?.();
+    this.offLifecycle = undefined;
     if (typeof document !== 'undefined') {
       delete document.documentElement.dataset.siuHidden;
     }

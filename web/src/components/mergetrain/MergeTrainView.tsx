@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiBridge } from '../../api/types';
+import { isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 import './MergeTrainView.css';
 
 export type MergeTrainStage = 'testing' | 'merging' | 'pushing';
@@ -352,17 +353,18 @@ export function MergeTrainView({
 
   const refresh = useCallback(async () => {
     if (!projectId || !projectId.trim()) return;
+    if (isPageHidden()) return;
     const seq = ++requestSeqRef.current;
     try {
       const raw = await requestMergeTrainStatus(bridge, projectId);
-      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+      if (!mountedRef.current || seq !== requestSeqRef.current || isPageHidden()) return;
       const next = normalizeStatus(raw);
       hasStatusRef.current = true;
       setStatus(next);
       setUsingFallback(false);
       setLoadError(null);
     } catch (err) {
-      if (!mountedRef.current || seq !== requestSeqRef.current) return;
+      if (!mountedRef.current || seq !== requestSeqRef.current || isPageHidden()) return;
       const msg = err instanceof Error ? err.message : String(err);
       setLoadError(msg);
       if (!hasStatusRef.current) {
@@ -371,7 +373,7 @@ export function MergeTrainView({
         setStatus(buildDemoStatus());
       }
     } finally {
-      if (mountedRef.current && seq === requestSeqRef.current) setLoading(false);
+      if (mountedRef.current && seq === requestSeqRef.current && !isPageHidden()) setLoading(false);
     }
   }, [bridge, projectId]);
 
@@ -393,17 +395,36 @@ export function MergeTrainView({
 
     setLoading(true);
     void refresh();
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      void refresh();
-    }, 5000);
-    const onVisibility = () => {
-      if (typeof document !== 'undefined' && !document.hidden) void refresh();
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
     };
-    document.addEventListener('visibilitychange', onVisibility);
+    const startTimer = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      timer = window.setInterval(() => {
+        if (!isPageHidden()) void refresh();
+      }, 5000);
+    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          requestSeqRef.current += 1;
+          stopTimer();
+        } else {
+          startTimer();
+          void refresh();
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        void refresh();
+      }
+    });
+    startTimer();
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
+      stopTimer();
+      unsubLifecycle();
     };
   }, [refresh]);
 

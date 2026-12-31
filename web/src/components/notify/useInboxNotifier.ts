@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiBridge, InboxItem } from '../../api/types';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 
 export const SETTINGS_STORAGE_KEY = 'superiu.webui.settings';
 export const NOTIFY_SETTINGS_EVENT = 'superiu-settings-changed';
@@ -157,10 +158,12 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
     if (typeof window === 'undefined') return;
     const sync = () => setPermission(getNotificationPermission());
     window.addEventListener('focus', sync);
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', sync);
+    const unsubVisibility = subscribePageLifecycle((event) => {
+      if (event.type === 'visibility') sync();
+    });
     return () => {
       window.removeEventListener('focus', sync);
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', sync);
+      unsubVisibility();
     };
   }, []);
 
@@ -308,11 +311,15 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
     prevIdsRef.current = new Set();
     let alive = true;
     let lastRefresh = Date.now();
+    let loadSeq = 0;
 
     const loadBootstrap = async () => {
+      const pending = fetchVisibleBootstrap(bridge);
+      if (!pending) return;
+      const req = ++loadSeq;
       try {
-        const boot = await bridge.getBootstrap();
-        if (!alive) return;
+        const boot = await pending;
+        if (!alive || req !== loadSeq) return;
         lastRefresh = Date.now();
         applyInboxItems(boot.inbox);
       } catch {
@@ -325,24 +332,51 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
     const off = bridge.onEvent((ev) => {
       if (!alive) return;
       if (ev.type === 'inbox') {
+        // Inbox notifications are user-facing and stay active while hidden;
+        // this path uses the push payload directly (no view refresh request).
         lastRefresh = Date.now();
         applyInboxItems(ev.items);
       } else if (ev.type === 'snapshot') {
+        if (isPageHidden()) return;
         if (Date.now() - lastRefresh > SNAPSHOT_FALLBACK_INTERVAL_MS) {
           void loadBootstrap();
         }
       }
     });
 
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      void loadBootstrap();
-    }, INBOX_POLL_INTERVAL_MS);
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      timer = window.setInterval(() => {
+        if (!isPageHidden()) void loadBootstrap();
+      }, INBOX_POLL_INTERVAL_MS);
+    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          loadSeq += 1;
+          stopTimer();
+        } else {
+          startTimer();
+          void loadBootstrap();
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        void loadBootstrap();
+      }
+    });
+    startTimer();
 
     return () => {
       alive = false;
       off();
-      window.clearInterval(timer);
+      stopTimer();
+      unsubLifecycle();
     };
   }, [bridgeOption, applyInboxItems]);
 

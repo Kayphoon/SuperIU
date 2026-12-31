@@ -5,6 +5,7 @@ import type { ApiBridge, BootstrapData, WorkerThread } from '../../api/types';
 import { AgentIcon, agentLabel, cx, resolveBridge } from './AgentIcon';
 import { LiveDot, LiveStatusLine } from './LiveStatus';
 import { computeLiveStatus, liveStatusText, useLiveStatus } from './live-status';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -144,6 +145,7 @@ export function Sidebar({
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const bootSeqRef = useRef(0);
   const liveStore = useLiveStatus(bridge);
 
   useEffect(() => {
@@ -163,18 +165,20 @@ export function Sidebar({
         }
         return;
       }
+      const pending = fetchVisibleBootstrap(b);
+      if (!pending) return;
+      const req = ++bootSeqRef.current;
       try {
-        const boot = await b.getBootstrap();
-        if (mountedRef.current) {
-          setData(boot);
-          setError(null);
-        }
+        const boot = await pending;
+        if (!mountedRef.current || req !== bootSeqRef.current || isPageHidden()) return;
+        setData(boot);
+        setError(null);
       } catch (e) {
-        if (mountedRef.current && !silent) {
+        if (mountedRef.current && !silent && req === bootSeqRef.current && !isPageHidden()) {
           setError('无法加载项目列表，请检查连接后重试');
         }
       } finally {
-        if (mountedRef.current) setLoading(false);
+        if (mountedRef.current && req === bootSeqRef.current && !isPageHidden()) setLoading(false);
       }
     },
     [bridge],
@@ -186,12 +190,12 @@ export function Sidebar({
     const b = resolveBridge(bridge);
     if (!b) return;
     const off = b.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'snapshot' || ev.type === 'threads' || ev.type === 'tasks' || ev.type === 'inbox') {
         void load(true);
       }
     });
-    // Pause bootstrap polling while the page is in the background and resync
-    // immediately when it comes back.
+    // Pause bootstrap polling while hidden; shared lifecycle resyncs on return.
     let timer: number | undefined;
     const stopTimer = () => {
       if (timer !== undefined) {
@@ -200,30 +204,29 @@ export function Sidebar({
       }
     };
     const startTimer = () => {
-      if (timer !== undefined || document.hidden) return;
+      if (timer !== undefined || isPageHidden()) return;
       timer = window.setInterval(() => {
-        if (!document.hidden) void load(true);
+        if (!isPageHidden()) void load(true);
       }, 5000);
     };
-    const onVisibility = () => {
-      if (document.hidden) {
-        stopTimer();
-      } else {
-        startTimer();
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          bootSeqRef.current += 1;
+          stopTimer();
+        } else {
+          startTimer();
+          void load(true);
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
         void load(true);
       }
-    };
-    const onOnline = () => {
-      if (!document.hidden) void load(true);
-    };
+    });
     startTimer();
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('online', onOnline);
     return () => {
       off();
       stopTimer();
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('online', onOnline);
+      unsubLifecycle();
     };
   }, [bridge, load]);
 
