@@ -1,8 +1,8 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { ApiBridge, BootstrapData, GtdStatus, WorkerThread } from '../../api/types';
-import { AgentIcon, StatusDot, cx, resolveBridge, statusLabel } from './AgentIcon';
+import type { ApiBridge, BootstrapData, WorkerThread } from '../../api/types';
+import { AgentIcon, StatusDot, agentLabel, cx, resolveBridge, statusLabel } from './AgentIcon';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -10,29 +10,23 @@ export interface SidebarProps {
   activeProjectId?: string;
   activeThreadId?: string;
   view: 'chat' | 'inbox' | 'board' | 'search';
+  memoryOpen?: boolean;
   onSelectChat: (projectId: string, threadId?: string) => void;
   onSelectView: (view: 'inbox' | 'board') => void;
-  onOpenSearch?: () => void;
+  onOpenMemory?: (projectId: string) => void;
   onOpenSettings?: () => void;
   bridge?: ApiBridge;
 }
 
-type GtdFilter = 'all' | 'in_progress' | 'inbox' | 'done';
+const PROJECT_FALLBACK_COLORS = ['#c26d3d', '#4f8a5b', '#b8862f', '#5b8fa8', '#a05a2c'];
+// Legacy cold-purple project colors from older mock/seed data are mapped onto
+// the warm oat/charcoal palette instead of painting purple dots in the rail.
+const COLD_PROJECT_COLORS = new Set(['#6366f1', '#8b7cf6', '#818cf8', '#4f46e5', '#3b82f6']);
 
-const GTD_OPTIONS: Array<{ value: GtdFilter; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'in_progress', label: '进行中' },
-  { value: 'inbox', label: '待处理' },
-  { value: 'done', label: '已完成' },
-];
-
-const PROJECT_FALLBACK_COLORS = ['#8b7cf6', '#10b981', '#f59e0b', '#3b82f6', '#ec4899'];
-
-function effectiveGtd(thread: WorkerThread): GtdStatus {
-  if (thread.gtd) return thread.gtd;
-  if (thread.status === 'done') return 'done';
-  if (thread.status === 'needs_input' || thread.status === 'idle') return 'inbox';
-  return 'in_progress';
+function projectColor(color: string | undefined, index: number): string {
+  const fallback = PROJECT_FALLBACK_COLORS[index % PROJECT_FALLBACK_COLORS.length];
+  if (!color) return fallback;
+  return COLD_PROJECT_COLORS.has(color.trim().toLowerCase()) ? fallback : color;
 }
 
 function shortMachine(machine?: string): string {
@@ -54,11 +48,11 @@ function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
-function SearchIcon() {
+function GlobalIcon() {
   return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M10.2 10.2L13.4 13.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      <circle cx="8" cy="8" r="2.3" fill="currentColor" />
     </svg>
   );
 }
@@ -88,6 +82,20 @@ function BoardIcon() {
   );
 }
 
+function MemoryIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M6.2 3.2c-1.4 0-2.5 1-2.5 2.3-1 .3-1.7 1.1-1.7 2.1 0 .9.5 1.6 1.3 2-.1.3-.1.6-.1.8 0 1.4 1.2 2.5 2.7 2.5.8 0 1.5-.3 2-.8V3.9c-.4-.4-1-.7-1.7-.7zM9.8 3.2c1.4 0 2.5 1 2.5 2.3 1 .3 1.7 1.1 1.7 2.1 0 .9-.5 1.6-1.3 2 .1.3.1.6.1.8 0 1.4-1.2 2.5-2.7 2.5-.8 0-1.5-.3-2-.8V3.9c.4-.4 1-.7 1.7-.7z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 interface ThreadGroup {
   taskId?: string;
   threads: WorkerThread[];
@@ -113,17 +121,16 @@ export function Sidebar({
   activeProjectId,
   activeThreadId,
   view,
+  memoryOpen,
   onSelectChat,
   onSelectView,
-  onOpenSearch,
+  onOpenMemory,
   onOpenSettings,
   bridge,
 }: SidebarProps) {
   const [data, setData] = useState<BootstrapData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
-  const [gtd, setGtd] = useState<GtdFilter>('all');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [showNewProject, setShowNewProject] = useState(false);
   const [form, setForm] = useState({
@@ -134,7 +141,6 @@ export function Sidebar({
   });
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -213,40 +219,34 @@ export function Sidebar({
     return map;
   }, [tasks]);
 
-  const q = query.trim().toLowerCase();
+  const activeProjects = useMemo(() => projects.filter((p) => !p.archived), [projects]);
 
-  const filteredProjects = useMemo(() => {
-    const activeProjects = projects.filter((p) => !p.archived);
-    const gtdMatch = (t: WorkerThread) => gtd === 'all' || effectiveGtd(t) === gtd;
-    return activeProjects
-      .map((project) => {
-        const projectThreads = threadsByProject.get(project.id) ?? [];
-        const projectMatches =
-          !q ||
-          project.name.toLowerCase().includes(q) ||
-          project.path.toLowerCase().includes(q) ||
-          (project.machine ?? '').toLowerCase().includes(q) ||
-          (project.leadModel ?? '').toLowerCase().includes(q);
-        const matchingThreads = projectThreads.filter((t) => {
-          if (!gtdMatch(t)) return false;
-          if (!q || projectMatches) return true;
-          return (
-            t.title.toLowerCase().includes(q) ||
-            t.id.toLowerCase().includes(q) ||
-            (t.taskId ?? '').toLowerCase().includes(q) ||
-            (t.branch ?? '').toLowerCase().includes(q) ||
-            (t.agent ?? '').toLowerCase().includes(q) ||
-            (t.model ?? '').toLowerCase().includes(q)
-          );
-        });
-        const visible = gtd === 'all' ? projectMatches || matchingThreads.length > 0 : matchingThreads.length > 0;
-        return { project, threads: matchingThreads, visible };
-      })
-      .filter((x) => x.visible);
-  }, [projects, threadsByProject, q, gtd]);
+  // Global entry: prefer a real global project, else the active project's
+  // main conversation, else the first project's lead conversation.
+  const globalProject = useMemo(() => {
+    const named = activeProjects.find((p) => p.id === 'global' || /全局|global/i.test(p.name));
+    if (named) return named;
+    return activeProjects.find((p) => p.id === activeProjectId) ?? activeProjects[0];
+  }, [activeProjects, activeProjectId]);
+
+  const machineName = useMemo(() => {
+    const first = activeProjects.find((p) => p.machine)?.machine;
+    const short = shortMachine(first);
+    if (short && short !== '本机') return short;
+    const server = data?.connection.serverName || '';
+    // Real daemons can report a socket path here; only show a short machine name.
+    return server && !server.includes('/') && server.length <= 24 ? server : '';
+  }, [activeProjects, data]);
+
+  const footerMachine = machineName ? `本机 · ${machineName}` : '本机';
 
   const toggleProject = (id: string) => {
     setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const openProjectBoard = (projectId: string) => {
+    onSelectChat(projectId);
+    onSelectView('board');
   };
 
   const openNewProject = () => {
@@ -290,103 +290,67 @@ export function Sidebar({
 
   const models = data?.models ?? [];
   const selectedModelOptions = models.length > 0 ? models : null;
+  const globalActive =
+    view === 'chat' && Boolean(globalProject) && activeProjectId === globalProject?.id && !activeThreadId;
 
   return (
     <aside className="siu-sidebar" aria-label="SuperIU 导航">
-      <header className="siu-sidebar-head">
-        <div className="siu-brand">
-          <span className="siu-brand-name">SuperIU</span>
-          <span
-            className={cx('siu-conn-dot', connectionOk ? 'is-ok' : 'is-off')}
-            title={`${connectionLabel}${data?.connection.serverName ? ` · ${data.connection.serverName}` : ''}`}
-            role="img"
-            aria-label={connectionLabel}
-          />
-        </div>
-        <button type="button" className="siu-icon-btn siu-new-btn" title="新建项目" aria-label="新建项目" onClick={openNewProject}>
-          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-            <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        </button>
-      </header>
-
-      <div className="siu-search">
-        <span className="siu-search-icon">
-          <SearchIcon />
-        </span>
-        <input
-          ref={searchRef}
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索项目、线程…"
-          aria-label="搜索项目、线程"
-          spellCheck={false}
-        />
-        <button
-          type="button"
-          className="siu-search-global"
-          title="打开全局会话搜索"
-          aria-label="打开全局会话搜索"
-          onClick={() => (onOpenSearch ? onOpenSearch() : searchRef.current?.focus())}
-        >
-          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-            <path
-              d="M6.4 3.4h6.2v6.2M12.6 3.4L7.1 8.9M12 9.6v2.2c0 .4-.3.8-.8.8H4.2c-.5 0-.8-.4-.8-.8V4.8c0-.5.3-.8.8-.8h2.2"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-      </div>
-
-      <nav className="siu-nav" aria-label="固定入口">
-        <button
-          type="button"
-          className={cx('siu-nav-item', view === 'inbox' && 'is-active')}
-          onClick={() => onSelectView('inbox')}
-        >
-          <span className="siu-nav-icon">
-            <InboxIcon />
-          </span>
-          <span className="siu-nav-label">Inbox 待你拍板</span>
-          {inboxCount > 0 && <span className="siu-count-badge">{inboxCount}</span>}
-        </button>
-        <button
-          type="button"
-          className={cx('siu-nav-item', view === 'board' && 'is-active')}
-          onClick={() => onSelectView('board')}
-        >
-          <span className="siu-nav-icon">
-            <BoardIcon />
-          </span>
-          <span className="siu-nav-label">需求看板</span>
-        </button>
-      </nav>
-
-      <div className="siu-gtd-filter" role="group" aria-label="GTD 过滤">
-        {GTD_OPTIONS.map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            className={cx('siu-gtd-pill', gtd === opt.value && 'is-active')}
-            aria-pressed={gtd === opt.value}
-            onClick={() => setGtd(opt.value)}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="siu-section-label">
-        <span>项目</span>
-        <span className="siu-section-count">{projects.filter((p) => !p.archived).length}</span>
-      </div>
-
       <div className="siu-sidebar-scroll">
+        <nav className="siu-nav siu-nav-global" aria-label="全局入口">
+          <button
+            type="button"
+            className={cx('siu-nav-item', 'siu-global-item', globalActive && 'is-active')}
+            onClick={() => globalProject && onSelectChat(globalProject.id)}
+            disabled={!globalProject}
+            title="回到主对话"
+          >
+            <span className="siu-nav-icon">
+              <GlobalIcon />
+            </span>
+            <span className="siu-nav-label">SuperIU 全局</span>
+            <span
+              className={cx('siu-conn-dot', connectionOk ? 'is-ok' : 'is-off')}
+              title={`${connectionLabel}${data?.connection.serverName ? ` · ${data.connection.serverName}` : ''}`}
+              role="img"
+              aria-label={connectionLabel}
+            />
+          </button>
+          <button
+            type="button"
+            className={cx('siu-nav-item', view === 'inbox' && 'is-active')}
+            onClick={() => onSelectView('inbox')}
+          >
+            <span className="siu-nav-icon">
+              <InboxIcon />
+            </span>
+            <span className="siu-nav-label">Inbox 待拍板</span>
+            {inboxCount > 0 && <span className="siu-count-badge">{inboxCount}</span>}
+          </button>
+          <button
+            type="button"
+            className={cx('siu-nav-item', view === 'board' && 'is-active')}
+            onClick={() => onSelectView('board')}
+          >
+            <span className="siu-nav-icon">
+              <BoardIcon />
+            </span>
+            <span className="siu-nav-label">需求看板</span>
+          </button>
+        </nav>
+
+        <div className="siu-section-label">
+          <span>Projects</span>
+          <button
+            type="button"
+            className="siu-section-add"
+            title="新建项目"
+            aria-label="新建项目"
+            onClick={openNewProject}
+          >
+            +
+          </button>
+        </div>
+
         {loading && !data ? (
           <div className="siu-side-skeleton" aria-label="加载中">
             <span />
@@ -400,15 +364,19 @@ export function Sidebar({
               重试连接
             </button>
           </div>
-        ) : filteredProjects.length === 0 ? (
-          <div className="siu-side-empty">
-            {q ? '没有匹配的项目或线程' : gtd !== 'all' ? '该状态下暂无线程' : '还没有项目，点击下方「新建项目」开始'}
-          </div>
+        ) : activeProjects.length === 0 ? (
+          <div className="siu-side-empty">还没有项目，点击 Projects 右侧的 + 新建</div>
         ) : (
-          filteredProjects.map(({ project, threads: projectThreads }, projectIndex) => {
+          activeProjects.map((project, projectIndex) => {
             const isCollapsed = Boolean(collapsed[project.id]);
+            const projectThreads = threadsByProject.get(project.id) ?? [];
             const groups = groupThreads(projectThreads);
-            const color = project.color || PROJECT_FALLBACK_COLORS[projectIndex % PROJECT_FALLBACK_COLORS.length];
+            const color = projectColor(project.color, projectIndex);
+            const leadAgent = project.leadAgent ?? 'claude';
+            const mainActive =
+              view === 'chat' && activeProjectId === project.id && !activeThreadId;
+            const boardActive = view === 'board' && activeProjectId === project.id;
+            const memoryActive = Boolean(memoryOpen) && activeProjectId === project.id;
             return (
               <section className="siu-project" key={project.id} aria-label={project.name}>
                 <div className="siu-project-head">
@@ -422,11 +390,16 @@ export function Sidebar({
                     <ChevronIcon open={!isCollapsed} />
                     <span className="siu-project-color" style={{ background: color }} />
                     <span className="siu-project-name">{project.name}</span>
-                    {project.machine && (
-                      <span className="siu-machine-tag" title={project.machine}>
-                        {shortMachine(project.machine)}
-                      </span>
-                    )}
+                    <StatusDot status={project.leadStatus ?? 'idle'} />
+                  </button>
+                  <button
+                    type="button"
+                    className="siu-project-action"
+                    title="打开需求看板"
+                    aria-label={`打开 ${project.name} 需求看板`}
+                    onClick={() => openProjectBoard(project.id)}
+                  >
+                    <BoardIcon />
                   </button>
                 </div>
 
@@ -434,32 +407,52 @@ export function Sidebar({
                   <div className="siu-project-body">
                     <button
                       type="button"
-                      className={cx(
-                        'siu-side-row',
-                        'siu-main-row',
-                        view === 'chat' && activeProjectId === project.id && !activeThreadId && 'is-active',
-                      )}
+                      className={cx('siu-side-row', 'siu-main-row', mainActive && 'is-active')}
                       onClick={() => onSelectChat(project.id)}
-                      title={`主对话${project.leadModel ? ` · ${project.leadModel}` : ''}`}
+                      title={`主对话 · ${agentLabel(leadAgent)}`}
                     >
-                      <AgentIcon agent={project.leadAgent ?? 'claude'} size="xs" />
-                      <span className="siu-side-row-title">{project.leadModel || '主对话'}</span>
-                      <span className="siu-row-caption">主对话</span>
-                      <StatusDot status={project.leadStatus ?? 'idle'} />
+                      <AgentIcon agent={leadAgent} size="xs" />
+                      <span className="siu-side-row-title">主对话</span>
+                      <span className="siu-row-caption">{agentLabel(leadAgent)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={cx('siu-side-row', 'siu-board-row', boardActive && 'is-active')}
+                      onClick={() => openProjectBoard(project.id)}
+                      title={`${project.name} 需求看板`}
+                    >
+                      <span className="siu-row-icon">
+                        <BoardIcon />
+                      </span>
+                      <span className="siu-side-row-title">看板</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={cx('siu-side-row', 'siu-memory-row', memoryActive && 'is-active')}
+                      onClick={() => onOpenMemory?.(project.id)}
+                      disabled={!onOpenMemory}
+                      title={`${project.name} 记忆与上下文`}
+                    >
+                      <span className="siu-row-icon">
+                        <MemoryIcon />
+                      </span>
+                      <span className="siu-side-row-title">记忆</span>
                     </button>
 
                     {projectThreads.length > 0 && (
                       <div className="siu-thread-tree">
                         {groups.map((group, gi) => (
                           <div className="siu-thread-group" key={group.taskId ?? `ungrouped-${gi}`}>
-                            {group.taskId && (
-                              <div className="siu-task-group-head" title={taskById.get(group.taskId) ?? group.taskId}>
-                                <span className="siu-task-chip">{group.taskId}</span>
-                                <span className="siu-task-group-title">
-                                  {taskById.get(group.taskId) ?? '未命名任务'}
-                                </span>
-                              </div>
-                            )}
+                            {group.taskId &&
+                              taskById.get(group.taskId) &&
+                              !(
+                                group.threads.length === 1 &&
+                                group.threads[0].title === taskById.get(group.taskId)
+                              ) && (
+                                <div className="siu-task-group-head" title={taskById.get(group.taskId)}>
+                                  <span className="siu-task-group-title">{taskById.get(group.taskId)}</span>
+                                </div>
+                              )}
                             {group.threads.map((thread) => (
                               <button
                                 key={thread.id}
@@ -476,7 +469,6 @@ export function Sidebar({
                                 title={`${thread.title} · ${statusLabel(thread.status)}`}
                               >
                                 <StatusDot status={thread.status} spinner={thread.status === 'working'} />
-                                <AgentIcon agent={thread.agent} size="xs" />
                                 <span className="siu-side-row-title">{thread.title}</span>
                                 {thread.unread && <span className="siu-unread-dot" aria-label="未读" />}
                                 <span className="siu-worker-progress">
@@ -573,10 +565,9 @@ export function Sidebar({
           </form>
         ) : (
           <div className="siu-sidebar-foot-row">
-            <button type="button" className="siu-new-project-btn" onClick={openNewProject}>
-              <span className="siu-plus">+</span>
-              <span>新建项目</span>
-            </button>
+            <span className="siu-machine-label" title={data?.connection.serverName || undefined}>
+              {footerMachine}
+            </span>
             <button
               type="button"
               className="siu-icon-btn siu-sidebar-settings"

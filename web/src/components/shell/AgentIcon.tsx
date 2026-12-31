@@ -37,6 +37,21 @@ export function agentLabel(agent?: string): string {
   }
 }
 
+export function agentLongLabel(agent?: string): string {
+  switch (normalizeAgent(agent)) {
+    case 'claude':
+      return 'Claude Code';
+    case 'codex':
+      return 'Codex';
+    case 'agy':
+      return 'Agy';
+    case 'pi':
+      return 'Pi';
+    default:
+      return agent || 'Agent';
+  }
+}
+
 export function AgentIcon({
   agent,
   size = 'sm',

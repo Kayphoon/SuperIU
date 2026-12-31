@@ -2596,3 +2596,853 @@ html[lang="zh-CN"] .siu-app *,
   line-height: 1.45;
 }
 
+
+/* ================================================================== */
+/* SuperIU 2.0 ORBIT layout + Warm Oat / Warm Charcoal palette         */
+/*                                                                     */
+/* User-approved direction: ORBIT three-column structure with Alma's   */
+/* chat ergonomics, SuperIU's own warm-oat (light) / warm-charcoal     */
+/* (dark) surfaces, rounded borderless blocks and restrained copy.     */
+/* Tokens are appended last so they win over every component token     */
+/* block without touching component CSS variable references.           */
+/* ================================================================== */
+
+:root {
+  /* ---- core Alma tokens → warm oat ---- */
+  --background: #f5f2eb;
+  --foreground: #2c2823;
+  --secondary: #f0ece3;
+  --secondary-foreground: #5f574c;
+  --muted: #f0ece3;
+  --muted-foreground: #7a7265;
+  --card: #fbfaf7;
+  --card-foreground: #2c2823;
+  --popover: #fbfaf7;
+  --popover-foreground: #2c2823;
+  --border: #e4ded2;
+  --border-strong: #d6cfc0;
+  --input: #e4ded2;
+  --accent: #efeae1;
+  --accent-foreground: #2c2823;
+  --primary: #c26d3d;
+  --primary-foreground: #fffaf5;
+  --ring: rgba(194, 109, 61, 0.45);
+  --destructive: #b8533f;
+  --destructive-foreground: #fffaf5;
+  --success: #4f8a5b;
+  --success-foreground: #fffaf5;
+  --warning: #b8862f;
+  --warning-foreground: #fffaf5;
+  --info: #5b7f95;
+
+  /* ---- chat surfaces ---- */
+  --bubble-user: #f0ece3;
+  --bubble-user-foreground: #2c2823;
+  --code-bg: #f0ece3;
+  --code-border: #e4ded2;
+  --inline-code-bg: #f0ece3;
+  --blockquote-border: #d6cfc0;
+  --tool-bg: #f0ece3;
+  --tool-border: #e4ded2;
+  --tool-hover: #efeae1;
+  --report-bg: #fbfaf7;
+  --progress-bg: #f0ece3;
+  --selection: #ebe5da;
+  --scrollbar-thumb: #c9c1b3;
+  --scrollbar-thumb-hover: #b3aa99;
+  --syn-keyword: #a05a2c;
+  --syn-string: #4f8a5b;
+  --syn-number: #b0603a;
+  --syn-comment: #a39b8e;
+  --syn-fn: #4a6f86;
+  --syn-punct: #7a7265;
+  --agent-claude: #c96442;
+  --agent-codex: #2f8f78;
+  --agent-agy: #5b8fa8;
+  --agent-pi: #b8862f;
+
+  /* ---- shell tokens ---- */
+  --siu-bg: #fbfaf7;
+  --siu-bg-subtle: #f0ece3;
+  --siu-bg-elevated: #fbfaf7;
+  --siu-bg-muted: #f0ece3;
+  --siu-sidebar-bg: #f5f2eb;
+  --siu-card: #fbfaf7;
+  --siu-card-2: #f0ece3;
+  --siu-panel-bg: #fbfaf7;
+  --siu-surface: #f0ece3;
+  --siu-surface-2: #f0ece3;
+  --siu-surface-3: #ebe5da;
+  --siu-surface-hover: #efeae1;
+  --siu-text: #2c2823;
+  --siu-text-secondary: #5f574c;
+  --siu-text-muted: #7a7265;
+  --siu-text-faint: #a39b8e;
+  --siu-muted: #7a7265;
+  --siu-faint: #a39b8e;
+  --siu-border: #e4ded2;
+  --siu-border-soft: #e4ded2;
+  --siu-border-strong: #d6cfc0;
+  --siu-line-2: #e4ded2;
+  --siu-primary: #c26d3d;
+  --siu-primary-fg: #fffaf5;
+  --siu-primary-text: #fffaf5;
+  --siu-hover: #efeae1;
+  --siu-active: #ebe5da;
+  --siu-accent: #c26d3d;
+  --siu-accent-fg: #fffaf5;
+  --siu-accent-bg: #f0ece3;
+  --siu-accent-text: #8a5a36;
+  --siu-accent-border: #e4ded2;
+  --siu-accent-soft: rgba(194, 109, 61, 0.1);
+  --siu-accent-ring: rgba(194, 109, 61, 0.22);
+  --siu-focus-ring: rgba(194, 109, 61, 0.25);
+  --siu-focus-outline: #c26d3d;
+  --siu-focus-ring-soft: rgba(194, 109, 61, 0.4);
+  --siu-ring: rgba(194, 109, 61, 0.45);
+  --siu-kbd-bg: #f0ece3;
+  --siu-kbd-border: #e4ded2;
+  --siu-chip-bg: #f0ece3;
+  --siu-preview-bg: #f0ece3;
+  --siu-green: #4f8a5b;
+  --siu-green-bg: #e8f0e6;
+  --siu-amber: #b8862f;
+  --siu-amber-bg: #f5ecdc;
+  --siu-red: #b8533f;
+  --siu-red-bg: #f7e6e0;
+  --siu-blue: #5b7f95;
+  --siu-blue-bg: #e6eef2;
+  --siu-purple: #b8862f; /* review state uses warm amber, never purple */
+  --siu-purple-bg: #f5ecdc;
+  --siu-danger: #b8533f;
+  --siu-success: #4f8a5b;
+  --siu-warning: #b8862f;
+  --siu-info: #5b7f95;
+  --siu-violet: #a05a2c;
+  --siu-agent-claude: #c96442;
+  --siu-agent-claude-bg: #f5e6df;
+  --siu-agent-codex: #2f8f78;
+  --siu-agent-codex-bg: #e2efeb;
+  --siu-agent-agy: #5b8fa8;
+  --siu-agent-agy-bg: #e5eef3;
+  --siu-agent-pi: #b8862f;
+  --siu-agent-pi-bg: #f5ecdc;
+  --siu-progress-todo: #d8d1c4;
+  --siu-progress-running: #c26d3d;
+  --siu-progress-review: #b8862f;
+  --siu-progress-done: #4f8a5b;
+  --siu-blue-ring: rgba(91, 127, 149, 0.2);
+
+  /* ---- borderless surface tints (oat / cream) ---- */
+  --siu-surface-sidebar: #f5f2eb;
+  --siu-surface-main: #fbfaf7;
+  --siu-surface-right: #f5f2eb;
+  --siu-surface-card: #fbfaf7;
+  --siu-surface-hairline: rgba(44, 40, 35, 0.07);
+  --siu-surface-block: #f0ece3;
+  --siu-surface-block-hover: #efeae1;
+  --siu-surface-active: #ebe5da;
+  --siu-surface-code: #f0ece3;
+  --siu-surface-table-head: #f0ece3;
+  --siu-surface-composer: #f0ece3;
+  --siu-surface-composer-border: transparent;
+
+  /* ---- thread tab tokens ---- */
+  --siu-tabs-bg: #fbfaf7;
+  --siu-tabs-border: #e4ded2;
+  --siu-tab-bg: #f0ece3;
+  --siu-tab-hover-bg: #efeae1;
+  --siu-tab-active-bg: #fbfaf7;
+  --siu-tab-text: #7a7265;
+  --siu-tab-active-text: #2c2823;
+  --siu-tab-muted: #a39b8e;
+  --siu-tab-border: #e4ded2;
+  --siu-tab-hover-border: #d6cfc0;
+  --siu-tab-accent: #c26d3d;
+  --siu-tab-accent-soft: #f0ece3;
+  --siu-tab-close-hover-bg: #ebe5da;
+  --siu-tab-status-working: #5b7f95;
+  --siu-tab-status-needs-input: #b8862f;
+  --siu-tab-status-working-ring: rgba(91, 127, 149, 0.2);
+  --siu-tab-menu-bg: #fbfaf7;
+  --siu-tab-agent-claude: #c96442;
+  --siu-tab-agent-claude-bg: #f5e6df;
+  --siu-tab-agent-codex: #2f8f78;
+  --siu-tab-agent-codex-bg: #e2efeb;
+  --siu-tab-agent-agy: #5b8fa8;
+  --siu-tab-agent-agy-bg: #e5eef3;
+  --siu-tab-agent-pi: #b8862f;
+  --siu-tab-agent-pi-bg: #f5ecdc;
+  --siu-tabs-preview-bg: #fbfaf7;
+  --siu-tabs-preview-card-bg: #f0ece3;
+  --siu-tabs-preview-text: #2c2823;
+  --siu-tabs-preview-muted: #7a7265;
+  --siu-tabs-preview-faint: #a39b8e;
+  --siu-tabs-preview-border: #e4ded2;
+  --siu-tabs-preview-hover: #efeae1;
+  --siu-tabs-preview-btn-bg: #fbfaf7;
+}
+
+[data-theme='dark'] {
+  /* ---- core Alma tokens → warm charcoal ---- */
+  --background: #1b1917;
+  --foreground: #ede7df;
+  --secondary: #2a2521;
+  --secondary-foreground: #c3baad;
+  --muted: #2a2521;
+  --muted-foreground: #a99f93;
+  --card: #2a2521;
+  --card-foreground: #ede7df;
+  --popover: #2f2a25;
+  --popover-foreground: #ede7df;
+  --border: #38312b;
+  --border-strong: #4a4138;
+  --input: #38312b;
+  --accent: #2d2824;
+  --accent-foreground: #ede7df;
+  --primary: #d99b66;
+  --primary-foreground: #1b1917;
+  --ring: rgba(217, 155, 102, 0.45);
+  --destructive: #e08b78;
+  --destructive-foreground: #1b1917;
+  --success: #7fb98a;
+  --success-foreground: #10201a;
+  --warning: #e0b36a;
+  --warning-foreground: #241b0c;
+  --info: #8fb3c7;
+
+  /* ---- chat surfaces ---- */
+  --bubble-user: #2d2824;
+  --bubble-user-foreground: #ede7df;
+  --code-bg: #2a2521;
+  --code-border: #38312b;
+  --inline-code-bg: #332d28;
+  --blockquote-border: #4a4138;
+  --tool-bg: #2a2521;
+  --tool-border: #38312b;
+  --tool-hover: #2d2824;
+  --report-bg: #2a2521;
+  --progress-bg: #2a2521;
+  --selection: #332d28;
+  --scrollbar-thumb: #5c5348;
+  --scrollbar-thumb-hover: #756a5c;
+  --syn-keyword: #d99b66;
+  --syn-string: #9ac49f;
+  --syn-number: #e2a878;
+  --syn-comment: #7d7469;
+  --syn-fn: #8fb3c7;
+  --syn-punct: #a99f93;
+  --agent-claude: #e08b6c;
+  --agent-codex: #4fb39a;
+  --agent-agy: #8fb3c7;
+  --agent-pi: #e0b36a;
+
+  /* ---- shell tokens ---- */
+  --siu-bg: #2a2521;
+  --siu-bg-subtle: #2a2521;
+  --siu-bg-elevated: #2f2a25;
+  --siu-bg-muted: #2a2521;
+  --siu-sidebar-bg: #1b1917;
+  --siu-card: #2a2521;
+  --siu-card-2: #2a2521;
+  --siu-panel-bg: #231f1c;
+  --siu-surface: #2a2521;
+  --siu-surface-2: #2a2521;
+  --siu-surface-3: #332d28;
+  --siu-surface-hover: #2d2824;
+  --siu-text: #ede7df;
+  --siu-text-secondary: #c3baad;
+  --siu-text-muted: #a99f93;
+  --siu-text-faint: #7d7469;
+  --siu-muted: #a99f93;
+  --siu-faint: #7d7469;
+  --siu-border: #38312b;
+  --siu-border-soft: #38312b;
+  --siu-border-strong: #4a4138;
+  --siu-line-2: #38312b;
+  --siu-primary: #d99b66;
+  --siu-primary-fg: #1b1917;
+  --siu-primary-text: #1b1917;
+  --siu-hover: #2d2824;
+  --siu-active: #332d28;
+  --siu-accent: #d99b66;
+  --siu-accent-fg: #1b1917;
+  --siu-accent-bg: #332d28;
+  --siu-accent-text: #d99b66;
+  --siu-accent-border: #4a4138;
+  --siu-accent-soft: rgba(217, 155, 102, 0.12);
+  --siu-accent-ring: rgba(217, 155, 102, 0.24);
+  --siu-focus-ring: rgba(217, 155, 102, 0.3);
+  --siu-focus-outline: #d99b66;
+  --siu-focus-ring-soft: rgba(217, 155, 102, 0.45);
+  --siu-ring: rgba(217, 155, 102, 0.45);
+  --siu-kbd-bg: #2a2521;
+  --siu-kbd-border: #38312b;
+  --siu-chip-bg: #2a2521;
+  --siu-preview-bg: #2a2521;
+  --siu-green: #7fb98a;
+  --siu-green-bg: #24302a;
+  --siu-amber: #e0b36a;
+  --siu-amber-bg: #33291c;
+  --siu-red: #e08b78;
+  --siu-red-bg: #35231f;
+  --siu-blue: #8fb3c7;
+  --siu-blue-bg: #243036;
+  --siu-purple: #e0b36a;
+  --siu-purple-bg: #33291c;
+  --siu-danger: #e08b78;
+  --siu-success: #7fb98a;
+  --siu-warning: #e0b36a;
+  --siu-info: #8fb3c7;
+  --siu-violet: #d99b66;
+  --siu-agent-claude: #e08b6c;
+  --siu-agent-claude-bg: #33241f;
+  --siu-agent-codex: #4fb39a;
+  --siu-agent-codex-bg: #1f2e2a;
+  --siu-agent-agy: #8fb3c7;
+  --siu-agent-agy-bg: #23303a;
+  --siu-agent-pi: #e0b36a;
+  --siu-agent-pi-bg: #33291c;
+  --siu-progress-todo: #4a433c;
+  --siu-progress-running: #d99b66;
+  --siu-progress-review: #e0b36a;
+  --siu-progress-done: #7fb98a;
+  --siu-blue-ring: rgba(143, 179, 199, 0.2);
+
+  /* ---- borderless surface tints (charcoal) ---- */
+  --siu-surface-sidebar: #1b1917;
+  --siu-surface-main: #231f1c;
+  --siu-surface-right: #1b1917;
+  --siu-surface-card: #2a2521;
+  --siu-surface-hairline: rgba(237, 231, 223, 0.07);
+  --siu-surface-block: #2a2521;
+  --siu-surface-block-hover: #2d2824;
+  --siu-surface-active: #332d28;
+  --siu-surface-code: #2a2521;
+  --siu-surface-table-head: #262220;
+  --siu-surface-composer: #2a2521;
+  --siu-surface-composer-border: transparent;
+
+  /* ---- thread tab tokens ---- */
+  --siu-tabs-bg: #231f1c;
+  --siu-tabs-border: #38312b;
+  --siu-tab-bg: #2a2521;
+  --siu-tab-hover-bg: #2d2824;
+  --siu-tab-active-bg: #332d28;
+  --siu-tab-text: #a99f93;
+  --siu-tab-active-text: #ede7df;
+  --siu-tab-muted: #7d7469;
+  --siu-tab-border: #38312b;
+  --siu-tab-hover-border: #4a4138;
+  --siu-tab-accent: #d99b66;
+  --siu-tab-accent-soft: #332d28;
+  --siu-tab-close-hover-bg: #3a332d;
+  --siu-tab-status-working: #8fb3c7;
+  --siu-tab-status-needs-input: #e0b36a;
+  --siu-tab-status-working-ring: rgba(143, 179, 199, 0.22);
+  --siu-tab-menu-bg: #2f2a25;
+  --siu-tab-agent-claude: #e08b6c;
+  --siu-tab-agent-claude-bg: #33241f;
+  --siu-tab-agent-codex: #4fb39a;
+  --siu-tab-agent-codex-bg: #1f2e2a;
+  --siu-tab-agent-agy: #8fb3c7;
+  --siu-tab-agent-agy-bg: #23303a;
+  --siu-tab-agent-pi: #e0b36a;
+  --siu-tab-agent-pi-bg: #33291c;
+  --siu-tabs-preview-bg: #231f1c;
+  --siu-tabs-preview-card-bg: #2a2521;
+  --siu-tabs-preview-text: #ede7df;
+  --siu-tabs-preview-muted: #a99f93;
+  --siu-tabs-preview-faint: #7d7469;
+  --siu-tabs-preview-border: #38312b;
+  --siu-tabs-preview-hover: #2d2824;
+  --siu-tabs-preview-btn-bg: #2a2521;
+}
+
+/* ---- Top bar: brand + numeric inbox badge -------------------------- */
+
+.siu-topbar-brand {
+  padding-left: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+
+.siu-topbar .siu-icon-btn {
+  position: relative;
+}
+
+.siu-topbar-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* ---- Sidebar: ORBIT global entries, projects, semantic children ---- */
+
+.siu-sidebar .siu-sidebar-scroll {
+  padding: 10px 6px 10px;
+}
+
+.siu-sidebar .siu-nav {
+  padding: 0 2px;
+  gap: 2px;
+}
+
+.siu-sidebar .siu-nav-item {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.siu-sidebar .siu-global-item {
+  height: 32px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-global-item .siu-nav-icon {
+  color: var(--primary);
+}
+
+.siu-sidebar .siu-global-item .siu-conn-dot {
+  margin-left: auto;
+}
+
+.siu-sidebar .siu-section-label {
+  margin-top: 20px;
+  padding: 0 8px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--muted-foreground);
+}
+
+.siu-section-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.siu-section-add:hover {
+  background: var(--siu-surface-block-hover);
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-project-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.siu-sidebar .siu-project-toggle {
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--secondary-foreground);
+}
+
+.siu-sidebar .siu-project-toggle .siu-project-color {
+  width: 7px;
+  height: 7px;
+}
+
+.siu-sidebar .siu-project-toggle .siu-status-dot {
+  margin-left: 2px;
+}
+
+.siu-project-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex: 0 0 auto;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-project-head:hover .siu-project-action,
+.siu-project-action:focus-visible {
+  opacity: 1;
+}
+
+.siu-project-action:hover {
+  background: var(--siu-surface-block-hover);
+  color: var(--foreground);
+}
+
+@media (hover: none) {
+  .siu-project-action {
+    opacity: 1;
+  }
+}
+
+.siu-sidebar .siu-project-body {
+  padding: 1px 0 2px 4px;
+}
+
+.siu-sidebar .siu-side-row {
+  min-height: 28px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--secondary-foreground);
+}
+
+.siu-sidebar .siu-main-row .siu-side-row-title {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  color: var(--muted-foreground);
+}
+
+.siu-sidebar .siu-side-row.is-active .siu-row-icon {
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-row-caption {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.siu-sidebar .siu-thread-tree {
+  margin: 4px 0 2px 10px;
+  padding-left: 0;
+}
+
+.siu-sidebar .siu-task-group-head {
+  padding: 6px 7px 2px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.siu-sidebar .siu-worker-row {
+  padding-left: 6px;
+}
+
+.siu-sidebar .siu-worker-row .siu-side-row-title {
+  font-size: 13px;
+}
+
+.siu-sidebar .siu-worker-progress {
+  font-size: 12px;
+  color: var(--siu-faint);
+}
+
+.siu-sidebar .siu-unread-dot {
+  background: var(--primary);
+}
+
+.siu-sidebar-footer {
+  padding: 6px 10px 10px;
+}
+
+.siu-sidebar-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.siu-machine-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  letter-spacing: 0.01em;
+}
+
+/* ---- Right panel: Features tree + 文件 switches -------------------- */
+
+.siu-rp-feature-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.siu-feature {
+  padding: 2px 0 6px;
+}
+
+.siu-feature-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-feature-head:hover {
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-feature-head.is-current {
+  background: var(--siu-surface-block);
+}
+
+.siu-feature-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.siu-feature-status {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.siu-feature-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 2px 0 0 16px;
+}
+
+.siu-feature-agent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 8px 3px 2px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--secondary-foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-feature-agent:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover);
+  color: var(--foreground);
+}
+
+.siu-feature-agent.is-active {
+  background: var(--siu-surface-active);
+  color: var(--foreground);
+}
+
+.siu-feature-agent:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.siu-tree-glyph {
+  flex: 0 0 auto;
+  width: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1;
+  color: var(--siu-faint);
+  text-align: center;
+}
+
+.siu-feature-agent-name {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.siu-feature-agent-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.siu-feature-agent-state {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.siu-rp-filelinks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 20px;
+  padding: 0 2px;
+}
+
+.siu-rp-filelinks-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--muted-foreground);
+}
+
+.siu-rp-filelinks-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.siu-rp-filelink {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: var(--siu-surface-block);
+  color: var(--secondary-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-rp-filelink:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover);
+  color: var(--foreground);
+}
+
+.siu-rp-filelink.is-active {
+  background: var(--siu-surface-active);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.siu-rp-filelink:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.siu-rp-diff .siu-rp-filelinks {
+  margin: 0 0 12px;
+}
+
+/* ---- Diff / detail rows: borderless warm blocks -------------------- */
+
+.siu-diff-file,
+.siu-diff-summary,
+.siu-detail-diff-row {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+.siu-diff-file-head:hover {
+  background: var(--siu-surface-block-hover);
+}
+
+/* ---- Empty state: borderless warm blocks, small monochrome icons --- */
+
+.siu-empty-card {
+  border-radius: 12px;
+  background: var(--siu-surface-block);
+}
+
+.siu-empty-card:hover {
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-empty-card-icon {
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.siu-empty-card-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-empty-card-detail {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* ---- Focus rings: soft warm brown instead of indigo/purple --------- */
+
+.siu-app :focus-visible,
+.fv-overlay :focus-visible,
+.term-drawer :focus-visible,
+.siu-modal :focus-visible {
+  outline: 2px solid var(--siu-focus-outline) !important;
+  outline-offset: 2px !important;
+}
+
+.siu-composer.is-focused,
+.siu-composer-wrap.is-focused .siu-composer {
+  outline: 2px solid var(--siu-focus-ring-soft);
+  outline-offset: 1px;
+}

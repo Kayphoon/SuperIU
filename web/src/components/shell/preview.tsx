@@ -49,7 +49,7 @@ const MODELS: ModelOption[] = [
   { id: 'pi-2.0-mini', label: 'Pi 2.0 mini', group: 'Pi' },
 ];
 
-const PROJECT_COLORS = ['#8b7cf6', '#10b981', '#f59e0b', '#3b82f6', '#ec4899'];
+const PROJECT_COLORS = ['#c26d3d', '#4f8a5b', '#b8862f', '#5b8fa8', '#a05a2c'];
 
 const SHOP_SERVER_DIFF = `diff --git a/internal/server/server.go b/internal/server/server.go
 index 3f2a1bc..9d4e7aa 100644
@@ -162,7 +162,7 @@ export class MockBridge implements ApiBridge {
       name: '商店',
       path: '/home/xkf/work/shop',
       machine: 'dev (ubuntu2604-xkf)',
-      color: '#8b7cf6',
+      color: '#c26d3d',
       leadAgent: 'claude',
       leadModel: 'claude-sonnet-4',
       leadStatus: 'working',

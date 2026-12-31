@@ -78,9 +78,21 @@ function errorText(e: unknown): string {
 function TopbarIcon({
   name,
 }: {
-  name: 'terminal' | 'search' | 'diff' | 'panel' | 'settings' | 'bell' | 'folder';
+  name: 'terminal' | 'search' | 'diff' | 'panel' | 'settings' | 'bell' | 'folder' | 'inbox';
 }) {
   switch (name) {
+    case 'inbox':
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <path
+            d="M2.5 9.2V4.1c0-.6.4-1 1-1h9c.6 0 1 .4 1 1v5.1M2.5 9.2h3l.9 1.5h3.2l.9-1.5h3M2.5 9.2v2.7c0 .6.4 1 1 1h9c.6 0 1-.4 1-1V9.2"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
     case 'terminal':
       return (
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
@@ -497,9 +509,13 @@ export function App() {
           activeProjectId={activeProjectId}
           activeThreadId={threadId}
           view={view}
+          memoryOpen={rightOpen && rightTab === 'context'}
           onSelectChat={handleSelectChat}
           onSelectView={handleSelectView}
-          onOpenSearch={() => setView('search')}
+          onOpenMemory={(projectId) => {
+            openTabExplicit(projectId, undefined);
+            handleOpenPanel('context');
+          }}
           onOpenSettings={() => openSettings('general')}
           bridge={bridge}
         />
@@ -539,7 +555,9 @@ export function App() {
                   </svg>
                 </button>
               )}
-              {view !== 'chat' && (
+              {view === 'chat' ? (
+                <span className="siu-topbar-brand">SuperIU</span>
+              ) : (
                 <span className="siu-topbar-title">
                   {view === 'inbox' ? 'Inbox · 待你拍板' : view === 'board' ? '需求看板' : '全局搜索'}
                 </span>
@@ -574,6 +592,18 @@ export function App() {
                 onClick={() => setView(view === 'search' ? 'chat' : 'search')}
               >
                 <TopbarIcon name="search" />
+              </button>
+              <button
+                type="button"
+                className={`siu-icon-btn siu-topbar-inbox${view === 'inbox' ? ' is-active' : ''}`}
+                title="收件箱 · 待你拍板"
+                aria-label="收件箱"
+                onClick={() => setView(view === 'inbox' ? 'chat' : 'inbox')}
+              >
+                <TopbarIcon name="inbox" />
+                {(bootstrap.inbox?.length ?? 0) > 0 && (
+                  <span className="siu-topbar-badge">{bootstrap.inbox.length}</span>
+                )}
               </button>
               <button
                 type="button"
@@ -737,6 +767,7 @@ export function App() {
             onOpenProjectThread={handleOpenInboxThread}
             onOpenFile={handleOpenFile}
             onOpenOutputs={handleOpenOutputs}
+            onOpenTerminal={() => setTerminalOpen(true)}
             onClose={() => setRightOpen(false)}
             bridge={bridge}
           />
