@@ -157,7 +157,7 @@ export function ChatView({
         forceScrollRef.current = true;
       } catch (e) {
         if (mountedRef.current && reqId === initialReqRef.current) {
-          setScopedError('messages', errorMessage(e));
+          setScopedError('messages', '无法加载对话，请检查连接后重试');
         }
       } finally {
         if (mountedRef.current && reqId === initialReqRef.current) {
@@ -190,7 +190,7 @@ export function ChatView({
         });
       } catch (e) {
         if (!silent && mountedRef.current && req === bootReqRef.current) {
-          setScopedError('bootstrap', errorMessage(e));
+          setScopedError('bootstrap', '无法加载项目信息，请检查连接后重试');
         }
       }
     },
@@ -340,7 +340,7 @@ export function ChatView({
         });
       } catch (e) {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
-        setScopedError('messages', `发送失败：${errorMessage(e)}`);
+        setScopedError('messages', '发送失败，请重试');
         composerRef.current?.setText(trimmed);
       } finally {
         setSending(false);
@@ -354,7 +354,7 @@ export function ChatView({
     try {
       await bridge.interrupt({ projectId, threadId: currentThreadId });
     } catch (e) {
-      setScopedError('messages', `中断失败：${errorMessage(e)}`);
+      setScopedError('messages', '停止失败，请重试');
     }
   }, [bridge, projectId, currentThreadId, setScopedError]);
 

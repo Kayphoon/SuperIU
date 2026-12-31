@@ -935,7 +935,7 @@ export function CommandPalette({
                 onClick={() => void submitNewTask()}
                 disabled={composerSubmitting}
               >
-                {composerSubmitting ? '创建中…' : '创建'}
+                {composerSubmitting ? '创建中…' : '创建需求'}
               </button>
               <button
                 type="button"
@@ -948,7 +948,7 @@ export function CommandPalette({
                 }}
                 disabled={composerSubmitting}
               >
-                取消
+                取消创建
               </button>
             </div>
             <div className="siu-cmd-composer-hint">

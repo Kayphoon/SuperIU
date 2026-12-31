@@ -401,7 +401,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           disabled={disabled}
-          aria-label="Message"
+          aria-label="输入消息"
           spellCheck={false}
         />
 
@@ -448,8 +448,8 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
                 type="button"
                 className="siu-composer-btn siu-composer-btn--stop"
                 onClick={onStop}
-                aria-label="Stop generating"
-                title="Stop (interrupt)"
+                aria-label="停止生成"
+                title="停止生成"
               >
                 <span className="siu-composer-stop-square" aria-hidden="true" />
               </button>
@@ -459,8 +459,8 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
                 className="siu-composer-btn siu-composer-btn--send"
                 onClick={submit}
                 disabled={disabled || text.trim().length === 0}
-                aria-label="Send message"
-                title="Send (Enter)"
+                aria-label="发送消息"
+                title="发送消息 (Enter)"
               >
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
                   <path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />

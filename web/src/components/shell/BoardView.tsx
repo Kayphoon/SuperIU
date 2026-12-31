@@ -309,7 +309,7 @@ export function BoardView({ projectId, onOpenThread, onOpenTask, bridge }: Board
             className="siu-btn siu-btn-sm siu-btn-primary"
             disabled={!newTitle.trim() || creating}
           >
-            {creating ? '创建中…' : '新建卡片'}
+            {creating ? '创建中…' : '创建需求'}
           </button>
         </form>
         {showDesc && (
@@ -331,7 +331,7 @@ export function BoardView({ projectId, onOpenThread, onOpenTask, bridge }: Board
         <div className="siu-board-state">
           <span>{error}</span>
           <button type="button" className="siu-btn siu-btn-sm" onClick={() => void load()}>
-            重试
+            重试加载
           </button>
         </div>
       ) : (

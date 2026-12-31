@@ -36,6 +36,8 @@ export interface RightPanelProps {
   projectId: string;
   threadId?: string;
   tab?: RightPanelTab;
+  openDetailTaskId?: string | null;
+  onDetailTaskOpened?: () => void;
   onTabChange?: (tab: RightPanelTab) => void;
   onOpenThread?: (threadId: string) => void;
   onOpenProjectThread?: (projectId: string, threadId?: string) => void;
@@ -223,6 +225,8 @@ export function RightPanel({
   projectId,
   threadId,
   tab,
+  openDetailTaskId,
+  onDetailTaskOpened,
   onTabChange,
   onOpenThread,
   onOpenProjectThread,
@@ -234,6 +238,12 @@ export function RightPanel({
   const [internalTab, setInternalTab] = useState<RightPanelTab>('tasks');
   const activeTab = tab ?? internalTab;
   const mountedRef = useRef(true);
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+  const contextReqSeqRef = useRef(0);
+  const diffReqSeqRef = useRef(0);
+  const detailReqSeqRef = useRef(0);
+  const lastAutoOpenedRef = useRef<string | null>(null);
 
   const [boot, setBoot] = useState<BootstrapData | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -311,19 +321,33 @@ export function RightPanel({
         if (!silent) setCtxError('未连接 SuperIU 后端');
         return;
       }
+      const seq = ++contextReqSeqRef.current;
+      const pid = projectId;
       if (!silent) setCtxLoading(true);
       try {
         const data = await b.getContext({ projectId });
-        if (mountedRef.current) {
+        if (mountedRef.current && seq === contextReqSeqRef.current && projectIdRef.current === pid) {
           setContext(data);
           setCtxError(null);
         }
       } catch (e) {
-        if (mountedRef.current && !silent) {
+        if (
+          mountedRef.current &&
+          !silent &&
+          seq === contextReqSeqRef.current &&
+          projectIdRef.current === pid
+        ) {
           setCtxError(e instanceof Error ? e.message : '加载 Context 失败');
         }
       } finally {
-        if (mountedRef.current && !silent) setCtxLoading(false);
+        if (
+          mountedRef.current &&
+          !silent &&
+          seq === contextReqSeqRef.current &&
+          projectIdRef.current === pid
+        ) {
+          setCtxLoading(false);
+        }
       }
     },
     [bridge, projectId],
@@ -336,19 +360,33 @@ export function RightPanel({
         if (!silent) setDiffError('未连接 SuperIU 后端');
         return;
       }
+      const seq = ++diffReqSeqRef.current;
+      const pid = projectId;
       if (!silent) setDiffLoading(true);
       try {
         const data = await b.getProjectDiff({ projectId });
-        if (mountedRef.current) {
+        if (mountedRef.current && seq === diffReqSeqRef.current && projectIdRef.current === pid) {
           setDiff(data);
           setDiffError(null);
         }
       } catch (e) {
-        if (mountedRef.current && !silent) {
+        if (
+          mountedRef.current &&
+          !silent &&
+          seq === diffReqSeqRef.current &&
+          projectIdRef.current === pid
+        ) {
           setDiffError(e instanceof Error ? e.message : '加载 Diff 失败');
         }
       } finally {
-        if (mountedRef.current && !silent) setDiffLoading(false);
+        if (
+          mountedRef.current &&
+          !silent &&
+          seq === diffReqSeqRef.current &&
+          projectIdRef.current === pid
+        ) {
+          setDiffLoading(false);
+        }
       }
     },
     [bridge, projectId],
@@ -373,6 +411,12 @@ export function RightPanel({
   }, [bridge, loadBoot]);
 
   useEffect(() => {
+    // Invalidate any in-flight Context/Diff/detail requests from the previous
+    // project so a slow old response can never overwrite the new project.
+    contextReqSeqRef.current += 1;
+    diffReqSeqRef.current += 1;
+    detailReqSeqRef.current += 1;
+    lastAutoOpenedRef.current = null;
     setContext(null);
     setCtxError(null);
     setCtxLoading(false);
@@ -461,19 +505,43 @@ export function RightPanel({
       setDetailError('未连接 SuperIU 后端');
       return;
     }
+    const seq = ++detailReqSeqRef.current;
+    const pid = projectIdRef.current;
     setDetailTaskId(taskId);
     setDetailLoading(true);
     setDetailError(null);
     setDetail(null);
     try {
       const data = await b.getTaskDetail({ taskId });
-      if (mountedRef.current) setDetail(data);
+      if (mountedRef.current && seq === detailReqSeqRef.current && projectIdRef.current === pid) {
+        setDetail(data);
+      }
     } catch (err) {
-      if (mountedRef.current) setDetailError(err instanceof Error ? err.message : '加载任务详情失败');
+      if (mountedRef.current && seq === detailReqSeqRef.current && projectIdRef.current === pid) {
+        setDetailError(err instanceof Error ? err.message : '加载任务详情失败');
+      }
     } finally {
-      if (mountedRef.current) setDetailLoading(false);
+      if (mountedRef.current && seq === detailReqSeqRef.current && projectIdRef.current === pid) {
+        setDetailLoading(false);
+      }
     }
   };
+
+  // Explicit "open in right panel" request from the board / chat: switch to
+  // the tasks tab, load the detail, then hand control back so the one-way
+  // trigger clears and cannot loop.
+  useEffect(() => {
+    if (!openDetailTaskId) {
+      lastAutoOpenedRef.current = null;
+      return;
+    }
+    if (lastAutoOpenedRef.current === openDetailTaskId) return;
+    lastAutoOpenedRef.current = openDetailTaskId;
+    changeTab('tasks');
+    void openTaskDetail(openDetailTaskId);
+    onDetailTaskOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDetailTaskId]);
 
   const handleRemember = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -795,7 +863,7 @@ export function RightPanel({
                   setTaskError(null);
                 }}
               >
-                取消
+                取消新建
               </button>
               <button
                 type="submit"
@@ -1015,7 +1083,7 @@ export function RightPanel({
               className="siu-btn siu-btn-sm"
               disabled={!fileInput.trim() || Boolean(fileBusy)}
             >
-              {fileBusy?.startsWith('add:') ? '添加中…' : '添加'}
+              {fileBusy?.startsWith('add:') ? '添加中…' : '添加文件'}
             </button>
           </form>
           {fileError && <div className="siu-inline-error">{fileError}</div>}
@@ -1098,7 +1166,7 @@ export function RightPanel({
                 className="siu-btn siu-btn-sm siu-btn-primary"
                 disabled={!rememberText.trim() || rememberBusy}
               >
-                {rememberBusy ? '保存中…' : '记住'}
+                {rememberBusy ? '保存中…' : '保存记忆'}
               </button>
             </div>
           </form>
@@ -1122,7 +1190,7 @@ export function RightPanel({
                       {editError && <div className="siu-inline-error">{editError}</div>}
                       <div className="siu-memory-edit-actions">
                         <button type="button" className="siu-btn siu-btn-sm" onClick={cancelEdit} disabled={editBusy}>
-                          取消
+                          取消编辑
                         </button>
                         <button
                           type="button"

@@ -347,14 +347,20 @@ export function TerminalDrawer({
   const panelRef = React.useRef<HTMLElement | null>(null);
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
   const atBottomRef = React.useRef(true);
-  const requestSeq = React.useRef(0);
+  const nextReqIdRef = React.useRef(0);
+  const lastAppliedSeqRef = React.useRef(0);
+  const targetKey = `${projectId}:${threadId ?? ''}`;
+  const currentTargetKeyRef = React.useRef(targetKey);
+  currentTargetKeyRef.current = targetKey;
+  const prevTargetKeyRef = React.useRef(targetKey);
   const loadScreenRef = React.useRef(loadScreen);
   loadScreenRef.current = loadScreen;
 
   const fetchScreen = React.useCallback(
     async (silent = false) => {
       if (!projectId) return;
-      const seq = ++requestSeq.current;
+      const requestTarget = `${projectId}:${threadId ?? ''}`;
+      const reqId = ++nextReqIdRef.current;
       if (!silent) setLoading(true);
       try {
         let raw: unknown;
@@ -363,18 +369,43 @@ export function TerminalDrawer({
         } else {
           raw = await callApi('getScreen', { projectId, threadId });
         }
-        if (seq !== requestSeq.current) return;
+        if (currentTargetKeyRef.current !== requestTarget) return;
+        // Apply out-of-order responses by request id, not by "latest poll" so a
+        // slow getScreen (> POLL_MS) still updates instead of being dropped.
+        if (reqId <= lastAppliedSeqRef.current) return;
+        lastAppliedSeqRef.current = reqId;
         setScreen(extractScreen(raw));
         setError(null);
       } catch (err) {
-        if (seq !== requestSeq.current) return;
+        if (currentTargetKeyRef.current !== requestTarget) return;
+        if (reqId <= lastAppliedSeqRef.current) return;
+        lastAppliedSeqRef.current = reqId;
         setError(err instanceof Error ? err.message : '无法获取终端画面');
       } finally {
-        if (!silent) setLoading(false);
+        if (
+          !silent &&
+          currentTargetKeyRef.current === requestTarget &&
+          reqId >= lastAppliedSeqRef.current
+        ) {
+          setLoading(false);
+        }
       }
     },
     [projectId, threadId],
   );
+
+  // Switching project/thread clears the draft and screen; stale in-flight
+  // responses are rejected by the target-key check above.
+  React.useEffect(() => {
+    if (prevTargetKeyRef.current === targetKey) return;
+    prevTargetKeyRef.current = targetKey;
+    lastAppliedSeqRef.current = 0;
+    setScreen('');
+    setInput('');
+    setError(null);
+    setNotice(null);
+    setLoading(false);
+  }, [targetKey]);
 
   // Poll while open + auto-follow enabled; always clear the interval on close/unmount.
   React.useEffect(() => {
@@ -457,7 +488,7 @@ export function TerminalDrawer({
     }
   };
 
-  const fallbackSendMessage = async (text: string) => {
+  const fallbackSendMessage = async (text: string, projectId: string, threadId?: string) => {
     const candidates: ApiBridge[] = [];
     if (bridge) candidates.push(bridge);
     if (typeof window !== 'undefined' && window.superiu) candidates.push(window.superiu);
@@ -477,31 +508,46 @@ export function TerminalDrawer({
   const handleSendText = async () => {
     const text = input.trim();
     if (!text || sending) return;
+    // Snapshot the target at send time so typing in thread A can never be
+    // delivered to thread B after a switch.
+    const sendProjectId = projectId;
+    const sendThreadId = threadId;
+    const sendTargetKey = `${sendProjectId}:${sendThreadId ?? ''}`;
     setInput('');
     setNotice(null);
     setSending(true);
     try {
-      await callApi('sendInput', { projectId, threadId, text });
+      await callApi('sendInput', { projectId: sendProjectId, threadId: sendThreadId, text });
     } catch {
       try {
-        await fallbackSendMessage(text);
+        await fallbackSendMessage(text, sendProjectId, sendThreadId);
       } catch {
+        if (currentTargetKeyRef.current === sendTargetKey) {
+          setInput((prev) => (prev ? prev : text));
+        }
         setNotice('输入发送失败，请稍后重试');
       }
     } finally {
       setSending(false);
     }
-    if (autoFollow) void fetchScreen(true);
+    if (autoFollow && currentTargetKeyRef.current === sendTargetKey) {
+      void fetchScreen(true);
+    }
   };
 
   const handleSendKey = async (key: string) => {
+    const sendProjectId = projectId;
+    const sendThreadId = threadId;
+    const sendTargetKey = `${sendProjectId}:${sendThreadId ?? ''}`;
     setNotice(null);
     try {
-      await callApi('sendKey', { projectId, threadId, key });
+      await callApi('sendKey', { projectId: sendProjectId, threadId: sendThreadId, key });
     } catch {
       setNotice(`按键未送达：${key}`);
     }
-    if (autoFollow) void fetchScreen(true);
+    if (autoFollow && currentTargetKeyRef.current === sendTargetKey) {
+      void fetchScreen(true);
+    }
   };
 
   const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {

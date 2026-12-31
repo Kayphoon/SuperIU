@@ -150,7 +150,7 @@ export function Sidebar({
       if (!b) {
         if (mountedRef.current) {
           setLoading(false);
-          setError('未连接 SuperIU 后端');
+          setError('无法连接到 superiud，请确认后端服务运行后重试');
         }
         return;
       }
@@ -162,7 +162,7 @@ export function Sidebar({
         }
       } catch (e) {
         if (mountedRef.current && !silent) {
-          setError(e instanceof Error ? e.message : '加载失败');
+          setError('无法加载项目列表，请检查连接后重试');
         }
       } finally {
         if (mountedRef.current) setLoading(false);
@@ -397,12 +397,12 @@ export function Sidebar({
           <div className="siu-side-error">
             <p>{error}</p>
             <button type="button" className="siu-btn siu-btn-sm" onClick={() => void load()}>
-              重试
+              重试连接
             </button>
           </div>
         ) : filteredProjects.length === 0 ? (
           <div className="siu-side-empty">
-            {q ? '没有匹配的项目或线程' : gtd !== 'all' ? '该状态下暂无线程' : '还没有项目，点击下方新建'}
+            {q ? '没有匹配的项目或线程' : gtd !== 'all' ? '该状态下暂无线程' : '还没有项目，点击下方「新建项目」开始'}
           </div>
         ) : (
           filteredProjects.map(({ project, threads: projectThreads }, projectIndex) => {

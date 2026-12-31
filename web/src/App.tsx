@@ -182,7 +182,7 @@ export function App() {
   } = useOpenTabs();
 
   const bootReqRef = React.useRef(0);
-  const queryRef = React.useRef(INITIAL_QUERY);
+  const initialQueryHandledRef = React.useRef(false);
 
   /* ---------------------------- bootstrap ---------------------------- */
   const loadBootstrap = React.useCallback(
@@ -195,8 +195,9 @@ export function App() {
         setBootstrap(data);
         setError(null);
         const ids = new Set((data.projects ?? []).map((p) => p.id));
-        const queryThread = queryRef.current.threadId;
-        const queryProject = queryRef.current.projectId;
+        const firstLoad = !initialQueryHandledRef.current;
+        const queryThread = firstLoad ? INITIAL_QUERY.threadId : '';
+        const queryProject = firstLoad ? INITIAL_QUERY.projectId : '';
         setActiveProjectId((prev) => {
           if (prev && ids.has(prev)) return prev;
           if (queryProject && ids.has(queryProject)) return queryProject;
@@ -205,8 +206,9 @@ export function App() {
         });
         if (queryThread) {
           const thread = (data.threads ?? []).find((t) => t.id === queryThread);
-          if (thread) setActiveProjectId(thread.projectId);
+          if (thread && ids.has(thread.projectId)) setActiveProjectId(thread.projectId);
         }
+        initialQueryHandledRef.current = true;
       } catch (e) {
         if (req === bootReqRef.current && !silent) setError(errorText(e));
       }
@@ -262,11 +264,36 @@ export function App() {
   }, []);
 
   /* ---------------------------- actions ----------------------------- */
-  const handleSelectChat = React.useCallback((projectId: string, tid?: string) => {
-    setActiveProjectId(projectId);
-    setThreadId(tid);
-    setView('chat');
-  }, []);
+  const openTabExplicit = React.useCallback(
+    (projectId: string, tid?: string) => {
+      if (!projectId) return;
+      const normalizedTid = tid && tid.trim() ? tid : undefined;
+      const project = (bootstrap?.projects ?? []).find((p) => p.id === projectId);
+      const thread = normalizedTid
+        ? (bootstrap?.threads ?? []).find((t) => t.id === normalizedTid)
+        : undefined;
+      const title = thread ? thread.title : project ? `${project.name} · 主对话` : projectId;
+      const agent = thread?.agent ?? project?.leadAgent;
+      setActiveProjectId(projectId);
+      setThreadId(normalizedTid);
+      setView('chat');
+      openTab({
+        key: tabKeyOf(projectId, normalizedTid),
+        projectId,
+        threadId: normalizedTid,
+        title,
+        agent,
+      });
+    },
+    [bootstrap, openTab],
+  );
+
+  const handleSelectChat = React.useCallback(
+    (projectId: string, tid?: string) => {
+      openTabExplicit(projectId, tid);
+    },
+    [openTabExplicit],
+  );
 
   const handleSelectView = React.useCallback((next: 'inbox' | 'board') => {
     setView(next);
@@ -275,20 +302,21 @@ export function App() {
   const handleOpenThread = React.useCallback(
     (id: string) => {
       const thread = (bootstrap?.threads ?? []).find((t) => t.id === id);
-      if (thread) setActiveProjectId(thread.projectId);
+      if (thread) {
+        openTabExplicit(thread.projectId, id);
+        return;
+      }
       setThreadId(id);
       setView('chat');
     },
-    [bootstrap],
+    [bootstrap, openTabExplicit],
   );
 
   const handleOpenInboxThread = React.useCallback(
     (projectId: string, tid?: string) => {
-      setActiveProjectId(projectId);
-      setThreadId(tid || undefined);
-      setView('chat');
+      openTabExplicit(projectId, tid);
     },
-    [],
+    [openTabExplicit],
   );
 
   const {
@@ -299,40 +327,37 @@ export function App() {
     bridge,
     onOpenInbox: () => setView('inbox'),
     onOpenThread: (projectId: string, tid?: string) => {
-      setActiveProjectId(projectId);
-      setThreadId(tid || undefined);
-      setView('chat');
+      openTabExplicit(projectId, tid);
     },
   });
 
   const handleSelectTab = React.useCallback(
     (tab: OpenTab) => {
-      setActiveProjectId(tab.projectId);
-      setThreadId(tab.threadId);
-      setView('chat');
+      openTabExplicit(tab.projectId, tab.threadId);
       setActiveTab(tab.key);
     },
-    [setActiveTab],
+    [openTabExplicit, setActiveTab],
   );
 
   const handleCloseTab = React.useCallback(
     (key: string) => {
       const closingIndex = tabs.findIndex((t) => t.key === key);
+      const closingTab = closingIndex >= 0 ? tabs[closingIndex] : undefined;
       const wasActive = key === activeTabKey;
       const remaining = tabs.filter((t) => t.key !== key);
       const next = wasActive ? remaining[closingIndex] ?? remaining[closingIndex - 1] : undefined;
       closeTab(key);
       if (wasActive) {
-        setView('chat');
         if (next) {
-          setActiveProjectId(next.projectId);
-          setThreadId(next.threadId);
+          openTabExplicit(next.projectId, next.threadId);
         } else {
-          setThreadId(undefined);
+          // Never leave the tab strip empty: closing the last tab explicitly
+          // opens the current project's main conversation tab.
+          openTabExplicit(closingTab?.projectId || activeProjectId, undefined);
         }
       }
     },
-    [tabs, activeTabKey, closeTab],
+    [tabs, activeTabKey, activeProjectId, closeTab, openTabExplicit],
   );
 
   const handleCloseOtherTabs = React.useCallback(
@@ -340,12 +365,10 @@ export function App() {
       const target = tabs.find((t) => t.key === key);
       closeOthers(key);
       if (target) {
-        setActiveProjectId(target.projectId);
-        setThreadId(target.threadId);
-        setView('chat');
+        openTabExplicit(target.projectId, target.threadId);
       }
     },
-    [tabs, closeOthers],
+    [tabs, closeOthers, openTabExplicit],
   );
 
   const handleOpenPanel = React.useCallback((tab: RightPanelTab) => {
@@ -366,12 +389,11 @@ export function App() {
 
   const handleOpenOutputs = React.useCallback(
     (taskId?: string) => {
-      const fallback =
-        taskId ||
-        selectedTaskId ||
-        (bootstrap?.tasks ?? []).find((t) => t.projectId === activeProjectId)?.id ||
-        (bootstrap?.tasks ?? [])[0]?.id;
-      setOutputsTaskId(fallback ?? null);
+      const projectTasks = (bootstrap?.tasks ?? []).filter((t) => t.projectId === activeProjectId);
+      const byId = (id?: string | null) =>
+        id ? projectTasks.find((t) => t.id === id) : undefined;
+      const fallback = byId(taskId) ?? byId(selectedTaskId) ?? projectTasks[0];
+      setOutputsTaskId(fallback?.id ?? null);
       setOutputsOpen(true);
     },
     [activeProjectId, bootstrap, selectedTaskId],
@@ -405,11 +427,19 @@ export function App() {
       else if (shortcutsOpen) setShortcutsOpen(false);
       else if (settingsOpen) setSettingsOpen(false);
       else if (outputsOpen) setOutputsOpen(false);
-      else if (fileViewerPath) setFileViewerPath(null);
+      // FileViewerModal owns its Escape handling so unsaved edits can show a
+      // confirmation dialog instead of being unmounted by the global handler.
+      else if (fileViewerPath) return;
       else if (terminalOpen) setTerminalOpen(false);
       else if (view === 'search') setView('chat');
     },
   });
+
+  // Switching projects must never carry a task selection (and its diff) over
+  // from the previous project.
+  React.useEffect(() => {
+    setSelectedTaskId(undefined);
+  }, [activeProjectId]);
 
   /* ---------------------------- derived ----------------------------- */
   const activeProject = React.useMemo(
@@ -476,8 +506,12 @@ export function App() {
       <main className="siu-app-main">
         {error && !bootstrap && (
           <div className="siu-app-fatal">
-            <strong>连接失败</strong>
-            <span>{error}</span>
+            <strong>无法连接到 superiud</strong>
+            <span>请确认后端服务已启动，然后重试连接。</span>
+            <span className="siu-app-fatal-detail">{error}</span>
+            <button type="button" className="siu-btn siu-btn-sm" onClick={() => void loadBootstrap()}>
+              重试连接
+            </button>
           </div>
         )}
         {!bootstrap && !error && (
@@ -528,6 +562,7 @@ export function App() {
                 type="button"
                 className="siu-topbar-btn"
                 title="终端画面"
+                aria-label="终端画面"
                 onClick={() => setTerminalOpen((v) => !v)}
                 disabled={!activeProjectId}
               >
@@ -538,6 +573,7 @@ export function App() {
                 type="button"
                 className="siu-topbar-btn"
                 title="全局搜索 (/)"
+                aria-label="搜索"
                 onClick={() => setView(view === 'search' ? 'chat' : 'search')}
               >
                 <TopbarIcon name="search" />
@@ -547,6 +583,7 @@ export function App() {
                 type="button"
                 className="siu-topbar-btn"
                 title="全屏审查 Diff"
+                aria-label="审查 Diff"
                 onClick={() => handleOpenOutputs()}
                 disabled={!activeProjectId}
               >
@@ -566,6 +603,7 @@ export function App() {
                 type="button"
                 className="siu-topbar-btn"
                 title="浏览项目文件并添加到 Context"
+                aria-label="项目文件"
                 onClick={() => setFileTreeOpen(true)}
                 disabled={!activeProjectId}
               >
@@ -582,7 +620,7 @@ export function App() {
                       ? '当前环境不支持桌面通知'
                       : '开启桌面通知'
                 }
-                aria-label="桌面通知"
+                aria-label="通知"
                 onClick={() => testNotify()}
               >
                 <TopbarIcon name="bell" />
@@ -610,9 +648,10 @@ export function App() {
             onClose={handleCloseTab}
             onCloseOthers={handleCloseOtherTabs}
             onNewTab={() => {
-              if (!activeProjectId) return;
-              setThreadId(undefined);
-              setView('chat');
+              const targetProject =
+                activeProjectId || (bootstrap?.projects ?? [])[0]?.id || '';
+              if (!targetProject) return;
+              openTabExplicit(targetProject, undefined);
             }}
           />
         )}
@@ -697,6 +736,8 @@ export function App() {
             projectId={activeProjectId}
             threadId={threadId}
             tab={rightTab}
+            openDetailTaskId={selectedTaskId}
+            onDetailTaskOpened={() => setSelectedTaskId(undefined)}
             onTabChange={setRightTab}
             onOpenThread={handleOpenThread}
             onOpenProjectThread={handleOpenInboxThread}

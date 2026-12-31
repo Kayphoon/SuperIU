@@ -105,3 +105,7 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 );
+
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = 'zh-CN';
+}
