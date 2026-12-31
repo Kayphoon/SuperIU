@@ -1,0 +1,378 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ApiBridge, InboxItem } from '../../api/types';
+
+export const SETTINGS_STORAGE_KEY = 'superiu.webui.settings';
+export const NOTIFY_SETTINGS_EVENT = 'superiu-settings-changed';
+export const MAX_INLINE_NOTIFICATIONS = 3;
+export const INBOX_POLL_INTERVAL_MS = 20_000;
+export const SNAPSHOT_FALLBACK_INTERVAL_MS = 30_000;
+
+export interface UseInboxNotifierOptions {
+  /** Optional explicit override; when omitted, reads notifyOnInbox from localStorage. */
+  enabled?: boolean;
+  bridge?: ApiBridge;
+  /** Defaults to the initial document.title (or 'SuperIU'). */
+  baseTitle?: string;
+  onOpenInbox?: () => void;
+  onOpenThread?: (projectId: string, threadId?: string) => void;
+}
+
+export interface UseInboxNotifierResult {
+  inboxCount: number;
+  permission: NotificationPermission | 'unsupported';
+  requestPermission: () => Promise<NotificationPermission | 'unsupported'>;
+  testNotify: () => void;
+}
+
+/**
+ * Pure diff: returns inbox items whose id was not present in prevIds.
+ * - prevIds == null/undefined means "first load": suppress everything.
+ * - An empty Set/array means the previous list was known and empty, so any
+ *   next item is considered new again (e.g. after clear-all then re-arrival).
+ */
+export function diffNewInbox(
+  prevIds: ReadonlySet<string> | readonly string[] | null | undefined,
+  nextItems: readonly InboxItem[],
+): InboxItem[] {
+  if (prevIds == null) return [];
+  const prev: ReadonlySet<string> =
+    typeof (prevIds as ReadonlySet<string>).has === 'function'
+      ? (prevIds as ReadonlySet<string>)
+      : new Set(prevIds as readonly string[]);
+  const out: InboxItem[] = [];
+  const seen = new Set<string>();
+  for (const item of nextItems ?? []) {
+    if (!item || typeof item.id !== 'string') continue;
+    if (prev.has(item.id) || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+export function formatInboxTitle(baseTitle: string, inboxCount: number): string {
+  return inboxCount > 0 ? `(${inboxCount}) ${baseTitle}` : baseTitle;
+}
+
+export function readNotifyOnInbox(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return true;
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw == null || raw.trim() === '') return true;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed === 'boolean') return parsed;
+      if (parsed && typeof parsed === 'object') {
+        const obj = parsed as Record<string, unknown>;
+        if (typeof obj.notifyOnInbox === 'boolean') return obj.notifyOnInbox;
+        const nested = obj.settings;
+        if (
+          nested &&
+          typeof nested === 'object' &&
+          typeof (nested as Record<string, unknown>).notifyOnInbox === 'boolean'
+        ) {
+          return (nested as Record<string, unknown>).notifyOnInbox as boolean;
+        }
+      }
+    } catch {
+      if (raw.trim() === 'false') return false;
+      if (raw.trim() === 'true') return true;
+    }
+  } catch {
+    // localStorage can be unavailable (private mode / sandbox).
+  }
+  return true;
+}
+
+function isNotificationSupported(): boolean {
+  return typeof window !== 'undefined' && 'Notification' in window;
+}
+
+function getNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (!isNotificationSupported()) return 'unsupported';
+  try {
+    return window.Notification.permission;
+  } catch {
+    return 'unsupported';
+  }
+}
+
+function fallbackBody(item: InboxItem): string {
+  switch (item.kind) {
+    case 'question':
+      return '有新的问题待你拍板';
+    case 'approval':
+      return '有新的审批待你确认';
+    case 'permission':
+      return '有新的权限请求待你确认';
+    case 'review':
+      return '有新的复核事项待你处理';
+    case 'error':
+      return '有新的错误需要你处理';
+    default:
+      return '有新的待拍板事项需要你处理';
+  }
+}
+
+export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInboxNotifierResult {
+  const { enabled, baseTitle: baseTitleOption, bridge: bridgeOption, onOpenInbox, onOpenThread } = options;
+
+  const onOpenInboxRef = useRef<(() => void) | undefined>(onOpenInbox);
+  onOpenInboxRef.current = onOpenInbox;
+  const onOpenThreadRef = useRef<((projectId: string, threadId?: string) => void) | undefined>(onOpenThread);
+  onOpenThreadRef.current = onOpenThread;
+
+  const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const inboxCount = inbox.length;
+  const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermission(),
+  );
+
+  const prevIdsRef = useRef<Set<string>>(new Set());
+  const initializedRef = useRef(false);
+
+  const [settingEnabled, setSettingEnabled] = useState<boolean>(() => readNotifyOnInbox());
+  const effectiveEnabled = enabled !== undefined ? enabled : settingEnabled;
+  const enabledRef = useRef(effectiveEnabled);
+  enabledRef.current = effectiveEnabled;
+
+  // React to SettingsModal changes (same-tab custom event + cross-tab storage).
+  useEffect(() => {
+    if (enabled !== undefined) return;
+    if (typeof window === 'undefined') return;
+    const sync = () => setSettingEnabled(readNotifyOnInbox());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === SETTINGS_STORAGE_KEY) sync();
+    };
+    window.addEventListener(NOTIFY_SETTINGS_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(NOTIFY_SETTINGS_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [enabled]);
+
+  // Keep permission state fresh when the user changes it in browser UI.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sync = () => setPermission(getNotificationPermission());
+    window.addEventListener('focus', sync);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.removeEventListener('focus', sync);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', sync);
+    };
+  }, []);
+
+  const initialTitleRef = useRef<string | null>(null);
+  if (initialTitleRef.current === null) {
+    initialTitleRef.current =
+      typeof document !== 'undefined' && document.title ? document.title : 'SuperIU';
+  }
+  const originalTitleRef = useRef<string | null>(null);
+  if (originalTitleRef.current === null && typeof document !== 'undefined') {
+    originalTitleRef.current = document.title;
+  }
+  const baseTitle = baseTitleOption ?? initialTitleRef.current;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const nextTitle = formatInboxTitle(baseTitle, inboxCount);
+    if (document.title !== nextTitle) document.title = nextTitle;
+  }, [baseTitle, inboxCount]);
+
+  // Restore the original title on unmount.
+  useEffect(() => {
+    return () => {
+      if (typeof document !== 'undefined' && originalTitleRef.current !== null) {
+        document.title = originalTitleRef.current;
+      }
+    };
+  }, []);
+
+  const requestPermission = useCallback(async (): Promise<NotificationPermission | 'unsupported'> => {
+    if (!isNotificationSupported()) {
+      setPermission('unsupported');
+      return 'unsupported';
+    }
+    try {
+      const result = await window.Notification.requestPermission();
+      const next = result || window.Notification.permission;
+      setPermission(next);
+      return next;
+    } catch {
+      const current = getNotificationPermission();
+      setPermission(current);
+      return current;
+    }
+  }, []);
+
+  const showNotification = useCallback(
+    (title: string, notificationOptions: NotificationOptions, onClick: () => void) => {
+      if (!isNotificationSupported()) return;
+      try {
+        const notification = new window.Notification(title, notificationOptions);
+        notification.onclick = () => {
+          try {
+            notification.close();
+          } catch {
+            // ignore
+          }
+          try {
+            window.focus();
+          } catch {
+            // ignore
+          }
+          try {
+            onClick();
+          } catch {
+            // ignore callback errors
+          }
+        };
+      } catch {
+        // Some environments throw when notifications are blocked/unavailable.
+      }
+    },
+    [],
+  );
+
+  const notifyNewItems = useCallback(
+    (items: InboxItem[]) => {
+      if (items.length === 0) return;
+      if (!enabledRef.current) return;
+      if (!isNotificationSupported()) return;
+      if (window.Notification.permission !== 'granted') return;
+
+      const openItem = (item: InboxItem) => {
+        if (item.threadId && onOpenThreadRef.current) {
+          onOpenThreadRef.current(item.projectId, item.threadId);
+        } else {
+          onOpenInboxRef.current?.();
+        }
+      };
+
+      if (items.length > MAX_INLINE_NOTIFICATIONS) {
+        showNotification(
+          `有 ${items.length} 项新事项待你拍板`,
+          { body: '点击打开待拍板列表', tag: 'superiu-inbox-batch' },
+          () => {
+            if (onOpenInboxRef.current) {
+              onOpenInboxRef.current();
+              return;
+            }
+            const firstWithThread = items.find((item) => item.threadId);
+            if (firstWithThread?.threadId && onOpenThreadRef.current) {
+              onOpenThreadRef.current(firstWithThread.projectId, firstWithThread.threadId);
+            }
+          },
+        );
+        return;
+      }
+
+      for (const item of items) {
+        showNotification(
+          item.title || '有新的待拍板事项',
+          { body: item.detail?.trim() || fallbackBody(item), tag: item.id },
+          () => openItem(item),
+        );
+      }
+    },
+    [showNotification],
+  );
+
+  const applyInboxItems = useCallback(
+    (rawItems: InboxItem[] | undefined | null) => {
+      const items = Array.isArray(rawItems)
+        ? rawItems.filter((item): item is InboxItem => Boolean(item && typeof item.id === 'string'))
+        : [];
+      setInbox(items);
+      const nextIds = new Set(items.map((item) => item.id));
+      if (!initializedRef.current) {
+        initializedRef.current = true;
+        prevIdsRef.current = nextIds;
+        return;
+      }
+      const newItems = diffNewInbox(prevIdsRef.current, items);
+      prevIdsRef.current = nextIds;
+      if (newItems.length > 0) notifyNewItems(newItems);
+    },
+    [notifyNewItems],
+  );
+
+  // Initial bootstrap + event subscription + 20s visible-only polling fallback.
+  useEffect(() => {
+    const bridge = bridgeOption ?? (typeof window !== 'undefined' ? window.superiu : undefined);
+    if (!bridge) return;
+
+    initializedRef.current = false;
+    prevIdsRef.current = new Set();
+    let alive = true;
+    let lastRefresh = Date.now();
+
+    const loadBootstrap = async () => {
+      try {
+        const boot = await bridge.getBootstrap();
+        if (!alive) return;
+        lastRefresh = Date.now();
+        applyInboxItems(boot.inbox);
+      } catch {
+        // Transient failure: event push or polling will retry.
+      }
+    };
+
+    void loadBootstrap();
+
+    const off = bridge.onEvent((ev) => {
+      if (!alive) return;
+      if (ev.type === 'inbox') {
+        lastRefresh = Date.now();
+        applyInboxItems(ev.items);
+      } else if (ev.type === 'snapshot') {
+        if (Date.now() - lastRefresh > SNAPSHOT_FALLBACK_INTERVAL_MS) {
+          void loadBootstrap();
+        }
+      }
+    });
+
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void loadBootstrap();
+    }, INBOX_POLL_INTERVAL_MS);
+
+    return () => {
+      alive = false;
+      off();
+      window.clearInterval(timer);
+    };
+  }, [bridgeOption, applyInboxItems]);
+
+  const showTestNotification = useCallback(() => {
+    if (!isNotificationSupported()) return;
+    if (window.Notification.permission !== 'granted') return;
+    showNotification(
+      'SuperIU 通知测试 · 有 1 项待拍板事项',
+      { body: '点击打开待拍板列表', tag: 'superiu-notify-test' },
+      () => {
+        onOpenInboxRef.current?.();
+      },
+    );
+  }, [showNotification]);
+
+  const testNotify = useCallback(() => {
+    if (!isNotificationSupported()) return;
+    if (window.Notification.permission === 'granted') {
+      showTestNotification();
+      return;
+    }
+    void requestPermission().then((result) => {
+      if (result === 'granted') showTestNotification();
+    });
+  }, [requestPermission, showTestNotification]);
+
+  return {
+    inboxCount,
+    permission,
+    requestPermission,
+    testNotify,
+  };
+}
