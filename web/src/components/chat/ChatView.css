@@ -2668,3 +2668,234 @@
     animation-duration: 0.01ms !important;
   }
 }
+
+
+/* ------------------------------------------------------------------ */
+/* Send queue tray + busy Composer actions                             */
+/* ------------------------------------------------------------------ */
+
+.siu-queue-tray {
+  margin-bottom: 8px;
+  padding: 9px 12px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--siu-surface-block, #f0ece3);
+  color: var(--foreground);
+}
+
+.siu-queue-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.siu-queue-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.siu-queue-pause-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--siu-warning, #b8862f);
+}
+
+.siu-queue-resume {
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--siu-focus-outline, #c26d3d);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+
+.siu-queue-resume:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover, var(--accent));
+}
+
+.siu-queue-resume:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.siu-queue-list {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.siu-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 3px 0;
+}
+
+.siu-queue-index {
+  flex-shrink: 0;
+  width: 16px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.siu-queue-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.siu-queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.siu-queue-state {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.siu-queue-state.is-uncertain,
+.siu-queue-state.is-error {
+  color: var(--siu-warning, #b8862f);
+}
+
+.siu-queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.siu-queue-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.siu-queue-btn:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover, var(--accent));
+  color: var(--foreground);
+}
+
+.siu-queue-btn.is-primary {
+  color: var(--siu-focus-outline, #c26d3d);
+}
+
+.siu-queue-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.siu-queue-edit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.siu-queue-edit-input {
+  width: 100%;
+  min-height: 44px;
+  max-height: 120px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--siu-surface-card, var(--card));
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.siu-queue-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.siu-queue-error {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--siu-danger, #b8533f);
+}
+
+.siu-composer-steer-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--siu-surface-block, var(--accent));
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
+}
+
+.siu-composer-steer-btn:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover, var(--accent));
+}
+
+.siu-composer-steer-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.siu-composer-steer-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.siu-composer-btn.is-busy {
+  opacity: 0.7;
+}
+
+@media (max-width: 640px) {
+  .siu-queue-item {
+    flex-wrap: wrap;
+  }
+
+  .siu-queue-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-left: 24px;
+  }
+}

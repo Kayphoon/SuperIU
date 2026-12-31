@@ -22,16 +22,25 @@ import (
 // add a wrapper object around parts.
 
 type Project struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	Machine    string `json:"machine,omitempty"`
-	Remote     bool   `json:"remote,omitempty"`
-	Color      string `json:"color,omitempty"`
-	Archived   bool   `json:"archived,omitempty"`
-	LeadAgent  string `json:"leadAgent,omitempty"`
-	LeadModel  string `json:"leadModel,omitempty"`
-	LeadStatus string `json:"leadStatus,omitempty"`
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Path        string      `json:"path"`
+	Machine     string      `json:"machine,omitempty"`
+	Remote      bool        `json:"remote,omitempty"`
+	Color       string      `json:"color,omitempty"`
+	Archived    bool        `json:"archived,omitempty"`
+	LeadAgent   string      `json:"leadAgent,omitempty"`
+	LeadModel   string      `json:"leadModel,omitempty"`
+	LeadStatus  string      `json:"leadStatus,omitempty"`
+	Queue       []QueueItem `json:"queue,omitempty"`
+	QueuePaused bool        `json:"queuePaused,omitempty"`
+}
+
+// QueueItem is one durable outgoing message waiting for a thread's CLI.
+type QueueItem struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	State string `json:"state"` // queued, sending, uncertain
 }
 
 type StepItem struct {
@@ -40,26 +49,28 @@ type StepItem struct {
 }
 
 type WorkerThread struct {
-	ID             string     `json:"id"`
-	ProjectID      string     `json:"projectId"`
-	TaskID         string     `json:"taskId,omitempty"`
-	Batch          string     `json:"batch,omitempty"`
-	Title          string     `json:"title"`
-	Agent          string     `json:"agent"`
-	Model          string     `json:"model,omitempty"`
-	Status         string     `json:"status"`
-	Gtd            string     `json:"gtd,omitempty"`
-	Summary        string     `json:"summary,omitempty"`
-	Steps          []StepItem `json:"steps,omitempty"`
-	StepDone       int        `json:"stepDone,omitempty"`
-	StepTotal      int        `json:"stepTotal,omitempty"`
-	LastNote       string     `json:"lastNote,omitempty"`
-	Worktree       string     `json:"worktree,omitempty"`
-	Branch         string     `json:"branch,omitempty"`
-	ContextPercent int        `json:"contextPercent,omitempty"`
-	CostUsd        float64    `json:"costUsd,omitempty"`
-	UpdatedAt      string     `json:"updatedAt"`
-	Unread         bool       `json:"unread,omitempty"`
+	ID             string      `json:"id"`
+	ProjectID      string      `json:"projectId"`
+	TaskID         string      `json:"taskId,omitempty"`
+	Batch          string      `json:"batch,omitempty"`
+	Title          string      `json:"title"`
+	Agent          string      `json:"agent"`
+	Model          string      `json:"model,omitempty"`
+	Status         string      `json:"status"`
+	Gtd            string      `json:"gtd,omitempty"`
+	Summary        string      `json:"summary,omitempty"`
+	Steps          []StepItem  `json:"steps,omitempty"`
+	StepDone       int         `json:"stepDone,omitempty"`
+	StepTotal      int         `json:"stepTotal,omitempty"`
+	LastNote       string      `json:"lastNote,omitempty"`
+	Worktree       string      `json:"worktree,omitempty"`
+	Branch         string      `json:"branch,omitempty"`
+	ContextPercent int         `json:"contextPercent,omitempty"`
+	CostUsd        float64     `json:"costUsd,omitempty"`
+	UpdatedAt      string      `json:"updatedAt"`
+	Unread         bool        `json:"unread,omitempty"`
+	Queue          []QueueItem `json:"queue,omitempty"`
+	QueuePaused    bool        `json:"queuePaused,omitempty"`
 }
 
 type FeatureTask struct {
@@ -781,6 +792,9 @@ func (s *HTTPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "mergeTrainStatus", "mergeTrainAction":
 		s.handleMergeTrainAPI(w, r, method)
 		return
+	case "enqueueMessage", "editQueuedMessage", "discardQueuedMessage", "resendQueuedMessage", "steerMessage", "resumeQueue":
+		s.handleSendQueueAPI(w, r, method)
+		return
 	default:
 		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown bridge method: %s", method))
 		return
@@ -880,6 +894,8 @@ func BridgeScript() string {
 		"readFile", "writeFile", "searchMessages", "listProjectFiles", "getFileDiff",
 		"getUsageStats",
 		"mergeTrainStatus", "mergeTrainAction",
+		"enqueueMessage", "editQueuedMessage", "discardQueuedMessage",
+		"resendQueuedMessage", "steerMessage", "resumeQueue",
 	}
 	var b strings.Builder
 	b.WriteString(`(function () {

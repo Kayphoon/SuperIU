@@ -793,6 +793,8 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 			proj.LeadAgent = mapAgent(lt.Agent)
 			proj.LeadModel = lt.Model
 			proj.LeadStatus = mapLeadStatus(resp.Live[lt.ID].State)
+			proj.Queue = queueItemsFromLive(resp.Live[lt.ID].Queue)
+			proj.QueuePaused = resp.Live[lt.ID].QueuePaused
 		} else {
 			proj.LeadStatus = "idle"
 			if pref, ok := b.leadPref(p.ID); ok {
@@ -947,24 +949,26 @@ func (b *RPCBridge) threadFrom(p *projects.Project, t *projects.Thread, taskID, 
 		gtd = "done"
 	}
 	return WorkerThread{
-		ID:        t.ID,
-		ProjectID: p.ID,
-		TaskID:    taskID,
-		Batch:     t.Batch,
-		Title:     title,
-		Agent:     mapAgent(t.Agent),
-		Model:     t.Model,
-		Status:    status,
-		Gtd:       gtd,
-		Summary:   summary,
-		Steps:     steps,
-		StepDone:  done,
-		StepTotal: len(steps),
-		LastNote:  lastNote,
-		Worktree:  t.Dir,
-		Branch:    t.Branch,
-		UpdatedAt: updatedAt,
-		Unread:    live.State == "done" && t.Seen == 0,
+		ID:          t.ID,
+		ProjectID:   p.ID,
+		TaskID:      taskID,
+		Batch:       t.Batch,
+		Title:       title,
+		Agent:       mapAgent(t.Agent),
+		Model:       t.Model,
+		Status:      status,
+		Gtd:         gtd,
+		Summary:     summary,
+		Steps:       steps,
+		StepDone:    done,
+		StepTotal:   len(steps),
+		LastNote:    lastNote,
+		Worktree:    t.Dir,
+		Branch:      t.Branch,
+		UpdatedAt:   updatedAt,
+		Unread:      live.State == "done" && t.Seen == 0,
+		Queue:       queueItemsFromLive(live.Queue),
+		QueuePaused: live.QueuePaused,
 		// contextPercent/costUsd are not exposed by superiud's live view.
 	}
 }

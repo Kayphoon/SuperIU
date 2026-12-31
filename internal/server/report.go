@@ -343,10 +343,15 @@ func (s *Server) flush(p projects.Project, all map[string]news, now int64) {
 
 func (s *Server) stop(t projects.Thread) error {
 	when := time.Now().UnixMilli()
+	hadPaused := t.QueuePaused
 	// Interrupt can block while the next sweep already sees an idle CLI.
 	if err := s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
 		if current.Busy && current.BusyAt == t.BusyAt && current.Pane == t.Pane {
 			current.StoppedAt = when
+		}
+		// Stopping a turn must never silently deliver the next queued message.
+		if len(current.Queue) > 0 {
+			current.QueuePaused = true
 		}
 		return nil
 	}); err != nil {
@@ -358,6 +363,7 @@ func (s *Server) stop(t projects.Thread) error {
 			if current.Busy && current.StoppedAt == when {
 				current.StoppedAt = t.StoppedAt
 			}
+			current.QueuePaused = hadPaused
 			return nil
 		})
 	}
@@ -391,5 +397,9 @@ func (s *Server) hold(p projects.Project, why string) error {
 }
 
 func (s *Server) resume(p projects.Project) error {
-	return s.store.Change(p.ID, func(p *projects.Project) error { p.Held, p.Loops = "", 0; return nil })
+	return s.store.Change(p.ID, func(p *projects.Project) error {
+		p.Held, p.Loops = "", 0
+		p.EachThread(func(t *projects.Thread) { t.QueuePaused = false })
+		return nil
+	})
 }

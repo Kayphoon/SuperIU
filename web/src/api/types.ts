@@ -16,6 +16,14 @@ export interface Project {
   leadAgent?: AgentKind;
   leadModel?: string;
   leadStatus?: 'idle' | 'working' | 'needs_input' | 'error';
+  queue?: QueueItem[];
+  queuePaused?: boolean;
+}
+
+export interface QueueItem {
+  id: string;
+  text: string;
+  state: 'queued' | 'sending' | 'uncertain' | string;
 }
 
 export interface WorkerThread {
@@ -39,6 +47,8 @@ export interface WorkerThread {
   costUsd?: number;
   updatedAt: string;
   unread?: boolean;
+  queue?: QueueItem[];
+  queuePaused?: boolean;
 }
 
 export interface StepItem {
@@ -226,6 +236,38 @@ export interface SendMessageParams {
   model?: string;
 }
 
+export interface QueueMessageParams {
+  projectId: string;
+  threadId?: string;
+  text: string;
+  itemId?: string;
+  requestId?: string;
+  agent?: string;
+  model?: string;
+}
+
+export interface QueueEditParams {
+  projectId: string;
+  threadId?: string;
+  itemId: string;
+  text?: string;
+  requestId?: string;
+}
+
+export interface QueueItemParams {
+  projectId: string;
+  threadId?: string;
+  itemId?: string;
+  requestId?: string;
+}
+
+export interface QueueOpResult {
+  ok: boolean;
+  id?: string;
+  delivery?: string;
+  error?: string;
+}
+
 export interface WorkerDetail {
   thread: WorkerThread;
   messages: ChatMessage[];
@@ -278,6 +320,12 @@ export interface ApiBridge {
   getContext(params: { projectId: string }): Promise<ContextData>;
   getProjectDiff(params: { projectId: string }): Promise<GitStatus>;
   sendMessage(params: SendMessageParams): Promise<{ ok: boolean; message?: ChatMessage }>;
+  enqueueMessage?(params: QueueMessageParams): Promise<QueueOpResult>;
+  editQueuedMessage?(params: QueueEditParams): Promise<QueueOpResult>;
+  discardQueuedMessage?(params: QueueItemParams): Promise<QueueOpResult>;
+  resendQueuedMessage?(params: QueueEditParams): Promise<QueueOpResult>;
+  steerMessage?(params: QueueMessageParams): Promise<QueueOpResult>;
+  resumeQueue?(params: QueueItemParams): Promise<QueueOpResult>;
   interrupt(params: { threadId?: string; projectId: string }): Promise<{ ok: boolean }>;
   answerInbox(params: { inboxId: string; optionIndex?: number; text?: string }): Promise<{ ok: boolean }>;
   createTask(params: { projectId: string; title: string; description?: string }): Promise<FeatureTask>;

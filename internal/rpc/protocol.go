@@ -108,10 +108,11 @@ type Live struct {
 	Reply string `json:",omitempty"`
 	// Ask is the choice on screen. Terminal means that the wait can only be
 	// ended in the terminal view, for example by signing in.
-	Ask      *harness.Ask        `json:",omitempty"`
-	Terminal bool                `json:",omitempty"`
-	Queue    []projects.Outgoing `json:",omitempty"`
-	Todos    []harness.Todo      `json:",omitempty"`
+	Ask         *harness.Ask        `json:",omitempty"`
+	Terminal    bool                `json:",omitempty"`
+	Queue       []projects.Outgoing `json:",omitempty"`
+	QueuePaused bool                `json:",omitempty"`
+	Todos       []harness.Todo      `json:",omitempty"`
 	// Size grows with the session record: fetch messages again when it moves.
 	Size int64 `json:",omitempty"`
 }

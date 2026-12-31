@@ -495,7 +495,10 @@ export interface ComposerProps {
   contextPercent?: number;
   placeholder?: string;
   disabled?: boolean;
-  onSend: (text: string) => void;
+  onSend: (
+    text: string,
+    mode?: 'queue' | 'steer',
+  ) => Promise<boolean> | boolean | void;
   onStop?: () => void;
   onDraftChange?: (text: string) => void;
 }
@@ -525,6 +528,8 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
   const key = draftKeyOf(projectId, threadId);
   const [text, setTextState] = React.useState<string>(() => getDraft(key));
   const [focused, setFocused] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const submittingRef = React.useRef(false);
   const [internalAgent, setInternalAgent] = React.useState<string>(getStoredComposerAgent);
   const [agentOpen, setAgentOpen] = React.useState(false);
   const [agentActiveIndex, setAgentActiveIndex] = React.useState(0);
@@ -790,19 +795,32 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
     }, 0);
   };
 
-  const submit = () => {
+  const submit = async (mode: 'queue' | 'steer' = 'queue') => {
     const value = text.trim();
-    if (!value || disabled || working) return;
+    if (!value || disabled || submittingRef.current) return;
     const finalText =
       referenced.length > 0
         ? `${value}\n\n（参考文件：${referenced.join('、')}）`
         : value;
-    updateText('');
-    setReferenced([]);
-    setFileMenu(null);
-    setSlashDismissed(false);
-    onSend(finalText);
-    window.setTimeout(() => textareaRef.current?.focus(), 0);
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      const result = await onSend(finalText, mode);
+      // Only clear the composer after the backend confirmed acceptance; a
+      // rejected send leaves text, refs, and menus intact.
+      if (result !== false) {
+        updateText('');
+        setReferenced([]);
+        setFileMenu(null);
+        setSlashDismissed(false);
+      }
+    } catch {
+      // ChatView surfaces the error; keep the draft intact for retry.
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+      window.setTimeout(() => textareaRef.current?.focus(), 0);
+    }
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -866,7 +884,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      submit();
+      void submit('queue');
     }
   };
 
@@ -1069,37 +1087,55 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
               </span>
             )}
 
-            {working ? (
+            {working && (
+              <button
+                type="button"
+                className="siu-composer-steer-btn"
+                onClick={() => void submit('steer')}
+                disabled={disabled || submitting || text.trim().length === 0}
+                aria-label="立即插话（打断当前回复并发送）"
+                title="立即插话：停止当前回复并立即发送这条消息"
+              >
+                {submitting ? '发送中…' : '插话'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`siu-composer-btn siu-composer-btn--send ${working ? 'siu-composer-btn--queue' : ''} ${submitting ? 'is-busy' : ''}`}
+              onClick={() => void submit('queue')}
+              disabled={disabled || submitting || text.trim().length === 0}
+              aria-label={working ? '排队发送' : '发送消息'}
+              title={working ? '排队发送 (Enter)' : '发送消息 (Enter)'}
+              aria-busy={submitting || undefined}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                <path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            {working && (
               <button
                 type="button"
                 className="siu-composer-btn siu-composer-btn--stop"
                 onClick={onStop}
                 aria-label="停止生成"
-                title="停止生成"
+                title="停止生成（待发消息会暂停，不会自动发送）"
               >
                 <span className="siu-composer-stop-square" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="siu-composer-btn siu-composer-btn--send"
-                onClick={submit}
-                disabled={disabled || text.trim().length === 0}
-                aria-label="发送消息"
-                title="发送消息 (Enter)"
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
-                  <path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
               </button>
             )}
           </div>
         </div>
       </div>
       <div className="siu-composer-hint">
-        <span>
-          <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 换行 · <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 指令
-        </span>
+        {working ? (
+          <span>
+            <kbd>Enter</kbd> 排队发送 · 插话会先停止当前回复 · <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 指令
+          </span>
+        ) : (
+          <span>
+            <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 换行 · <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 指令
+          </span>
+        )}
       </div>
     </div>
   );

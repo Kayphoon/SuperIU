@@ -491,6 +491,9 @@ func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
 	if p.Report(t.Queue[0].ID) != nil {
 		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)
 	}
+	if t.QueuePaused {
+		return false
+	}
 	return p.Held != "user" || t.ID == p.PrimaryID
 }
 
@@ -544,7 +547,11 @@ func (s *Server) deliver(project string, t projects.Thread) {
 		// survive a restart together.
 		s.store.ChangeThread(t.ID, func(t *projects.Thread) error {
 			recordDelivery(t, began, s.live.ackTurn(t.ID, *t))
-			return editQueue(t, m.ID, "")
+			err := editQueue(t, m.ID, "")
+			if err == nil && len(t.Queue) == 0 {
+				t.QueuePaused = false
+			}
+			return err
 		})
 	case errors.Is(err, harness.ErrNotSent):
 		s.live.refused(t.ID, s.thread(t.ID).Turn)
@@ -670,6 +677,10 @@ func (s *Server) queued(t projects.Thread, q rpc.Request) error {
 	if q.Op == "discard" {
 		state = ""
 	}
+	editText := strings.TrimSpace(q.Text)
+	if q.Op == "resend" && editText != "" && strings.ContainsAny(editText, "\x00\x1b") {
+		return errors.New("invalid prompt")
+	}
 	err := s.store.Change(q.Project, func(p *projects.Project) error {
 		if a := p.Ask(q.Item); a != nil {
 			if state == "" {
@@ -680,7 +691,34 @@ func (s *Server) queued(t projects.Thread, q rpc.Request) error {
 			}
 		}
 		var err error
-		if e := p.ChangeThread(t.ID, func(t *projects.Thread) { err = editQueue(t, q.Item, state) }); e != nil {
+		if e := p.ChangeThread(t.ID, func(t *projects.Thread) {
+			if q.Op == "resend" && editText != "" {
+				found := false
+				for i := range t.Queue {
+					if t.Queue[i].ID != q.Item {
+						continue
+					}
+					if t.Queue[i].State == "sending" {
+						err = errors.New("message is being delivered")
+						return
+					}
+					t.Queue[i].Text = editText
+					found = true
+					break
+				}
+				if !found {
+					err = errors.New("unknown queued message")
+					return
+				}
+			}
+			err = editQueue(t, q.Item, state)
+			if err == nil && q.Op == "resend" {
+				t.QueuePaused = false
+			}
+			if err == nil && len(t.Queue) == 0 {
+				t.QueuePaused = false
+			}
+		}); e != nil {
 			return e
 		}
 		return err

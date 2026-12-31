@@ -234,8 +234,9 @@ type Thread struct {
 	Said      []string `json:",omitempty"`
 	// Seen is when the user last looked at this thread's result. Queue holds
 	// messages that wait for the CLI. Both travel in the live view only.
-	Seen  int64      `json:",omitempty"`
-	Queue []Outgoing `json:",omitempty"`
+	Seen        int64      `json:",omitempty"`
+	Queue       []Outgoing `json:",omitempty"`
+	QueuePaused bool       `json:",omitempty"`
 }
 
 // Outgoing is a message on its way into a thread's terminal. Its state is on

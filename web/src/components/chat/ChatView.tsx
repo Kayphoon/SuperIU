@@ -6,6 +6,7 @@ import type {
   BootstrapData,
   ChatMessage,
   ModelOption,
+  QueueItem,
   WorkerThread,
 } from '../../api/types';
 import { AgentIcon } from './AgentIcon';
@@ -18,6 +19,20 @@ import {
   type ComposerHandle,
 } from './Composer';
 import { InlineApprovalBar } from './InlineApprovalBar';
+import { SendQueueTray } from './SendQueueTray';
+import {
+  createQueueItemId,
+  createQueueRequestId,
+  errorText,
+  isUnknownDeliveryError,
+  loadLocalQueue,
+  mergeQueueForDisplay,
+  queueForTarget,
+  queueTargetKey,
+  reconcileLocalQueue,
+  saveLocalQueue,
+  type LocalQueueItem,
+} from './sendQueue';
 import { EmptyState } from './EmptyState';
 import { WorkingStrip } from './WorkingStrip';
 import { matchesConversationEvent, mergeChatMessages } from './messageMerge';
@@ -76,6 +91,12 @@ export function ChatView({
   const [selectedModel, setSelectedModel] = React.useState<string>('');
   const [scrolled, setScrolled] = React.useState(false);
   const [atBottom, setAtBottom] = React.useState(true);
+  const [localQueue, setLocalQueue] = React.useState<LocalQueueItem[]>(() => loadLocalQueue());
+  const [queueBusy, setQueueBusy] = React.useState<{
+    id: string | null;
+    action: 'edit' | 'discard' | 'resend' | 'resume' | 'verify' | null;
+  }>({ id: null, action: null });
+  const [queueError, setQueueError] = React.useState<string | null>(null);
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const composerRef = React.useRef<ComposerHandle | null>(null);
@@ -88,6 +109,25 @@ export function ChatView({
   const atBottomRef = React.useRef(true);
   const forceScrollRef = React.useRef(true);
   const scrolledRef = React.useRef(false);
+  const targetKey = queueTargetKey(projectId, currentThreadId);
+  const targetRef = React.useRef({ projectId, threadId: currentThreadId });
+  targetRef.current = { projectId, threadId: currentThreadId };
+  const targetKeyRef = React.useRef(targetKey);
+  targetKeyRef.current = targetKey;
+  const localQueueRef = React.useRef(localQueue);
+  const bootstrapVersionRef = React.useRef(0);
+  const serverQueueRef = React.useRef<QueueItem[]>([]);
+  const queueInFlightRef = React.useRef<Set<string>>(new Set());
+  const applyLocalQueue = React.useCallback(
+    (updater: (prev: LocalQueueItem[]) => LocalQueueItem[]) => {
+      const next = updater(localQueueRef.current);
+      if (next === localQueueRef.current) return;
+      localQueueRef.current = next;
+      saveLocalQueue(next);
+      setLocalQueue(next);
+    },
+    [],
+  );
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -178,22 +218,35 @@ export function ChatView({
   );
 
   const loadBootstrap = React.useCallback(
-    async (silent?: boolean) => {
-      if (!bridge) return;
+    async (silent?: boolean): Promise<BootstrapData | null> => {
+      if (!bridge) return null;
       const req = ++bootReqRef.current;
       try {
         const data = await bridge.getBootstrap();
-        if (!mountedRef.current || req !== bootReqRef.current) return;
+        if (!mountedRef.current || req !== bootReqRef.current) return null;
         setBootstrap(data);
         bootstrapRef.current = data;
         setScopedError('bootstrap', null);
+        bootstrapVersionRef.current += 1;
+        const target = targetRef.current;
+        const key = queueTargetKey(target.projectId, target.threadId);
+        const server = queueForTarget(data, target);
+        const reconciled = reconcileLocalQueue(
+          localQueueRef.current,
+          server.items,
+          key,
+          bootstrapVersionRef.current,
+        );
+        if (reconciled.changed) applyLocalQueue(() => reconciled.items);
+        return data;
       } catch (e) {
         if (!silent && mountedRef.current && req === bootReqRef.current) {
           setScopedError('bootstrap', '无法加载项目信息，请检查连接后重试');
         }
+        return null;
       }
     },
-    [bridge, projectId, setScopedError],
+    [bridge, projectId, setScopedError, applyLocalQueue],
   );
 
   // Reset the selected model whenever the project changes so a previous
@@ -225,6 +278,8 @@ export function ChatView({
   React.useEffect(() => {
     if (!bridge) return;
     const off = bridge.onEvent((ev) => {
+      // Background tabs pause view refreshes; visibilitychange catches up.
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (ev.type === 'messages') {
         const matched = matchesConversationEvent(
           { projectId: ev.projectId, threadId: ev.threadId },
@@ -246,6 +301,17 @@ export function ChatView({
     });
     return off;
   }, [bridge, projectId, currentThreadId, loadBootstrap, loadMessages, setScopedError]);
+
+  React.useEffect(() => {
+    if (!bridge || typeof document === 'undefined') return;
+    const onVisible = () => {
+      if (document.hidden) return;
+      void loadBootstrap(true);
+      void loadMessages({ silent: true });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [bridge, loadBootstrap, loadMessages]);
 
   /* ---------------------------- derived --------------------------- */
 
@@ -309,14 +375,22 @@ export function ChatView({
     [bootstrap, projectId],
   );
 
+  const targetQueue = React.useMemo(
+    () => queueForTarget(bootstrap, { projectId, threadId: currentThreadId }),
+    [bootstrap, projectId, currentThreadId],
+  );
+  serverQueueRef.current = targetQueue.items;
+
+  const displayQueue = React.useMemo(
+    () => mergeQueueForDisplay(targetQueue.items, localQueue, targetKey),
+    [targetQueue.items, localQueue, targetKey],
+  );
+
   /* ---------------------------- actions --------------------------- */
 
-  const handleSend = React.useCallback(
-    async (text: string) => {
-      if (!bridge) return;
-      const trimmed = text.trim();
-      if (!trimmed) return;
-
+  const legacySend = React.useCallback(
+    async (trimmed: string): Promise<boolean> => {
+      if (!bridge) return false;
       const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const optimistic: ChatMessage = {
         id: tempId,
@@ -325,13 +399,11 @@ export function ChatView({
         createdAt: new Date().toISOString(),
         parts: [{ type: 'text', text: trimmed }],
       };
-
       forceScrollRef.current = true;
       setMessages((prev) => [...prev, optimistic]);
       setSending(true);
       errorSourceRef.current = null;
       setError(null);
-
       try {
         const res = await bridge.sendMessage({
           projectId,
@@ -352,10 +424,11 @@ export function ChatView({
           }
           return mergeChatMessages(prev, [returned]);
         });
+        return true;
       } catch (e) {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         setScopedError('messages', '发送失败，请重试');
-        composerRef.current?.setText(trimmed);
+        return false;
       } finally {
         setSending(false);
       }
@@ -363,14 +436,384 @@ export function ChatView({
     [bridge, projectId, currentThreadId, selectedModel, composerAgent, setScopedError],
   );
 
+  const handleSend = React.useCallback(
+    async (text: string, mode: 'queue' | 'steer' = 'queue'): Promise<boolean> => {
+      if (!bridge) {
+        setScopedError('messages', '未连接后端，无法发送');
+        return false;
+      }
+      const trimmed = text.trim();
+      if (!trimmed) return false;
+      setQueueError(null);
+      errorSourceRef.current = null;
+      setError(null);
+
+      if (mode === 'steer') {
+        if (!bridge.steerMessage) {
+          const msg = '当前后端不支持立即插话，内容已保留';
+          setQueueError(msg);
+          setScopedError('messages', msg);
+          return false;
+        }
+      } else if (!bridge.enqueueMessage) {
+        if (working) {
+          const msg = '当前后端不支持排队发送，请停止当前回复后再发送';
+          setQueueError(msg);
+          setScopedError('messages', msg);
+          return false;
+        }
+        return legacySend(trimmed);
+      }
+
+      const target = { projectId, threadId: currentThreadId };
+      const key = queueTargetKey(projectId, currentThreadId);
+      const itemId = createQueueItemId();
+      const requestId = createQueueRequestId();
+      const agent = composerAgent;
+      const model = selectedModel || undefined;
+      applyLocalQueue((prev) => [
+        ...prev,
+        {
+          id: itemId,
+          text: trimmed,
+          targetKey: key,
+          state: 'sending',
+          confirmed: false,
+          agent,
+          model,
+        },
+      ]);
+
+      try {
+        const call = mode === 'steer' ? bridge.steerMessage! : bridge.enqueueMessage!;
+        const res = await call.call(bridge, {
+          projectId: target.projectId,
+          threadId: target.threadId,
+          text: trimmed,
+          itemId,
+          requestId,
+          agent,
+          model,
+        });
+        if (!res || res.ok === false) {
+          throw new Error(res?.error || '发送失败，请重试');
+        }
+        const serverId = res.id || itemId;
+        if (res.delivery === 'sent') {
+          applyLocalQueue((prev) => prev.filter((it) => it.id !== itemId));
+          await loadBootstrap(true);
+          void loadMessages({ silent: true });
+          return true;
+        }
+        const minVersion = bootstrapVersionRef.current + 1;
+        applyLocalQueue((prev) =>
+          prev.map((it) =>
+            it.id === itemId
+              ? {
+                  ...it,
+                  id: serverId,
+                  state: 'queued',
+                  confirmed: true,
+                  minBootstrapVersion: minVersion,
+                  error: undefined,
+                }
+              : it,
+          ),
+        );
+        void loadBootstrap(true);
+        return true;
+      } catch (e) {
+        // Unknown delivery: verify against a durable snapshot before deciding.
+        let verifiedQueued = false;
+        if (isUnknownDeliveryError(e)) {
+          try {
+            const data = await bridge.getBootstrap();
+            const server = queueForTarget(data, target);
+            if (server.items.some((it) => it.id === itemId)) verifiedQueued = true;
+          } catch {
+            /* verification failed: keep content as uncertain */
+          }
+        }
+        if (verifiedQueued) {
+          const minVersion = bootstrapVersionRef.current + 1;
+          applyLocalQueue((prev) =>
+            prev.map((it) =>
+              it.id === itemId
+                ? {
+                    ...it,
+                    state: 'queued',
+                    confirmed: true,
+                    minBootstrapVersion: minVersion,
+                    error: undefined,
+                  }
+                : it,
+            ),
+          );
+          void loadBootstrap(true);
+          return true;
+        }
+        if (isUnknownDeliveryError(e)) {
+          applyLocalQueue((prev) =>
+            prev.map((it) =>
+              it.id === itemId
+                ? { ...it, state: 'uncertain', error: '状态未知，请核实后重试' }
+                : it,
+            ),
+          );
+          setQueueError('发送状态未知，内容已保留在待发列表，请核实后再重试');
+          return true;
+        }
+        applyLocalQueue((prev) => prev.filter((it) => it.id !== itemId));
+        const msg = errorText(e, '发送失败，请重试');
+        setQueueError(msg);
+        setScopedError('messages', msg);
+        return false;
+      }
+    },
+    [
+      bridge,
+      projectId,
+      currentThreadId,
+      working,
+      composerAgent,
+      selectedModel,
+      applyLocalQueue,
+      loadBootstrap,
+      legacySend,
+      setScopedError,
+    ],
+  );
+
+  const beginQueueOp = React.useCallback(
+    (id: string, action: 'edit' | 'discard' | 'resend' | 'resume' | 'verify'): boolean => {
+      const guard = `${action}:${id}`;
+      if (queueInFlightRef.current.size > 0 || queueInFlightRef.current.has(guard)) return false;
+      queueInFlightRef.current.add(guard);
+      setQueueBusy({ id, action });
+      setQueueError(null);
+      return true;
+    },
+    [],
+  );
+
+  const endQueueOp = React.useCallback(() => {
+    queueInFlightRef.current.clear();
+    setQueueBusy({ id: null, action: null });
+  }, []);
+
+  const handleQueueEdit = React.useCallback(
+    async (id: string, text: string): Promise<boolean> => {
+      const next = text.trim();
+      if (!next || !beginQueueOp(id, 'edit')) return false;
+      try {
+        const target = { projectId, threadId: currentThreadId };
+        const key = queueTargetKey(projectId, currentThreadId);
+        const serverItem = serverQueueRef.current.find((it) => it.id === id);
+        const localItem = localQueueRef.current.find(
+          (it) => it.id === id && it.targetKey === key,
+        );
+        if (!serverItem) {
+          if (!localItem) {
+            setQueueError('消息已送达或不存在，无法修改');
+            void loadBootstrap(true);
+            return false;
+          }
+          applyLocalQueue((prev) =>
+            prev.map((it) =>
+              it.id === id ? { ...it, text: next, error: undefined } : it,
+            ),
+          );
+          return true;
+        }
+        if (!bridge?.editQueuedMessage) {
+          setQueueError('当前后端不支持修改待发消息，内容未变');
+          return false;
+        }
+        const res = await bridge.editQueuedMessage({
+          projectId: target.projectId,
+          threadId: target.threadId,
+          itemId: id,
+          text: next,
+          requestId: createQueueRequestId(),
+        });
+        if (!res || res.ok === false) throw new Error(res?.error || '修改失败，请重试');
+        await loadBootstrap(true);
+        return true;
+      } catch (e) {
+        setQueueError(errorText(e, '修改失败，请重试'));
+        void loadBootstrap(true);
+        return false;
+      } finally {
+        endQueueOp();
+      }
+    },
+    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap],
+  );
+
+  const handleQueueDiscard = React.useCallback(
+    async (id: string): Promise<boolean> => {
+      if (!beginQueueOp(id, 'discard')) return false;
+      try {
+        const target = { projectId, threadId: currentThreadId };
+        const key = queueTargetKey(projectId, currentThreadId);
+        const serverItem = serverQueueRef.current.find((it) => it.id === id);
+        if (!serverItem) {
+          // Local-only pending item: withdraw it explicitly.
+          applyLocalQueue((prev) =>
+            prev.filter((it) => !(it.id === id && it.targetKey === key)),
+          );
+          return true;
+        }
+        if (!bridge?.discardQueuedMessage) {
+          setQueueError('当前后端不支持撤回待发消息，内容已保留');
+          return false;
+        }
+        const res = await bridge.discardQueuedMessage({
+          projectId: target.projectId,
+          threadId: target.threadId,
+          itemId: id,
+          requestId: createQueueRequestId(),
+        });
+        if (!res || res.ok === false) throw new Error(res?.error || '撤回失败，请重试');
+        applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
+        await loadBootstrap(true);
+        return true;
+      } catch (e) {
+        setQueueError(errorText(e, '撤回失败，请重试'));
+        await loadBootstrap(true);
+        return false;
+      } finally {
+        endQueueOp();
+      }
+    },
+    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap],
+  );
+
+  const handleQueueResend = React.useCallback(
+    async (id: string): Promise<boolean> => {
+      if (!beginQueueOp(id, 'resend')) return false;
+      try {
+        const target = { projectId, threadId: currentThreadId };
+        const key = queueTargetKey(projectId, currentThreadId);
+        const serverItem = serverQueueRef.current.find((it) => it.id === id);
+        const localItem = localQueueRef.current.find(
+          (it) => it.id === id && it.targetKey === key,
+        );
+        if (serverItem) {
+          if (!bridge?.resendQueuedMessage) {
+            setQueueError('当前后端不支持重试待发消息，内容已保留');
+            return false;
+          }
+          const res = await bridge.resendQueuedMessage({
+            projectId: target.projectId,
+            threadId: target.threadId,
+            itemId: id,
+            requestId: createQueueRequestId(),
+          });
+          if (!res || res.ok === false) throw new Error(res?.error || '重试失败，请重试');
+          await loadBootstrap(true);
+          return true;
+        }
+        if (!localItem) {
+          setQueueError('待发消息已不存在');
+          void loadBootstrap(true);
+          return false;
+        }
+        if (!bridge?.enqueueMessage) {
+          setQueueError('当前后端不支持重试发送，内容已保留');
+          return false;
+        }
+        const res = await bridge.enqueueMessage({
+          projectId: target.projectId,
+          threadId: target.threadId,
+          text: localItem.text,
+          itemId: localItem.id,
+          requestId: createQueueRequestId(),
+          agent: localItem.agent,
+          model: localItem.model,
+        });
+        if (!res || res.ok === false) throw new Error(res?.error || '重试失败，请重试');
+        const minVersion = bootstrapVersionRef.current + 1;
+        applyLocalQueue((prev) =>
+          prev.map((it) =>
+            it.id === id
+              ? {
+                  ...it,
+                  state: 'queued',
+                  confirmed: true,
+                  minBootstrapVersion: minVersion,
+                  error: undefined,
+                }
+              : it,
+          ),
+        );
+        await loadBootstrap(true);
+        return true;
+      } catch (e) {
+        setQueueError(errorText(e, '重试失败，请重试'));
+        void loadBootstrap(true);
+        return false;
+      } finally {
+        endQueueOp();
+      }
+    },
+    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap],
+  );
+
+  const handleQueueVerify = React.useCallback(
+    async (id: string): Promise<boolean> => {
+      if (!beginQueueOp(id, 'verify')) return false;
+      try {
+        const data = await loadBootstrap(true);
+        const server = queueForTarget(data, { projectId, threadId: currentThreadId });
+        if (server.items.some((it) => it.id === id)) {
+          setQueueError(null);
+          return true;
+        }
+        setQueueError('待发队列中未找到这条消息，可能已送达；请核对对话后再决定是否重试');
+        return false;
+      } finally {
+        endQueueOp();
+      }
+    },
+    [beginQueueOp, endQueueOp, loadBootstrap, projectId, currentThreadId],
+  );
+
+  const handleResumeQueue = React.useCallback(async (): Promise<boolean> => {
+    if (!beginQueueOp('__queue__', 'resume')) return false;
+    try {
+      if (!bridge?.resumeQueue) {
+        setQueueError('当前后端不支持继续发送队列');
+        return false;
+      }
+      const res = await bridge.resumeQueue({
+        projectId,
+        threadId: currentThreadId,
+        requestId: createQueueRequestId(),
+      });
+      if (!res || res.ok === false) throw new Error(res?.error || '继续发送失败，请重试');
+      await loadBootstrap(true);
+      return true;
+    } catch (e) {
+      setQueueError(errorText(e, '继续发送失败，请重试'));
+      void loadBootstrap(true);
+      return false;
+    } finally {
+      endQueueOp();
+    }
+  }, [bridge, projectId, currentThreadId, beginQueueOp, endQueueOp, loadBootstrap]);
+
   const handleStop = React.useCallback(async () => {
     if (!bridge) return;
     try {
       await bridge.interrupt({ projectId, threadId: currentThreadId });
+      setQueueError(null);
+      // Stop pauses any pending queue server-side; refresh to show the state.
+      await loadBootstrap(true);
     } catch (e) {
       setScopedError('messages', '停止失败，请重试');
     }
-  }, [bridge, projectId, currentThreadId, setScopedError]);
+  }, [bridge, projectId, currentThreadId, setScopedError, loadBootstrap]);
 
   const handleModelChange = React.useCallback((modelId: string) => {
     setSelectedModel(modelId);
@@ -566,6 +1009,18 @@ export function ChatView({
             }}
             onOpenInbox={onOpenInbox}
           />
+          <SendQueueTray
+            items={displayQueue}
+            paused={targetQueue.paused && displayQueue.length > 0}
+            busyId={queueBusy.id}
+            busyAction={queueBusy.action}
+            error={queueError}
+            onEdit={handleQueueEdit}
+            onDiscard={handleQueueDiscard}
+            onResend={handleQueueResend}
+            onResume={handleResumeQueue}
+            onVerify={handleQueueVerify}
+          />
           <Composer
             ref={composerRef}
             projectId={projectId}
@@ -580,7 +1035,7 @@ export function ChatView({
             working={working}
             contextPercent={contextPercent}
             disabled={!bridge}
-            onSend={(text) => void handleSend(text)}
+            onSend={(text, mode) => handleSend(text, mode)}
             onStop={() => void handleStop()}
           />
         </div>

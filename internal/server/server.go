@@ -157,6 +157,7 @@ func (s *Server) snapshot() rpc.Response {
 				}
 			}
 			if v.Queue = t.Queue; ok || t.Progress != nil {
+				v.QueuePaused = t.QueuePaused
 				view[t.ID] = withProgress(v, *t)
 			}
 			// These stay on this machine, or travel in the live view.
@@ -326,7 +327,7 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		err = s.store.Change(p.ID, func(p *projects.Project) error { return p.Forget(q.Item) })
 	case "task":
 		return s.task(p, q)
-	case "setPrimary", "revive", "output", "screen", "messages", "seen", "send", "key", "answer", "stop", "resend", "discard":
+	case "setPrimary", "revive", "output", "screen", "messages", "seen", "send", "key", "answer", "stop", "resend", "discard", "enqueue", "steer", "editQueued", "resumeQueue":
 		t, ok := p.Thread(q.Thread)
 		if !ok || q.Feature != "" && !inFeature(p, q.Feature, t.ID) {
 			return s.changed("", errors.New("unknown thread in project"))
@@ -375,6 +376,14 @@ func (s *Server) execute(p projects.Project, t projects.Thread, q rpc.Request) r
 		s.live.poke()
 	case "resend", "discard":
 		err = s.queued(t, q)
+	case "enqueue":
+		return s.enqueueMessage(p, t, q)
+	case "steer":
+		return s.steerMessage(p, t, q)
+	case "editQueued":
+		return s.editQueuedMessage(p, t, q)
+	case "resumeQueue":
+		return s.resumeQueueMessage(p, t)
 	case "send":
 		return s.send(p, t, q.Text)
 	case "answer":
