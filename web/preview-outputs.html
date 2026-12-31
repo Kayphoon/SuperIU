@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuperIU · TaskOutputs 预览</title>
+    <script>
+      // Apply the query theme before first paint; preview.tsx also sets it.
+      (function () {
+        var p = new URLSearchParams(location.search);
+        document.documentElement.dataset.theme = p.get('theme') === 'dark' ? 'dark' : 'light';
+      })();
+    </script>
+    <style>
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        background: var(--outputs-bg, #f4f4f6);
+        color: var(--outputs-fg, #1c1c21);
+        font-family: var(--outputs-font-sans, ui-sans-serif, -apple-system, sans-serif);
+      }
+
+      #root {
+        display: flex;
+      }
+
+      .preview-shell {
+        box-sizing: border-box;
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 12px;
+        width: 100%;
+        max-width: 1180px;
+        height: 100%;
+        min-width: 0;
+        margin: 0 auto;
+        padding: 20px;
+      }
+
+      .preview-chrome {
+        display: flex;
+        flex: none;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        font-size: 12.5px;
+      }
+
+      .preview-chrome-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--outputs-fg, #1c1c21);
+        font-weight: 600;
+      }
+
+      .preview-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--outputs-status-done, #16a34a);
+      }
+
+      .preview-sub {
+        color: var(--outputs-muted, #85858d);
+        font-size: 11.5px;
+        font-weight: 450;
+      }
+
+      .preview-links {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border: 1px solid var(--outputs-border, #e3e3e8);
+        border-radius: 8px;
+        background: var(--outputs-surface, #ffffff);
+      }
+
+      .preview-links a {
+        padding: 4px 9px;
+        border-radius: 6px;
+        color: var(--outputs-muted, #85858d);
+        text-decoration: none;
+        font-size: 11.5px;
+        font-weight: 550;
+        transition: background 0.15s ease, color 0.15s ease;
+      }
+
+      .preview-links a:hover {
+        color: var(--outputs-fg, #1c1c21);
+        background: var(--outputs-hover, #f1f1f4);
+      }
+
+      .preview-links a.is-active {
+        color: var(--outputs-fg, #1c1c21);
+        background: var(--outputs-surface-3, #f1f1f4);
+      }
+
+      .preview-divider {
+        width: 1px;
+        height: 16px;
+        margin: 0 4px;
+        background: var(--outputs-border, #e3e3e8);
+      }
+
+      .preview-frame {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
+        border: 1px solid var(--outputs-border, #e3e3e8);
+        border-radius: 14px;
+        background: var(--outputs-bg, #f4f4f6);
+        box-shadow: var(--outputs-shadow, 0 4px 14px rgba(22, 22, 34, 0.05));
+      }
+
+      .preview-frame .outputs-root {
+        flex: 1;
+        width: 100%;
+        height: auto;
+        min-width: 0;
+        min-height: 0;
+      }
+
+      .preview-closed {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        color: var(--outputs-muted, #85858d);
+        font-size: 13px;
+      }
+
+      .preview-closed button {
+        height: 30px;
+        padding: 0 12px;
+        border: 1px solid var(--outputs-border, #e3e3e8);
+        border-radius: 8px;
+        background: var(--outputs-surface, #ffffff);
+        color: var(--outputs-fg, #1c1c21);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .preview-closed button:hover {
+        background: var(--outputs-hover, #f1f1f4);
+      }
+
+      @media (max-width: 640px) {
+        .preview-shell {
+          padding: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!--
+      Standalone preview entry. Serve web/ with a TSX-aware dev server, or bundle:
+        npx --yes esbuild web/src/components/outputs/preview.tsx \
+          --bundle --outfile=/tmp/outputs-preview.js --loader:.css=css
+      Query params: ?theme=dark|light, ?mode=unified|split
+    -->
+    <script type="module" src="./src/components/outputs/preview.tsx"></script>
+  </body>
+</html>

@@ -13,6 +13,7 @@ import { MessageList } from './MessageList';
 import { Composer, type ComposerHandle } from './Composer';
 import { EmptyState } from './EmptyState';
 import { WorkingStrip } from './WorkingStrip';
+import { matchesConversationEvent, mergeChatMessages } from './messageMerge';
 import '../../styles/tokens.css';
 import './ChatView.css';
 
@@ -68,42 +69,103 @@ export function ChatView({
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const composerRef = React.useRef<ComposerHandle | null>(null);
-  const reqRef = React.useRef(0);
+  const initialReqRef = React.useRef(0);
+  const silentSeqRef = React.useRef(0);
   const bootReqRef = React.useRef(0);
+  const mountedRef = React.useRef(true);
+  const bootstrapRef = React.useRef<BootstrapData | null>(null);
+  const errorSourceRef = React.useRef<'messages' | 'bootstrap' | null>(null);
+  const selectedModelProjectRef = React.useRef<string | null>(null);
   const atBottomRef = React.useRef(true);
   const forceScrollRef = React.useRef(true);
   const scrolledRef = React.useRef(false);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    bootstrapRef.current = bootstrap;
+  }, [bootstrap]);
+
+  const setScopedError = React.useCallback(
+    (source: 'messages' | 'bootstrap', message: string | null) => {
+      if (message === null) {
+        if (errorSourceRef.current === source) {
+          errorSourceRef.current = null;
+          setError(null);
+        }
+        return;
+      }
+      errorSourceRef.current = source;
+      setError(message);
+    },
+    [],
+  );
 
   /* ----------------------------- data ----------------------------- */
 
   const loadMessages = React.useCallback(
     async (opts?: { silent?: boolean }) => {
+      const silent = !!opts?.silent;
       if (!bridge) {
-        setLoading(false);
+        if (!silent) setLoading(false);
         return;
       }
-      const req = ++reqRef.current;
-      if (!opts?.silent) setLoading(true);
+
+      if (silent) {
+        // Silent refresh: never invalidates a non-silent load's request id.
+        // Only the latest silent request is allowed to apply its response.
+        const seq = ++silentSeqRef.current;
+        try {
+          const res = await bridge.getMessages({
+            projectId,
+            threadId: currentThreadId,
+            limit: 200,
+          });
+          if (!mountedRef.current || seq !== silentSeqRef.current) return;
+          setMessages((prev) => mergeChatMessages(prev, res.messages ?? [], { replaceAll: true }));
+          if (res.title) setFetchedTitle(res.title);
+          setScopedError('messages', null);
+        } catch {
+          // Silent refresh failures are intentionally not surfaced in the banner.
+        } finally {
+          if (mountedRef.current && seq === silentSeqRef.current) {
+            setLoading(false);
+          }
+        }
+        return;
+      }
+
+      // Non-silent load: supersedes older non-silent loads and in-flight silent refreshes.
+      const reqId = ++initialReqRef.current;
+      silentSeqRef.current++;
+      setLoading(true);
       try {
         const res = await bridge.getMessages({
           projectId,
           threadId: currentThreadId,
           limit: 200,
         });
-        if (req !== reqRef.current) return;
-        setMessages(res.messages ?? []);
+        if (!mountedRef.current || reqId !== initialReqRef.current) return;
+        setMessages((prev) => mergeChatMessages(prev, res.messages ?? []));
         if (res.title) setFetchedTitle(res.title);
-        setError(null);
-        if (!opts?.silent) forceScrollRef.current = true;
+        setScopedError('messages', null);
+        forceScrollRef.current = true;
       } catch (e) {
-        if (req === reqRef.current && !opts?.silent) {
-          setError(errorMessage(e));
+        if (mountedRef.current && reqId === initialReqRef.current) {
+          setScopedError('messages', errorMessage(e));
         }
       } finally {
-        if (req === reqRef.current && !opts?.silent) setLoading(false);
+        if (mountedRef.current && reqId === initialReqRef.current) {
+          setLoading(false);
+        }
       }
     },
-    [bridge, projectId, currentThreadId],
+    [bridge, projectId, currentThreadId, setScopedError],
   );
 
   const loadBootstrap = React.useCallback(
@@ -112,28 +174,42 @@ export function ChatView({
       const req = ++bootReqRef.current;
       try {
         const data = await bridge.getBootstrap();
-        if (req !== bootReqRef.current) return;
+        if (!mountedRef.current || req !== bootReqRef.current) return;
         setBootstrap(data);
+        bootstrapRef.current = data;
+        setScopedError('bootstrap', null);
         const models = data.models ?? [];
         const project = (data.projects ?? []).find((p) => p.id === projectId);
+        const sameProject = selectedModelProjectRef.current === projectId;
+        selectedModelProjectRef.current = projectId;
         setSelectedModel((prev) => {
-          if (prev) return prev;
+          if (sameProject && prev) return prev;
           if (project?.leadModel) return project.leadModel;
           if (models.length > 0) return models[0].id;
-          return prev;
+          return undefined;
         });
       } catch (e) {
-        if (!silent && !bridge) setError(errorMessage(e));
+        if (!silent && mountedRef.current && req === bootReqRef.current) {
+          setScopedError('bootstrap', errorMessage(e));
+        }
       }
     },
-    [bridge, projectId],
+    [bridge, projectId, setScopedError],
   );
+
+  // Reset the selected model whenever the project changes so a previous
+  // project's model id is never sent to the new project.
+  React.useEffect(() => {
+    selectedModelProjectRef.current = null;
+    setSelectedModel(undefined);
+  }, [projectId]);
 
   // Initial load + reload when conversation changes.
   React.useEffect(() => {
     setMessages([]);
     setFetchedTitle(undefined);
     setError(null);
+    errorSourceRef.current = null;
     setSending(false);
     atBottomRef.current = true;
     forceScrollRef.current = true;
@@ -152,11 +228,16 @@ export function ChatView({
     if (!bridge) return;
     const off = bridge.onEvent((ev) => {
       if (ev.type === 'messages') {
-        if (ev.projectId !== projectId) return;
-        if (normalizeThread(ev.threadId) !== currentThreadId) return;
-        reqRef.current++;
-        setMessages(ev.messages ?? []);
-        setError(null);
+        const matched = matchesConversationEvent(
+          { projectId: ev.projectId, threadId: ev.threadId },
+          { projectId, threadId: currentThreadId },
+          bootstrapRef.current?.threads ?? [],
+        );
+        if (!matched) return;
+        // Discard in-flight silent refreshes that may be older than this push.
+        silentSeqRef.current++;
+        setMessages((prev) => mergeChatMessages(prev, ev.messages ?? []));
+        setScopedError('messages', null);
         setLoading(false);
       } else if (ev.type === 'threads' || ev.type === 'snapshot') {
         void loadBootstrap(true);
@@ -164,7 +245,7 @@ export function ChatView({
       }
     });
     return off;
-  }, [bridge, projectId, currentThreadId, loadBootstrap, loadMessages]);
+  }, [bridge, projectId, currentThreadId, loadBootstrap, loadMessages, setScopedError]);
 
   /* ---------------------------- derived --------------------------- */
 
@@ -235,6 +316,7 @@ export function ChatView({
       forceScrollRef.current = true;
       setMessages((prev) => [...prev, optimistic]);
       setSending(true);
+      errorSourceRef.current = null;
       setError(null);
 
       try {
@@ -249,22 +331,22 @@ export function ChatView({
         }
         const returned = res?.message;
         setMessages((prev) => {
-          if (returned) {
+          if (!returned) return prev;
+          if (returned.role === 'user') {
             const withoutTemp = prev.filter((m) => m.id !== tempId);
-            if (withoutTemp.some((m) => m.id === returned.id)) return withoutTemp;
-            return [...withoutTemp, returned];
+            return mergeChatMessages(withoutTemp, [returned]);
           }
-          return prev.map((m) => (m.id === tempId ? { ...m, id: `sent-${tempId}` } : m));
+          return mergeChatMessages(prev, [returned]);
         });
       } catch (e) {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
-        setError(`发送失败：${errorMessage(e)}`);
+        setScopedError('messages', `发送失败：${errorMessage(e)}`);
         composerRef.current?.setText(trimmed);
       } finally {
         setSending(false);
       }
     },
-    [bridge, projectId, currentThreadId, selectedModel],
+    [bridge, projectId, currentThreadId, selectedModel, setScopedError],
   );
 
   const handleStop = React.useCallback(async () => {
@@ -272,9 +354,17 @@ export function ChatView({
     try {
       await bridge.interrupt({ projectId, threadId: currentThreadId });
     } catch (e) {
-      setError(`中断失败：${errorMessage(e)}`);
+      setScopedError('messages', `中断失败：${errorMessage(e)}`);
     }
-  }, [bridge, projectId, currentThreadId]);
+  }, [bridge, projectId, currentThreadId, setScopedError]);
+
+  const handleModelChange = React.useCallback(
+    (modelId: string) => {
+      selectedModelProjectRef.current = projectId;
+      setSelectedModel(modelId);
+    },
+    [projectId],
+  );
 
   const handlePickSuggestion = React.useCallback((prompt: string) => {
     composerRef.current?.setText(prompt);
@@ -420,7 +510,14 @@ export function ChatView({
                   <path d="M12 7.8v5M12 16.1h.01" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
                 </svg>
                 <span>{error}</span>
-                <button type="button" className="siu-chat-error-retry" onClick={() => void loadMessages()}>
+                <button
+                  type="button"
+                  className="siu-chat-error-retry"
+                  onClick={() => {
+                    void loadMessages();
+                    void loadBootstrap();
+                  }}
+                >
                   重试
                 </button>
               </div>
@@ -452,7 +549,7 @@ export function ChatView({
             threadId={currentThreadId}
             models={models}
             model={selectedModel}
-            onModelChange={setSelectedModel}
+            onModelChange={handleModelChange}
             agent={currentAgent}
             working={working}
             contextPercent={contextPercent}

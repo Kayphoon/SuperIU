@@ -836,7 +836,20 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 	}
 	p := findProject(snap, params.ProjectID)
 	if p == nil {
-		return GetMessagesResult{}, fmt.Errorf("unknown project: %s", params.ProjectID)
+		// The snapshot does not list the project (e.g. a minimal RPC daemon
+		// that only serves messages). Fall back to the plain messages RPC:
+		// tool call/result pairing still applies, project-scoped extras are
+		// skipped.
+		if threadID == "" {
+			return GetMessagesResult{}, fmt.Errorf("unknown project: %s", params.ProjectID)
+		}
+		msgResp, merr := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})
+		if merr != nil {
+			return GetMessagesResult{}, merr
+		}
+		msgs := convertMessages(msgResp.Messages, model)
+		msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
+		return GetMessagesResult{Messages: msgs, HasMore: msgResp.More || trimmed, Title: title}, nil
 	}
 	if threadID == "" {
 		threadID = resolveMainThread(p)
@@ -857,8 +870,8 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 	// machine: it carries structured thinking/tool/result data. Remote
 	// superiud deployments fall back to the RPC messages stream below.
 	if msgs, ok := b.transcriptMessages(snap, p, thread); ok {
-		msgs, hasMore := paginateMessages(msgs, params.Before, params.Limit)
-		return GetMessagesResult{Messages: msgs, HasMore: hasMore, Title: title}, nil
+		msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
+		return GetMessagesResult{Messages: msgs, HasMore: trimmed, Title: title}, nil
 	}
 
 	msgResp, err := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})

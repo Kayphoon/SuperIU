@@ -10,6 +10,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ApiBridge, PushEvent } from './api/types';
 import App from './App';
+// Imported after App so the integration token overrides land last in app.css.
+import './styles/shell-override.css';
 
 function fallbackApiBase(): string {
   const w = window as Window & { __SUPERIU_API_BASE__?: string };

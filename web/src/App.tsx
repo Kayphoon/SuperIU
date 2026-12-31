@@ -2,54 +2,67 @@ import * as React from 'react';
 import './styles/tokens.css';
 import './styles/alma-theme.css';
 import './styles/app.css';
-import type { ApiBridge, BootstrapData, ContextData, GitStatus, PushEvent, WorkerThread } from './api/types';
+import type { ApiBridge, BootstrapData, PushEvent, WorkerThread } from './api/types';
 import { ChatView } from './components/chat';
-import {
-  BoardView,
-  IconRail,
-  InboxView,
-  RightPanel,
-  Sidebar,
-  type MainView,
-  type RightTab,
-} from './components/placeholder/PlaceholderPanels';
+import { BoardView, Inbox, RightPanel, Sidebar, type RightPanelTab } from './components/shell';
+import { CommandPalette, ShortcutsModal, useGlobalShortcuts } from './components/command';
+import { SettingsModal, loadSettings, saveSettings, useSettings, type SettingsSection } from './components/settings';
+import { TerminalDrawer } from './components/terminal';
+import { TaskOutputs } from './components/outputs';
+import { FileViewerModal } from './components/fileviewer';
+import { SearchView } from './components/search';
 
+type MainView = 'chat' | 'inbox' | 'board' | 'search';
 type Theme = 'light' | 'dark';
 
 function parseInitialQuery() {
   const params = new URLSearchParams(window.location.search);
   const viewParam = params.get('view') || '';
-  const rightTabParam = params.get('rightTab') || '';
-  const rightTab: RightTab =
-    rightTabParam === 'tasks' || rightTabParam === 'context' || rightTabParam === 'diff'
-      ? rightTabParam
+  const tabParam = params.get('tab') || params.get('rightTab') || '';
+  const rightTab: RightPanelTab =
+    tabParam === 'tasks' || tabParam === 'context' || tabParam === 'diff'
+      ? tabParam
       : viewParam === 'tasks' || viewParam === 'context' || viewParam === 'diff'
         ? viewParam
         : 'tasks';
   const view: MainView =
-    viewParam === 'inbox' ? 'inbox' : viewParam === 'board' ? 'board' : 'chat';
+    viewParam === 'inbox'
+      ? 'inbox'
+      : viewParam === 'board'
+        ? 'board'
+        : viewParam === 'search'
+          ? 'search'
+          : 'chat';
   const themeParam = params.get('theme');
-  const stored = (() => {
-    try {
-      return window.localStorage.getItem('superiu-theme');
-    } catch {
-      return null;
-    }
-  })();
-  const theme: Theme =
-    themeParam === 'dark' || themeParam === 'light'
-      ? themeParam
-      : stored === 'dark' || stored === 'light'
-        ? stored
-        : 'light';
+  const theme: Theme | null = themeParam === 'dark' || themeParam === 'light' ? themeParam : null;
   return {
     theme,
     view,
     rightTab,
     rightOpen: params.get('panel') !== 'closed',
+    sidebarOpen: params.get('sidebar') !== 'closed',
     projectId: params.get('project') || '',
     threadId: params.get('thread') || '',
+    searchQuery: params.get('q') || '',
   };
+}
+
+const INITIAL_QUERY = parseInitialQuery();
+
+// Sync the URL ?theme= override into the persisted settings store before the
+// first render so document.documentElement.dataset.theme is right on paint.
+if (typeof window !== 'undefined') {
+  if (INITIAL_QUERY.theme) {
+    try {
+      const current = loadSettings();
+      if (current.theme !== INITIAL_QUERY.theme) {
+        saveSettings({ ...current, theme: INITIAL_QUERY.theme });
+      }
+    } catch {
+      /* localStorage unavailable */
+    }
+    document.documentElement.dataset.theme = INITIAL_QUERY.theme;
+  }
 }
 
 function errorText(e: unknown): string {
@@ -58,38 +71,78 @@ function errorText(e: unknown): string {
   return '未知错误';
 }
 
+function TopbarIcon({ name }: { name: 'terminal' | 'search' | 'diff' | 'panel' | 'settings' }) {
+  switch (name) {
+    case 'terminal':
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M4.6 6.4L6.8 8l-2.2 1.6M8.2 9.8h3.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'search':
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.2" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M10.2 10.2L13.4 13.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'diff':
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <path d="M5.4 4.2L2.6 8l2.8 3.8M10.6 4.2L13.4 8l-2.8 3.8M9.4 2.8L6.6 13.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'panel':
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M9.6 3v10" stroke="currentColor" strokeWidth="1.3" />
+        </svg>
+      );
+    case 'settings':
+    default:
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.1" stroke="currentColor" strokeWidth="1.25" />
+          <path
+            d="M13.2 8c0-.3 0-.6-.1-.9l1.1-.8-1-1.7-1.3.5a4.9 4.9 0 0 0-1.5-.9L10.1 2.8H8.1l-.3 1.4c-.6.2-1.1.5-1.5.9l-1.3-.5-1 1.7 1.1.8a4.6 4.6 0 0 0 0 1.8l-1.1.8 1 1.7 1.3-.5c.4.4.9.7 1.5.9l.3 1.4h2l.3-1.4c.6-.2 1.1-.5 1.5-.9l1.3.5 1-1.7-1.1-.8c.1-.3.1-.6.1-.9z"
+            stroke="currentColor"
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+  }
+}
+
 export function App() {
-  const initial = React.useMemo(parseInitialQuery, []);
   const bridge: ApiBridge | undefined = typeof window !== 'undefined' ? window.superiu : undefined;
+  const [settings, updateSettings] = useSettings();
+  const settingsRef = React.useRef(settings);
+  settingsRef.current = settings;
 
   const [bootstrap, setBootstrap] = React.useState<BootstrapData | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [theme, setTheme] = React.useState<Theme>(initial.theme);
-  const [view, setView] = React.useState<MainView>(initial.view);
-  const [activeProjectId, setActiveProjectId] = React.useState<string>(initial.projectId);
-  const [threadId, setThreadId] = React.useState<string | undefined>(initial.threadId || undefined);
-  const [rightTab, setRightTab] = React.useState<RightTab>(initial.rightTab);
-  const [rightOpen, setRightOpen] = React.useState<boolean>(initial.rightOpen);
+  const [view, setView] = React.useState<MainView>(INITIAL_QUERY.view);
+  const [sidebarOpen, setSidebarOpen] = React.useState<boolean>(INITIAL_QUERY.sidebarOpen);
+  const [activeProjectId, setActiveProjectId] = React.useState<string>(INITIAL_QUERY.projectId);
+  const [threadId, setThreadId] = React.useState<string | undefined>(INITIAL_QUERY.threadId || undefined);
+  const [rightTab, setRightTab] = React.useState<RightPanelTab>(INITIAL_QUERY.rightTab);
+  const [rightOpen, setRightOpen] = React.useState<boolean>(INITIAL_QUERY.rightOpen);
+
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [settingsSection, setSettingsSection] = React.useState<SettingsSection>('general');
+  const [terminalOpen, setTerminalOpen] = React.useState(false);
+  const [fileViewerPath, setFileViewerPath] = React.useState<string | null>(null);
+  const [outputsTaskId, setOutputsTaskId] = React.useState<string | null>(null);
+  const [outputsOpen, setOutputsOpen] = React.useState(false);
   const [selectedTaskId, setSelectedTaskId] = React.useState<string | undefined>(undefined);
-  const [contextData, setContextData] = React.useState<ContextData | null>(null);
-  const [diffData, setDiffData] = React.useState<GitStatus | null>(null);
-  const [contextTick, setContextTick] = React.useState(0);
+
   const bootReqRef = React.useRef(0);
-  const queryRef = React.useRef(initial);
-
-  /* ------------------------------ theme ------------------------------ */
-  React.useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      window.localStorage.setItem('superiu-theme', theme);
-    } catch {
-      /* localStorage unavailable */
-    }
-  }, [theme]);
-
-  const toggleTheme = React.useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
+  const queryRef = React.useRef(INITIAL_QUERY);
 
   /* ---------------------------- bootstrap ---------------------------- */
   const loadBootstrap = React.useCallback(
@@ -130,62 +183,19 @@ export function App() {
     const off = bridge.onEvent((ev: PushEvent) => {
       if (ev.type === 'messages') return;
       void loadBootstrap(true);
-      if (ev.type === 'context') setContextTick((n) => n + 1);
     });
     return off;
   }, [bridge, loadBootstrap]);
 
-  /* ------------------------ right panel data ------------------------ */
-  React.useEffect(() => {
-    if (!bridge || !activeProjectId || !rightOpen || rightTab !== 'context') return;
-    let alive = true;
-    bridge
-      .getContext({ projectId: activeProjectId })
-      .then((data) => {
-        if (alive) setContextData(data);
-      })
-      .catch(() => {
-        if (alive) setContextData(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [bridge, activeProjectId, rightOpen, rightTab, contextTick]);
-
-  React.useEffect(() => {
-    if (!bridge || !activeProjectId || !rightOpen || rightTab !== 'diff') return;
-    let alive = true;
-    bridge
-      .getProjectDiff({ projectId: activeProjectId })
-      .then((data) => {
-        if (alive) setDiffData(data);
-      })
-      .catch(() => {
-        if (alive) setDiffData(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [bridge, activeProjectId, rightOpen, rightTab, contextTick]);
-
   /* ---------------------------- actions ----------------------------- */
-  const handleSelectProject = React.useCallback((projectId: string) => {
+  const handleSelectChat = React.useCallback((projectId: string, tid?: string) => {
     setActiveProjectId(projectId);
-    setThreadId(undefined);
-    setSelectedTaskId(undefined);
+    setThreadId(tid);
     setView('chat');
   }, []);
 
-  const handleOpenMainChat = React.useCallback((projectId: string) => {
-    setActiveProjectId(projectId);
-    setThreadId(undefined);
-    setView('chat');
-  }, []);
-
-  const handleSelectThread = React.useCallback((thread: WorkerThread) => {
-    setActiveProjectId(thread.projectId);
-    setThreadId(thread.id);
-    setView('chat');
+  const handleSelectView = React.useCallback((next: 'inbox' | 'board') => {
+    setView(next);
   }, []);
 
   const handleOpenThread = React.useCallback(
@@ -198,7 +208,16 @@ export function App() {
     [bootstrap],
   );
 
-  const handleOpenPanel = React.useCallback((tab: RightTab) => {
+  const handleOpenInboxThread = React.useCallback(
+    (projectId: string, tid: string) => {
+      setActiveProjectId(projectId);
+      setThreadId(tid || undefined);
+      setView('chat');
+    },
+    [],
+  );
+
+  const handleOpenPanel = React.useCallback((tab: RightPanelTab) => {
     setRightTab(tab);
     setRightOpen(true);
   }, []);
@@ -207,28 +226,71 @@ export function App() {
     setSelectedTaskId(taskId);
     setRightTab('tasks');
     setRightOpen(true);
-  }, []);
-
-  const handleOpenInboxThread = React.useCallback((projectId: string, thread?: string) => {
-    setActiveProjectId(projectId);
-    setThreadId(thread);
     setView('chat');
   }, []);
 
-  const handleAnswerInbox = React.useCallback(
-    async (inboxId: string, optionIndex?: number) => {
-      if (!bridge) return;
-      try {
-        await bridge.answerInbox({ inboxId, optionIndex });
-        await loadBootstrap(true);
-      } catch (e) {
-        setError(errorText(e));
-      }
+  const handleOpenFile = React.useCallback((path: string) => {
+    setFileViewerPath(path);
+  }, []);
+
+  const handleOpenOutputs = React.useCallback(
+    (taskId?: string) => {
+      const fallback =
+        taskId ||
+        selectedTaskId ||
+        (bootstrap?.tasks ?? []).find((t) => t.projectId === activeProjectId)?.id ||
+        (bootstrap?.tasks ?? [])[0]?.id;
+      setOutputsTaskId(fallback ?? null);
+      setOutputsOpen(true);
     },
-    [bridge, loadBootstrap],
+    [activeProjectId, bootstrap, selectedTaskId],
   );
 
+  const handleToggleTheme = React.useCallback(() => {
+    updateSettings({ theme: settingsRef.current.theme === 'dark' ? 'light' : 'dark' });
+  }, [updateSettings]);
+
+  const openSettings = React.useCallback((section: SettingsSection = 'general') => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleSelectChatFromPalette = React.useCallback(
+    (projectId: string, tid?: string) => {
+      handleSelectChat(projectId, tid);
+      setPaletteOpen(false);
+    },
+    [handleSelectChat],
+  );
+
+  /* ---------------------------- shortcuts --------------------------- */
+  useGlobalShortcuts({
+    onCommandPalette: () => setPaletteOpen((v) => !v),
+    onToggleRightPanel: () => setRightOpen((v) => !v),
+    onToggleSidebar: () => setSidebarOpen((v) => !v),
+    onShowShortcuts: () => setShortcutsOpen(true),
+    onEscape: () => {
+      if (paletteOpen) setPaletteOpen(false);
+      else if (shortcutsOpen) setShortcutsOpen(false);
+      else if (settingsOpen) setSettingsOpen(false);
+      else if (outputsOpen) setOutputsOpen(false);
+      else if (fileViewerPath) setFileViewerPath(null);
+      else if (terminalOpen) setTerminalOpen(false);
+      else if (view === 'search') setView('chat');
+    },
+  });
+
   /* ---------------------------- derived ----------------------------- */
+  const activeProject = React.useMemo(
+    () => (bootstrap?.projects ?? []).find((p) => p.id === activeProjectId),
+    [bootstrap, activeProjectId],
+  );
+
+  const activeThread = React.useMemo(
+    () => (bootstrap?.threads ?? []).find((t) => t.id === threadId),
+    [bootstrap, threadId],
+  );
+
   const activeWorkers = React.useMemo<WorkerThread[]>(
     () =>
       (bootstrap?.threads ?? []).filter(
@@ -237,28 +299,32 @@ export function App() {
     [bootstrap, activeProjectId],
   );
 
-  const inboxCount = bootstrap?.inbox?.length ?? 0;
+  const chatTitle = activeThread
+    ? activeThread.title
+    : activeProject
+      ? `${activeProject.name} · 主对话`
+      : undefined;
+
+  const terminalTitle = activeThread
+    ? `${activeThread.title} · 终端`
+    : activeProject
+      ? `${activeProject.name} · 终端`
+      : '终端画面';
 
   return (
-    <div className="siu-app">
-      <IconRail
-        view={view}
-        inboxCount={inboxCount}
-        theme={theme}
-        onViewChange={setView}
-        onToggleTheme={toggleTheme}
-      />
-      <Sidebar
-        bootstrap={bootstrap}
-        activeProjectId={activeProjectId}
-        activeThreadId={threadId}
-        view={view}
-        theme={theme}
-        onSelectProject={handleSelectProject}
-        onOpenMainChat={handleOpenMainChat}
-        onSelectThread={handleSelectThread}
-        onToggleTheme={toggleTheme}
-      />
+    <div className="siu-app siu-app--int2">
+      {sidebarOpen && (
+        <Sidebar
+          activeProjectId={activeProjectId}
+          activeThreadId={threadId}
+          view={view}
+          onSelectChat={handleSelectChat}
+          onSelectView={handleSelectView}
+          onOpenSearch={() => setView('search')}
+          onOpenSettings={() => openSettings('general')}
+          bridge={bridge}
+        />
+      )}
 
       <main className="siu-app-main">
         {error && !bootstrap && (
@@ -273,6 +339,85 @@ export function App() {
             <span>正在连接 SuperIU…</span>
           </div>
         )}
+
+        {bootstrap && (
+          <header className="siu-topbar">
+            <div className="siu-topbar-left">
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  className="siu-icon-btn"
+                  title="展开侧栏 (⌘B)"
+                  aria-label="展开侧栏"
+                  onClick={() => setSidebarOpen(true)}
+                >
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+                    <path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                  </svg>
+                </button>
+              )}
+              <span className="siu-topbar-title" title={chatTitle}>
+                {view === 'inbox'
+                  ? 'Inbox · 待你拍板'
+                  : view === 'board'
+                    ? '需求看板'
+                    : view === 'search'
+                      ? '全局搜索'
+                      : chatTitle || 'SuperIU'}
+              </span>
+            </div>
+            <div className="siu-topbar-actions">
+              <button
+                type="button"
+                className="siu-topbar-btn"
+                title="终端画面"
+                onClick={() => setTerminalOpen((v) => !v)}
+                disabled={!activeProjectId}
+              >
+                <TopbarIcon name="terminal" />
+                <span>终端画面</span>
+              </button>
+              <button
+                type="button"
+                className="siu-topbar-btn"
+                title="全局搜索 (/)"
+                onClick={() => setView(view === 'search' ? 'chat' : 'search')}
+              >
+                <TopbarIcon name="search" />
+                <span>搜索</span>
+              </button>
+              <button
+                type="button"
+                className="siu-topbar-btn"
+                title="全屏审查 Diff"
+                onClick={() => handleOpenOutputs()}
+                disabled={!activeProjectId}
+              >
+                <TopbarIcon name="diff" />
+                <span>审查 Diff</span>
+              </button>
+              <button
+                type="button"
+                className={`siu-icon-btn${rightOpen ? ' is-active' : ''}`}
+                title={rightOpen ? '收起右侧面板 (⌘J)' : '展开右侧面板 (⌘J)'}
+                aria-label="切换右侧面板"
+                onClick={() => setRightOpen((v) => !v)}
+              >
+                <TopbarIcon name="panel" />
+              </button>
+              <button
+                type="button"
+                className="siu-icon-btn"
+                title="设置"
+                aria-label="设置"
+                onClick={() => openSettings('general')}
+              >
+                <TopbarIcon name="settings" />
+              </button>
+            </div>
+          </header>
+        )}
+
         {bootstrap && view === 'chat' && activeProjectId && (
           <ChatView
             key={`${activeProjectId}:${threadId ?? 'main'}`}
@@ -285,51 +430,136 @@ export function App() {
             onOpenTask={handleOpenTask}
           />
         )}
+        {bootstrap && view === 'chat' && !activeProjectId && (
+          <div className="siu-app-loading">
+            <span>还没有项目，请在左侧新建一个项目。</span>
+          </div>
+        )}
         {bootstrap && view === 'inbox' && (
-          <InboxView
-            bootstrap={bootstrap}
-            onAnswer={(id, idx) => void handleAnswerInbox(id, idx)}
-            onOpenThread={handleOpenInboxThread}
+          <Inbox bridge={bridge} onOpenThread={handleOpenInboxThread} />
+        )}
+        {bootstrap && view === 'board' && activeProjectId && (
+          <BoardView
+            projectId={activeProjectId}
+            onOpenThread={handleOpenThread}
+            onOpenTask={handleOpenTask}
+            bridge={bridge}
           />
         )}
-        {bootstrap && view === 'board' && (
-          <BoardView
-            bootstrap={bootstrap}
+        {bootstrap && view === 'search' && (
+          <div className="siu-view-scroll">
+              <SearchView
+                bridge={bridge}
+                initialQuery={INITIAL_QUERY.searchQuery}
+                onOpenChat={(projectId, tid) => {
+                  handleSelectChat(projectId, tid);
+                }}
+                onClose={() => setView('chat')}
+              />
+            </div>
+        )}
+
+        {terminalOpen && activeProjectId && (
+          <TerminalDrawer
+            open={terminalOpen}
+            onClose={() => setTerminalOpen(false)}
             projectId={activeProjectId}
-            onOpenTask={handleOpenTask}
+            threadId={threadId}
+            title={terminalTitle}
+            agent={activeThread?.agent ?? activeProject?.leadAgent}
+            bridge={bridge}
           />
         )}
       </main>
 
       {rightOpen ? (
-        <RightPanel
-          bootstrap={bootstrap}
-          projectId={activeProjectId}
-          activeTab={rightTab}
-          selectedTaskId={selectedTaskId}
-          context={contextData}
-          diff={diffData}
-          onTabChange={setRightTab}
-          onClose={() => setRightOpen(false)}
-          onOpenTask={handleOpenTask}
-          onOpenThread={handleOpenThread}
-        />
+        <div className="siu-app-right">
+          <RightPanel
+            projectId={activeProjectId}
+            threadId={threadId}
+            tab={rightTab}
+            onTabChange={setRightTab}
+            onOpenThread={handleOpenThread}
+            onOpenFile={handleOpenFile}
+            onOpenOutputs={handleOpenOutputs}
+            onClose={() => setRightOpen(false)}
+            bridge={bridge}
+          />
+        </div>
       ) : (
         <div className="siu-app-right-collapsed">
           <button
             type="button"
             className="siu-icon-btn"
-            title="展开右侧面板"
+            title="展开右侧面板 (⌘J)"
             aria-label="展开右侧面板"
             onClick={() => setRightOpen(true)}
           >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
-              <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M14.5 4.5v15" stroke="currentColor" strokeWidth="1.6" />
-            </svg>
+            <TopbarIcon name="panel" />
           </button>
         </div>
       )}
+
+      {outputsOpen && (
+        <div className="siu-overlay-full" role="dialog" aria-label="任务产出与 Diff 审查">
+          <TaskOutputs
+            projectId={activeProjectId}
+            taskId={outputsTaskId ?? undefined}
+            onClose={() => setOutputsOpen(false)}
+            onOpenThread={(tid) => {
+              setOutputsOpen(false);
+              handleOpenThread(tid);
+            }}
+          />
+        </div>
+      )}
+
+      <FileViewerModal
+        open={Boolean(fileViewerPath)}
+        onClose={() => setFileViewerPath(null)}
+        projectId={activeProjectId}
+        filePath={fileViewerPath}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        bridge={bridge}
+        onSelectChat={handleSelectChatFromPalette}
+        onSelectView={(next) => {
+          setView(next);
+          setPaletteOpen(false);
+        }}
+        onOpenPanel={(tab) => {
+          handleOpenPanel(tab);
+          setPaletteOpen(false);
+        }}
+        onNewProject={() => {
+          setPaletteOpen(false);
+          setSidebarOpen(true);
+        }}
+        onOpenSettings={() => {
+          setPaletteOpen(false);
+          openSettings('general');
+        }}
+        onToggleTheme={() => {
+          handleToggleTheme();
+        }}
+      />
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        bridge={bridge}
+        initialSection={settingsSection}
+        onOpenContext={(projectId) => {
+          if (projectId) setActiveProjectId(projectId);
+          setSettingsOpen(false);
+          handleOpenPanel('context');
+        }}
+      />
     </div>
   );
 }

@@ -19,3 +19,11 @@ export {
 export { WorkingStrip, type WorkingStripProps } from './WorkingStrip';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { AgentIcon, agentDisplayName, type AgentIconProps } from './AgentIcon';
+export {
+  mergeChatMessages,
+  matchesConversationEvent,
+  isOptimisticMessage,
+  messagePlainText,
+  type MergeChatMessagesOptions,
+  type ConversationRef,
+} from './messageMerge';

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SuperIU · ⌘K 命令面板预览</title>
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- 开发服务器直接加载 TSX；也可用 esbuild 打包 preview.tsx 后替换脚本路径。 -->
+    <script type="module" src="./src/components/command/preview.tsx"></script>
+  </body>
+</html>
