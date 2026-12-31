@@ -11,6 +11,9 @@ import { TerminalDrawer } from './components/terminal';
 import { TaskOutputs } from './components/outputs';
 import { FileViewerModal } from './components/fileviewer';
 import { SearchView } from './components/search';
+import { ThreadTabs, useOpenTabs, tabKeyOf, type OpenTab } from './components/tabs';
+import { ProjectFileTree } from './components/filetree';
+import { useInboxNotifier } from './components/notify';
 
 type MainView = 'chat' | 'inbox' | 'board' | 'search';
 type Theme = 'light' | 'dark';
@@ -71,7 +74,11 @@ function errorText(e: unknown): string {
   return '未知错误';
 }
 
-function TopbarIcon({ name }: { name: 'terminal' | 'search' | 'diff' | 'panel' | 'settings' }) {
+function TopbarIcon({
+  name,
+}: {
+  name: 'terminal' | 'search' | 'diff' | 'panel' | 'settings' | 'bell' | 'folder';
+}) {
   switch (name) {
     case 'terminal':
       return (
@@ -98,6 +105,29 @@ function TopbarIcon({ name }: { name: 'terminal' | 'search' | 'diff' | 'panel' |
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
           <rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" strokeWidth="1.3" />
           <path d="M9.6 3v10" stroke="currentColor" strokeWidth="1.3" />
+        </svg>
+      );
+    case 'bell':
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <path
+            d="M4.2 6.8a3.8 3.8 0 0 1 7.6 0c0 2.6.9 3.6 1.4 4.1H2.8c.5-.5 1.4-1.5 1.4-4.1z"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+          <path d="M6.6 12.7a1.5 1.5 0 0 0 2.8 0" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      );
+    case 'folder':
+      return (
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+          <path
+            d="M2 4.6c0-.6.5-1.1 1.1-1.1h2.6l1.3 1.4h5.9c.6 0 1.1.5 1.1 1.1v5.4c0 .6-.5 1.1-1.1 1.1H3.1c-.6 0-1.1-.5-1.1-1.1V4.6z"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
         </svg>
       );
     case 'settings':
@@ -140,6 +170,15 @@ export function App() {
   const [outputsTaskId, setOutputsTaskId] = React.useState<string | null>(null);
   const [outputsOpen, setOutputsOpen] = React.useState(false);
   const [selectedTaskId, setSelectedTaskId] = React.useState<string | undefined>(undefined);
+  const [fileTreeOpen, setFileTreeOpen] = React.useState(false);
+  const {
+    tabs,
+    activeId: activeTabKey,
+    openTab,
+    closeTab,
+    setActive: setActiveTab,
+    closeOthers,
+  } = useOpenTabs();
 
   const bootReqRef = React.useRef(0);
   const queryRef = React.useRef(INITIAL_QUERY);
@@ -215,6 +254,63 @@ export function App() {
       setView('chat');
     },
     [],
+  );
+
+  const {
+    permission: notifyPermission,
+    testNotify,
+    inboxCount: notifyInboxCount,
+  } = useInboxNotifier({
+    bridge,
+    onOpenInbox: () => setView('inbox'),
+    onOpenThread: (projectId: string, tid?: string) => {
+      setActiveProjectId(projectId);
+      setThreadId(tid || undefined);
+      setView('chat');
+    },
+  });
+
+  const handleSelectTab = React.useCallback(
+    (tab: OpenTab) => {
+      setActiveProjectId(tab.projectId);
+      setThreadId(tab.threadId);
+      setView('chat');
+      setActiveTab(tab.key);
+    },
+    [setActiveTab],
+  );
+
+  const handleCloseTab = React.useCallback(
+    (key: string) => {
+      const closingIndex = tabs.findIndex((t) => t.key === key);
+      const wasActive = key === activeTabKey;
+      const remaining = tabs.filter((t) => t.key !== key);
+      const next = wasActive ? remaining[closingIndex] ?? remaining[closingIndex - 1] : undefined;
+      closeTab(key);
+      if (wasActive) {
+        setView('chat');
+        if (next) {
+          setActiveProjectId(next.projectId);
+          setThreadId(next.threadId);
+        } else {
+          setThreadId(undefined);
+        }
+      }
+    },
+    [tabs, activeTabKey, closeTab],
+  );
+
+  const handleCloseOtherTabs = React.useCallback(
+    (key: string) => {
+      const target = tabs.find((t) => t.key === key);
+      closeOthers(key);
+      if (target) {
+        setActiveProjectId(target.projectId);
+        setThreadId(target.threadId);
+        setView('chat');
+      }
+    },
+    [tabs, closeOthers],
   );
 
   const handleOpenPanel = React.useCallback((tab: RightPanelTab) => {
@@ -304,6 +400,22 @@ export function App() {
     : activeProject
       ? `${activeProject.name} · 主对话`
       : undefined;
+
+  const activeProjectName = activeProject?.name;
+  const activeAgent = activeThread?.agent ?? activeProject?.leadAgent;
+
+  // Keep the open-tab list in sync with the currently selected session: opening
+  // or switching a project/thread adds (or focuses) its tab.
+  React.useEffect(() => {
+    if (!activeProjectId) return;
+    openTab({
+      key: tabKeyOf(activeProjectId, threadId),
+      projectId: activeProjectId,
+      threadId: threadId || undefined,
+      title: chatTitle || activeProjectName || activeProjectId,
+      agent: activeAgent,
+    });
+  }, [activeProjectId, threadId, chatTitle, activeProjectName, activeAgent, openTab]);
 
   const terminalTitle = activeThread
     ? `${activeThread.title} · 终端`
@@ -407,6 +519,32 @@ export function App() {
               </button>
               <button
                 type="button"
+                className="siu-topbar-btn"
+                title="浏览项目文件并添加到 Context"
+                onClick={() => setFileTreeOpen(true)}
+                disabled={!activeProjectId}
+              >
+                <TopbarIcon name="folder" />
+                <span>项目文件</span>
+              </button>
+              <button
+                type="button"
+                className="siu-icon-btn siu-notify-btn"
+                title={
+                  notifyPermission === 'granted'
+                    ? '测试桌面通知'
+                    : notifyPermission === 'unsupported'
+                      ? '当前环境不支持桌面通知'
+                      : '开启桌面通知'
+                }
+                aria-label="桌面通知"
+                onClick={() => testNotify()}
+              >
+                <TopbarIcon name="bell" />
+                {notifyInboxCount > 0 && <span className="siu-notify-dot" aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
                 className="siu-icon-btn"
                 title="设置"
                 aria-label="设置"
@@ -416,6 +554,22 @@ export function App() {
               </button>
             </div>
           </header>
+        )}
+
+        {bootstrap && view === 'chat' && (
+          <ThreadTabs
+            tabs={tabs}
+            activeKey={activeTabKey}
+            activeWorkers={bootstrap.threads ?? []}
+            onSelect={handleSelectTab}
+            onClose={handleCloseTab}
+            onCloseOthers={handleCloseOtherTabs}
+            onNewTab={() => {
+              if (!activeProjectId) return;
+              setThreadId(undefined);
+              setView('chat');
+            }}
+          />
         )}
 
         {bootstrap && view === 'chat' && activeProjectId && (
@@ -474,6 +628,20 @@ export function App() {
 
       {rightOpen ? (
         <div className="siu-app-right">
+          {rightTab === 'context' && (
+            <div className="siu-rp-filetree-bar">
+              <button
+                type="button"
+                className="siu-rp-filetree-btn"
+                title="浏览项目文件并添加到 Context"
+                onClick={() => setFileTreeOpen(true)}
+                disabled={!activeProjectId}
+              >
+                <TopbarIcon name="folder" />
+                <span>浏览项目文件添加</span>
+              </button>
+            </div>
+          )}
           <RightPanel
             projectId={activeProjectId}
             threadId={threadId}
@@ -512,6 +680,16 @@ export function App() {
             }}
           />
         </div>
+      )}
+
+      {fileTreeOpen && activeProjectId && (
+        <ProjectFileTree
+          projectId={activeProjectId}
+          bridge={bridge}
+          open={fileTreeOpen}
+          onClose={() => setFileTreeOpen(false)}
+          onPreviewFile={(path) => setFileViewerPath(path)}
+        />
       )}
 
       <FileViewerModal

@@ -21,6 +21,34 @@ function fallbackApiBase(): string {
 }
 
 function makeFallbackBridge(): ApiBridge {
+  // Multiplex every onEvent subscriber onto ONE shared EventSource. Each
+  // subscriber used to open its own SSE connection, which exhausts the
+  // browser's per-host HTTP/1.1 connection pool once the UI mounts more than
+  // a handful of listeners (App + Sidebar + RightPanel + ChatView + notifier).
+  let sharedEvents: EventSource | null = null;
+  const eventListeners = new Set<(ev: PushEvent) => void>();
+  const ensureEventSource = () => {
+    if (sharedEvents) return;
+    const base = fallbackApiBase();
+    const es = new EventSource(`${base}/api/events`);
+    es.addEventListener('message', (ev: MessageEvent) => {
+      let parsed: PushEvent;
+      try {
+        parsed = JSON.parse(ev.data) as PushEvent;
+      } catch {
+        return;
+      }
+      for (const handler of Array.from(eventListeners)) {
+        try {
+          handler(parsed);
+        } catch {
+          /* ignore handler errors */
+        }
+      }
+    });
+    sharedEvents = es;
+  };
+
   const call = <T,>(method: string, args?: unknown): Promise<T> => {
     const base = fallbackApiBase();
     return fetch(`${base}/api/${method}`, {
@@ -55,19 +83,14 @@ function makeFallbackBridge(): ApiBridge {
     setLead: (params) => call('setLead', params),
     setRightPanel: (params) => call('setRightPanel', params),
     onEvent: (handler: (ev: PushEvent) => void) => {
-      const base = fallbackApiBase();
-      const es = new EventSource(`${base}/api/events`);
-      const listener = (ev: MessageEvent) => {
-        try {
-          handler(JSON.parse(ev.data) as PushEvent);
-        } catch {
-          /* ignore malformed events */
-        }
-      };
-      es.addEventListener('message', listener as EventListener);
+      eventListeners.add(handler);
+      ensureEventSource();
       return () => {
-        es.removeEventListener('message', listener as EventListener);
-        es.close();
+        eventListeners.delete(handler);
+        if (eventListeners.size === 0 && sharedEvents) {
+          sharedEvents.close();
+          sharedEvents = null;
+        }
       };
     },
   };

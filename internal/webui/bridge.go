@@ -899,15 +899,33 @@ func BridgeScript() string {
   methods.forEach(function (method) {
     bridge[method] = function (args) { return call(method, args); };
   });
-  bridge.onEvent = function (handler) {
+  var eventListeners = [];
+  var sharedEvents = null;
+  function ensureEvents() {
+    if (sharedEvents) return;
     var es = new EventSource(apiBase() + '/api/events');
-    var onMessage = function (ev) {
-      try { handler(JSON.parse(ev.data)); } catch (_) {}
-    };
-    es.addEventListener('message', onMessage);
+    es.addEventListener('message', function (ev) {
+      var parsed;
+      try { parsed = JSON.parse(ev.data); } catch (_) { return; }
+      eventListeners.slice().forEach(function (handler) {
+        try { handler(parsed); } catch (_) {}
+      });
+    });
+    sharedEvents = es;
+  }
+  bridge.onEvent = function (handler) {
+    eventListeners.push(handler);
+    ensureEvents();
+    var active = true;
     return function () {
-      es.removeEventListener('message', onMessage);
-      es.close();
+      if (!active) return;
+      active = false;
+      var idx = eventListeners.indexOf(handler);
+      if (idx >= 0) eventListeners.splice(idx, 1);
+      if (eventListeners.length === 0 && sharedEvents) {
+        sharedEvents.close();
+        sharedEvents = null;
+      }
     };
   };
   window.superiu = bridge;
