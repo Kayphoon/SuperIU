@@ -1104,6 +1104,20 @@
   background: var(--accent);
 }
 
+.siu-progress-item-open {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.siu-progress-item:hover .siu-progress-item-open,
+.siu-progress-item:focus-visible .siu-progress-item-open {
+  opacity: 1;
+}
+
 .siu-progress-item-icon {
   flex-shrink: 0;
 }

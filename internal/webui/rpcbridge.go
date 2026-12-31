@@ -975,6 +975,7 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 	}
 	msgs := convertMessages(msgResp.Messages, model)
 	msgs = b.insertBatchCard(msgs, snap, p, thread)
+	msgs = b.insertReportCards(msgs, snap, p, thread)
 	applyStreamingFlags(msgs, working, time.Now())
 	msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
 	// superiud's messages RPC only accepts an opaque After cursor (Response.Next)
@@ -1374,6 +1375,29 @@ func gitOutput(ctx context.Context, root string, args ...string) (string, error)
 	return string(out), err
 }
 
+// sendWithRevive sends text to a thread and transparently reopens a session
+// that has ended so the user's message still reaches the agent.
+func (b *RPCBridge) sendWithRevive(ctx context.Context, projectID, threadID, text, model string) error {
+	_, err := b.call(ctx, rpc.Request{
+		Op: "send", Project: projectID, Thread: threadID, Text: text, Model: model,
+	})
+	if err == nil {
+		return nil
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "thread ended") {
+		return err
+	}
+	if _, rerr := b.call(ctx, rpc.Request{
+		Op: "revive", Project: projectID, Thread: threadID, Model: model,
+	}); rerr != nil {
+		return rerr
+	}
+	_, err = b.call(ctx, rpc.Request{
+		Op: "send", Project: projectID, Thread: threadID, Text: text, Model: model,
+	})
+	return err
+}
+
 func (b *RPCBridge) SendMessage(ctx context.Context, params SendMessageParams) (SendMessageResult, error) {
 	resp, err := b.snapshot(ctx)
 	if err != nil {
@@ -1384,23 +1408,40 @@ func (b *RPCBridge) SendMessage(ctx context.Context, params SendMessageParams) (
 		return SendMessageResult{}, fmt.Errorf("unknown project: %s", params.ProjectID)
 	}
 	threadID := params.ThreadID
+	startedMain := false
 	if threadID == "" {
 		threadID = resolveMainThread(p)
+		if threadID == "" {
+			// No Lead main chat exists yet: start it with this message as the
+			// first task instead of dropping the user's instruction.
+			startResp, serr := b.call(ctx, rpc.Request{
+				Op: "start", Project: p.ID, Text: params.Text, Model: params.Model,
+			})
+			if serr != nil {
+				return SendMessageResult{}, serr
+			}
+			threadID = startResp.ID
+			if threadID == "" {
+				return SendMessageResult{}, errors.New("failed to start main chat thread")
+			}
+			startedMain = true
+		}
 	}
-	if threadID == "" {
-		return SendMessageResult{}, errors.New("project has no main chat thread")
-	}
-	if _, ok := p.Thread(threadID); !ok {
+	if _, ok := p.Thread(threadID); !ok && !startedMain {
 		return SendMessageResult{}, fmt.Errorf("unknown thread in project: %s", threadID)
 	}
-	if _, err := b.call(ctx, rpc.Request{
-		Op: "send", Project: p.ID, Thread: threadID, Text: params.Text, Model: params.Model,
-	}); err != nil {
-		return SendMessageResult{}, err
+	if !startedMain {
+		if err := b.sendWithRevive(ctx, p.ID, threadID, params.Text, params.Model); err != nil {
+			return SendMessageResult{}, err
+		}
 	}
 	eventThreadID := normalizeEventThreadID(p, threadID)
-	model := ""
-	if t, ok := p.Thread(threadID); ok {
+	if startedMain {
+		// The freshly launched main chat becomes the project's primary thread.
+		eventThreadID = ""
+	}
+	model := params.Model
+	if t, ok := p.Thread(threadID); ok && t.Model != "" {
 		model = t.Model
 	}
 	// Pull the latest transcript after send so the frontend can merge it with
@@ -1494,7 +1535,14 @@ func (b *RPCBridge) AnswerInbox(ctx context.Context, params AnswerInboxParams) (
 		Op: "answer", Project: projectID, Thread: threadID, Item: askID,
 		Choice: choice, Text: params.Text,
 	}); err != nil {
-		return OKResult{}, err
+		// The ask may already be gone (or never was a terminal choice): a
+		// free-text reply is still forwarded to the corresponding thread.
+		if strings.TrimSpace(params.Text) == "" {
+			return OKResult{}, err
+		}
+		if serr := b.sendWithRevive(ctx, projectID, threadID, params.Text, ""); serr != nil {
+			return OKResult{}, err
+		}
 	}
 	if resp, err := b.snapshot(ctx); err == nil {
 		boot := b.bootstrapFrom(resp)

@@ -64,11 +64,13 @@ function ProgressItemRow({
     <button
       type="button"
       className="siu-progress-item"
+      data-thread-id={item.threadId}
       onClick={(e) => {
         e.stopPropagation();
         onOpenThread?.(item.threadId);
       }}
-      title={`Open ${item.title}`}
+      title={`查看会话：${item.title}`}
+      aria-label={`查看会话：${item.title}`}
     >
       <AgentIcon agent={item.agent} size={20} className="siu-progress-item-icon" />
       <span className="siu-progress-item-main">
@@ -90,6 +92,7 @@ function ProgressItemRow({
           item.currentLine && <span className="siu-progress-item-line">{item.currentLine}</span>
         )}
       </span>
+      <span className="siu-progress-item-open" aria-hidden="true">查看会话 ↗</span>
       <svg className="siu-progress-item-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" aria-hidden="true">
         <path d="M9 6l6 6-6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
