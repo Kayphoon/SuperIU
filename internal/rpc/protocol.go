@@ -67,12 +67,15 @@ type Request struct {
 	Content string `json:",omitempty"`
 	// Query is the case-insensitive keyword for searchMessages.
 	Query string `json:",omitempty"`
+	// SubPath and MaxEntries belong to listProjectFiles.
+	SubPath    string `json:",omitempty"`
+	MaxEntries int    `json:",omitempty"`
 }
 
 // Reads tells which operations change nothing and can be repeated freely.
 func (q Request) Reads() bool {
 	switch q.Op {
-	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "searchMessages", "mcpInfo", "mcpRead":
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "listProjectFiles", "searchMessages", "mcpInfo", "mcpRead":
 		return true
 	}
 	return false
@@ -141,45 +144,42 @@ type Response struct {
 	MemoryNotes []string `json:",omitempty"`
 	DigestLines []string `json:",omitempty"`
 
-	// GitStatus is promoted to the top level for projectDiff only.
-	*GitStatus `json:",omitempty"`
-	// ReadFileResult is promoted to the top level for readFile only.
-	*ReadFileResult `json:",omitempty"`
-	// WriteFileResult is promoted to the top level for writeFile only.
-	*WriteFileResult `json:",omitempty"`
-	// SearchMessagesResult is promoted to the top level for searchMessages only.
-	*SearchMessagesResult `json:",omitempty"`
+	// The optional WebUI result structs are flattened to the top level by
+	// MarshalJSON for their respective RPCs.
+	GitStatus              *GitStatus              `json:"-"`
+	ReadFileResult         *ReadFileResult         `json:"-"`
+	ListProjectFilesResult *ListProjectFilesResult `json:"-"`
+	WriteFileResult        *WriteFileResult        `json:"-"`
+	SearchMessagesResult   *SearchMessagesResult   `json:"-"`
 }
 
-// MarshalJSON promotes the embedded result structs to the top level while
-// avoiding field-name collisions between their camelCase JSON tags (readFile
-// and writeFile both expose filePath).
+// MarshalJSON flattens the optional WebUI result structs into the top level
+// while avoiding field-name collisions between their camelCase JSON tags.
 func (r Response) MarshalJSON() ([]byte, error) {
-	type plain Response
-	base := plain(r)
-	base.GitStatus = nil
-	base.ReadFileResult = nil
-	base.WriteFileResult = nil
-	base.SearchMessagesResult = nil
-	raw, err := json.Marshal(base)
+	type alias Response
+	base, err := json.Marshal(alias(r))
 	if err != nil {
 		return nil, err
 	}
+	if r.GitStatus == nil && r.ReadFileResult == nil && r.ListProjectFilesResult == nil &&
+		r.WriteFileResult == nil && r.SearchMessagesResult == nil {
+		return base, nil
+	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	if err := json.Unmarshal(base, &fields); err != nil {
 		return nil, err
 	}
 	merge := func(v any) error {
-		b, err := json.Marshal(v)
+		raw, err := json.Marshal(v)
 		if err != nil {
 			return err
 		}
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(b, &m); err != nil {
+		var extra map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &extra); err != nil {
 			return err
 		}
-		for k, val := range m {
-			fields[k] = val
+		for k, value := range extra {
+			fields[k] = value
 		}
 		return nil
 	}
@@ -190,6 +190,11 @@ func (r Response) MarshalJSON() ([]byte, error) {
 	}
 	if r.ReadFileResult != nil {
 		if err := merge(r.ReadFileResult); err != nil {
+			return nil, err
+		}
+	}
+	if r.ListProjectFilesResult != nil {
+		if err := merge(r.ListProjectFilesResult); err != nil {
 			return nil, err
 		}
 	}
@@ -204,4 +209,53 @@ func (r Response) MarshalJSON() ([]byte, error) {
 		}
 	}
 	return json.Marshal(fields)
+}
+
+// UnmarshalJSON restores both the base fields and the flattened WebUI result
+// structs into their typed pointers.
+func (r *Response) UnmarshalJSON(data []byte) error {
+	type alias Response
+	var base alias
+	if err := json.Unmarshal(data, &base); err != nil {
+		return err
+	}
+	*r = Response(base)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	has := func(k string) bool { _, ok := raw[k]; return ok }
+	switch {
+	case has("bytesWritten") || has("saved"):
+		var v WriteFileResult
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		r.WriteFileResult = &v
+	case has("filePath") || has("content") || has("binary") || has("totalLines"):
+		var v ReadFileResult
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		r.ReadFileResult = &v
+	case has("branch") || has("ahead") || has("behind"):
+		var v GitStatus
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		r.GitStatus = &v
+	case has("files") && has("truncated"):
+		var v ListProjectFilesResult
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		r.ListProjectFilesResult = &v
+	case has("results"):
+		var v SearchMessagesResult
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		r.SearchMessagesResult = &v
+	}
+	return nil
 }
