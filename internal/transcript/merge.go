@@ -35,8 +35,8 @@ func mergeMessage(dst, src Message) Message {
 	if src.Role != "" {
 		dst.Role = src.Role
 	}
-	if src.Author != "" {
-		dst.Author = src.Author
+	if src.AuthorLabel != "" {
+		dst.AuthorLabel = src.AuthorLabel
 	}
 	if src.Agent != "" {
 		dst.Agent = src.Agent
@@ -47,7 +47,15 @@ func mergeMessage(dst, src Message) Message {
 	if src.CreatedAt != "" {
 		dst.CreatedAt = src.CreatedAt
 	}
-	dst.Streaming = src.Streaming
+	// Streaming merges conservatively: an incoming streaming update turns
+	// streaming on, while a non-streaming update clears it only when it
+	// carries a complete final state (non-empty text/thinking or a finished
+	// tool), so an empty partial delta cannot freeze a streaming message.
+	if src.Streaming {
+		dst.Streaming = true
+	} else if isFinalMessage(src) {
+		dst.Streaming = false
+	}
 	if len(src.Usage) > 0 {
 		dst.Usage = addUsage(dst.Usage, src.Usage)
 	}
@@ -68,39 +76,54 @@ func mergeParts(existing, incoming []Part) []Part {
 	for i, p := range existing {
 		out[i] = clonePart(p)
 	}
-	used := make([]bool, len(out))
+	// positions records existing text/thinking parts by type in order;
+	// incoming parts of those types merge by ordinal among the same type
+	// (1st text with 1st text, 2nd with 2nd), so multiple same-type parts
+	// never shift onto the wrong one when an update carries fewer parts.
+	positions := map[string][]int{}
+	for i := range out {
+		if out[i].Type != "tool" && out[i].Type != "progress_card" {
+			positions[out[i].Type] = append(positions[out[i].Type], i)
+		}
+	}
+	nextOrd := map[string]int{}
+	usedTool := map[int]bool{}
+	usedCard := map[int]bool{}
 	for _, in := range incoming {
 		in = clonePart(in)
 		match := -1
 		switch {
 		case in.Type == "tool" && in.Tool != nil && in.Tool.ID != "":
 			for i := range out {
-				if !used[i] && out[i].Type == "tool" && out[i].Tool != nil && out[i].Tool.ID == in.Tool.ID {
+				if !usedTool[i] && out[i].Type == "tool" && out[i].Tool != nil && out[i].Tool.ID == in.Tool.ID {
 					match = i
+					usedTool[i] = true
 					break
 				}
 			}
 		case in.Type == "progress_card" && in.Batch != nil:
 			for i := range out {
-				if !used[i] && out[i].Type == "progress_card" && out[i].Batch != nil && out[i].Batch.BatchID == in.Batch.BatchID {
+				if !usedCard[i] && out[i].Type == "progress_card" && out[i].Batch != nil && out[i].Batch.BatchID == in.Batch.BatchID {
 					match = i
+					usedCard[i] = true
 					break
 				}
 			}
 		default:
-			for i := range out {
-				if !used[i] && out[i].Type == in.Type {
-					match = i
-					break
-				}
+			ord := nextOrd[in.Type]
+			nextOrd[in.Type] = ord + 1
+			if ord < len(positions[in.Type]) {
+				match = positions[in.Type][ord]
 			}
 		}
 		if match < 0 {
+			idx := len(out)
 			out = append(out, in)
-			used = append(used, true)
+			if in.Type != "tool" && in.Type != "progress_card" {
+				positions[in.Type] = append(positions[in.Type], idx)
+			}
 			continue
 		}
-		used[match] = true
 		switch {
 		case in.Type == "tool" && in.Tool != nil:
 			if out[match].Tool == nil {
@@ -120,6 +143,24 @@ func mergeParts(existing, incoming []Part) []Part {
 		}
 	}
 	return out
+}
+
+// isFinalMessage reports whether an incoming non-streaming update carries a
+// complete state that may clear the streaming flag.
+func isFinalMessage(m Message) bool {
+	for _, p := range m.Parts {
+		switch p.Type {
+		case "text", "thinking":
+			if p.Text != "" {
+				return true
+			}
+		case "tool":
+			if p.Tool != nil && (p.Tool.Status == StatusDone || p.Tool.Status == StatusError || p.Tool.Result != "") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func mergeToolInfo(dst, src *ToolInfo) {

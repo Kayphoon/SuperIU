@@ -124,6 +124,52 @@ func claudeProjectDir(cwd string) string {
 	return b.String()
 }
 
+// resolveClaudeSessionPath accepts an explicit session path only when,
+// after resolving symlinks, it is a regular .jsonl file inside one of the
+// allowed Claude projects roots. Paths outside those roots are rejected.
+func resolveClaudeSessionPath(roots []string, raw string) (string, error) {
+	if !strings.HasSuffix(raw, ".jsonl") {
+		return "", fmt.Errorf("%w: claude session path %q is not a .jsonl file", ErrNotFound, raw)
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", fmt.Errorf("%w: claude session path %q", ErrNotFound, raw)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("%w: claude session path %q", ErrNotFound, raw)
+	}
+	if !strings.HasSuffix(resolved, ".jsonl") {
+		return "", fmt.Errorf("%w: claude session path %q is not a .jsonl file", ErrNotFound, raw)
+	}
+	st, err := os.Stat(resolved)
+	if err != nil || !st.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: claude session path %q", ErrNotFound, raw)
+	}
+	for _, root := range roots {
+		rootAbs, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		rootResolved, err := filepath.EvalSymlinks(rootAbs)
+		if err != nil {
+			continue
+		}
+		if pathInside(rootResolved, resolved) {
+			return abs, nil
+		}
+	}
+	return "", fmt.Errorf("%w: claude session path %q outside Claude projects", ErrNotFound, raw)
+}
+
+func pathInside(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func claudeRoots(home string) []string {
 	var dirs []string
 	if env := os.Getenv("CLAUDE_CONFIG_DIR"); env != "" {
@@ -147,8 +193,8 @@ func claudeRoots(home string) []string {
 func locateClaude(home, cwd, sessionID string) (string, error) {
 	roots := claudeRoots(home)
 	raw := strings.TrimSpace(sessionID)
-	if raw != "" && filepath.IsAbs(raw) && strings.HasSuffix(raw, ".jsonl") && existsFile(raw) {
-		return filepath.Clean(raw), nil
+	if raw != "" && (filepath.IsAbs(raw) || strings.ContainsAny(raw, `/\`)) {
+		return resolveClaudeSessionPath(roots, raw)
 	}
 	sessionID = strings.TrimSuffix(raw, ".jsonl")
 	if sessionID != "" {

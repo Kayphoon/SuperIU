@@ -100,22 +100,22 @@ func parseAgy(data []byte) []Message {
 			text := agyUserText(getStr(m, "content"))
 			if text != "" {
 				st.add(Message{
-					ID:        id,
-					Role:      "user",
-					Author:    authorFor("agy", "user"),
-					Agent:     "agy",
-					CreatedAt: at,
-					Parts:     []Part{{Type: "text", Text: text}},
+					ID:          id,
+					Role:        "user",
+					AuthorLabel: authorFor("agy", "user"),
+					Agent:       "agy",
+					CreatedAt:   at,
+					Parts:       []Part{{Type: "text", Text: text}},
 				})
 			}
 		case "PLANNER_RESPONSE":
 			msg := Message{
-				ID:        id,
-				Role:      "assistant",
-				Author:    agentDisplay("agy"),
-				Agent:     "agy",
-				Model:     getStr(m, "model"),
-				CreatedAt: at,
+				ID:          id,
+				Role:        "assistant",
+				AuthorLabel: agentDisplay("agy"),
+				Agent:       "agy",
+				Model:       getStr(m, "model"),
+				CreatedAt:   at,
 			}
 			if thinking := trim(getStr(m, "thinking")); thinking != "" {
 				msg.Parts = append(msg.Parts, Part{Type: "thinking", Text: truncate(thinking, 8000)})
@@ -186,7 +186,7 @@ func parseAgyRoleRow(st *parseState, m any, id, at string) {
 			st.add(msg)
 		}
 	case "assistant":
-		msg := Message{ID: id, Role: "assistant", Author: agentDisplay("agy"), Agent: "agy", Model: getStr(m, "model"), CreatedAt: at}
+		msg := Message{ID: id, Role: "assistant", AuthorLabel: agentDisplay("agy"), Agent: "agy", Model: getStr(m, "model"), CreatedAt: at}
 		if text := trim(contentText(get(m, "content"))); text != "" {
 			msg.Parts = append(msg.Parts, Part{Type: "text", Text: text})
 		}

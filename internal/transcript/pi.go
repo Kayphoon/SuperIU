@@ -93,12 +93,12 @@ func parsePiAssistant(st *parseState, e, m any, id, at string, model *string) {
 		*model = mm
 	}
 	msg := Message{
-		ID:        base,
-		Role:      "assistant",
-		Author:    agentDisplay("pi"),
-		Agent:     "pi",
-		Model:     *model,
-		CreatedAt: at,
+		ID:          base,
+		Role:        "assistant",
+		AuthorLabel: agentDisplay("pi"),
+		Agent:       "pi",
+		Model:       *model,
+		CreatedAt:   at,
 	}
 	if u := get(m, "usage"); u != nil {
 		msg.Usage = usageMap(
@@ -200,12 +200,12 @@ func parsePiBashExecution(st *parseState, m any, id, at string) {
 	tool := newTool(id, "Bash", map[string]any{"command": command}, at)
 	setToolResult(tool, output, isErr, at, at)
 	st.add(Message{
-		ID:        id,
-		Role:      "assistant",
-		Author:    agentDisplay("pi"),
-		Agent:     "pi",
-		CreatedAt: at,
-		Parts:     []Part{{Type: "tool", Tool: tool}},
+		ID:          id,
+		Role:        "assistant",
+		AuthorLabel: agentDisplay("pi"),
+		Agent:       "pi",
+		CreatedAt:   at,
+		Parts:       []Part{{Type: "tool", Tool: tool}},
 	})
 }
 

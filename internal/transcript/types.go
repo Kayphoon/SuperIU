@@ -14,7 +14,7 @@ import (
 type Message struct {
 	ID             string           `json:"id"`
 	Role           string           `json:"role"`
-	Author         string           `json:"author,omitempty"`
+	AuthorLabel    string           `json:"authorLabel,omitempty"`
 	Agent          string           `json:"agent,omitempty"`
 	Model          string           `json:"model,omitempty"`
 	CreatedAt      string           `json:"createdAt,omitempty"`

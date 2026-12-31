@@ -63,8 +63,8 @@ func (s *parseState) add(m Message) {
 	if m.Agent == "" {
 		m.Agent = s.agent
 	}
-	if m.Author == "" {
-		m.Author = authorFor(s.agent, m.Role)
+	if m.AuthorLabel == "" {
+		m.AuthorLabel = authorFor(s.agent, m.Role)
 	}
 	s.msgs = append(s.msgs, m)
 }
@@ -172,12 +172,12 @@ func addUsage(dst, src map[string]int64) map[string]int64 {
 // compactMessage builds a system notice message.
 func systemMessage(agent, id, at, text string) Message {
 	return Message{
-		ID:        id,
-		Role:      "system",
-		Author:    authorFor(agent, "system"),
-		Agent:     agent,
-		CreatedAt: at,
-		Parts:     []Part{{Type: "text", Text: text}},
+		ID:          id,
+		Role:        "system",
+		AuthorLabel: authorFor(agent, "system"),
+		Agent:       agent,
+		CreatedAt:   at,
+		Parts:       []Part{{Type: "text", Text: text}},
 	}
 }
 
@@ -190,12 +190,12 @@ func userMessage(agent, id, at, raw string) (Message, bool) {
 	}
 	if m := reTaskSummary.FindStringSubmatch(text); m != nil {
 		return Message{
-			ID:        id,
-			Role:      "system",
-			Author:    authorFor(agent, "system"),
-			Agent:     agent,
-			CreatedAt: at,
-			Parts:     []Part{{Type: "text", Text: trim(unescapeXML(m[1]))}},
+			ID:          id,
+			Role:        "system",
+			AuthorLabel: authorFor(agent, "system"),
+			Agent:       agent,
+			CreatedAt:   at,
+			Parts:       []Part{{Type: "text", Text: trim(unescapeXML(m[1]))}},
 		}, true
 	}
 	if m := reCommandName.FindStringSubmatch(text); m != nil {
@@ -207,12 +207,12 @@ func userMessage(agent, id, at, raw string) (Message, bool) {
 			cmd += " " + trim(a[1])
 		}
 		return Message{
-			ID:        id,
-			Role:      "user",
-			Author:    authorFor(agent, "user"),
-			Agent:     agent,
-			CreatedAt: at,
-			Parts:     []Part{{Type: "text", Text: cmd}},
+			ID:          id,
+			Role:        "user",
+			AuthorLabel: authorFor(agent, "user"),
+			Agent:       agent,
+			CreatedAt:   at,
+			Parts:       []Part{{Type: "text", Text: cmd}},
 		}, true
 	}
 	if m := reAnyTag.FindStringSubmatch(text); m != nil && strings.Contains(text, "</"+m[1]+">") {
@@ -222,12 +222,12 @@ func userMessage(agent, id, at, raw string) (Message, bool) {
 		return systemMessage(agent, id, at, "Interrupted"), true
 	}
 	return Message{
-		ID:        id,
-		Role:      "user",
-		Author:    authorFor(agent, "user"),
-		Agent:     agent,
-		CreatedAt: at,
-		Parts:     []Part{{Type: "text", Text: text}},
+		ID:          id,
+		Role:        "user",
+		AuthorLabel: authorFor(agent, "user"),
+		Agent:       agent,
+		CreatedAt:   at,
+		Parts:       []Part{{Type: "text", Text: text}},
 	}, true
 }
 
