@@ -348,7 +348,10 @@ export function MergeTrainView({
     };
   }, []);
 
+  const hasProject = Boolean(projectId && projectId.trim());
+
   const refresh = useCallback(async () => {
+    if (!projectId || !projectId.trim()) return;
     const seq = ++requestSeqRef.current;
     try {
       const raw = await requestMergeTrainStatus(bridge, projectId);
@@ -382,8 +385,13 @@ export function MergeTrainView({
     setUsingFallback(false);
     setLoadError(null);
     setNotice(null);
-    setLoading(true);
 
+    if (!projectId || !projectId.trim()) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
     void refresh();
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -558,7 +566,7 @@ export function MergeTrainView({
             type="button"
             className="siu-mt-btn siu-mt-btn-primary"
             onClick={() => void runAction('trigger')}
-            disabled={busyAction !== null || loading}
+            disabled={!hasProject || busyAction !== null || loading}
             title="立即发车：触发合并班车处理队列中的分支"
             data-testid="mt-trigger-btn"
           >
@@ -634,6 +642,17 @@ export function MergeTrainView({
       )}
 
       <div className="siu-mt-body">
+        {!hasProject ? (
+          <section className="siu-mt-card siu-mt-empty-card" data-testid="mt-no-project">
+            <div className="siu-mt-empty siu-mt-empty-project">
+              <div className="siu-mt-empty-title">未选择项目</div>
+              <div className="siu-mt-empty-sub">
+                当前没有可用的项目根路径，请先在左侧选择一个项目后再查看合并班车。
+              </div>
+            </div>
+          </section>
+        ) : (
+          <>
         <section className="siu-mt-card siu-mt-running-card" data-testid="mt-running-card">
           <div className="siu-mt-card-head">
             <div className="siu-mt-card-title-wrap">
@@ -863,6 +882,8 @@ export function MergeTrainView({
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
     </section>
   );
