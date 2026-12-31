@@ -2780,7 +2780,9 @@
 }
 
 .siu-queue-state.is-uncertain,
-.siu-queue-state.is-error {
+.siu-queue-state.is-error,
+.siu-queue-state.is-never,
+.siu-queue-state.is-absent {
   color: var(--siu-warning, #b8862f);
 }
 

@@ -58,11 +58,12 @@ type QueueOpResult struct {
 	ID       string `json:"id,omitempty"`
 	Delivery string `json:"delivery,omitempty"`
 	At       int64  `json:"at,omitempty"`
+	Text     string `json:"text,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
 
 func queueResult(out rpc.Response) QueueOpResult {
-	res := QueueOpResult{Ok: true, ID: out.ID, Delivery: out.Delivery}
+	res := QueueOpResult{Ok: true, ID: out.ID, Delivery: out.Delivery, Text: out.Text}
 	if out.Receipt != nil {
 		res.At = out.Receipt.At
 	}

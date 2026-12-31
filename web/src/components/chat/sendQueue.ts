@@ -9,7 +9,7 @@ export interface LocalQueueItem {
   id: string;
   text: string;
   targetKey: string;
-  state: 'sending' | 'queued' | 'uncertain' | 'error';
+  state: 'sending' | 'queued' | 'uncertain' | 'error' | 'never' | 'absent';
   /** True once the backend confirmed the item is on its durable queue. */
   confirmed: boolean;
   /** Set when confirmed; the local copy is dropped only after a newer snapshot. */
@@ -108,8 +108,8 @@ export function mergeQueueForDisplay(
     out.push({
       id: it.id,
       text: it.text,
-      state: it.confirmed ? (it.state === 'sending' ? 'queued' : it.state) : it.state,
-      source: 'local',
+      state: it.state,
+      source: it.confirmed ? 'server' : 'local',
       error: it.error,
     });
   }
@@ -140,10 +140,11 @@ export function reconcileLocalQueue(
         changed = true;
         continue;
       }
-      // Still in-flight in this tab: keep the local copy hidden behind the
-      // server item. If the response is lost after the server dequeues it, the
-      // local content and unknown state must still be available for verify.
-      next.push(it);
+      // An authoritative snapshot proves the server owns this ID. Promote the
+      // local copy so it hides behind the server item and is dropped by a later
+      // snapshot once delivered/discarded, instead of surfacing as stale.
+      next.push({ ...it, confirmed: true, minBootstrapVersion: bootstrapVersion + 1 });
+      changed = true;
       continue;
     }
     if (
@@ -202,10 +203,37 @@ export function isUnknownDeliveryError(e: unknown): boolean {
   );
 }
 
+export function deliveryToLocalState(delivery?: string): LocalQueueItem['state'] | null {
+  switch (delivery) {
+    case 'waiting':
+    case 'queued':
+    case 'edited':
+    case 'resumed':
+      return 'queued';
+    case 'sending':
+      return 'sending';
+    case 'uncertain':
+    case 'unknown':
+      return 'uncertain';
+    case 'never':
+      return 'never';
+    case 'absent':
+      return 'absent';
+    case 'error':
+      return 'error';
+    default:
+      return null;
+  }
+}
+
 export function queueStateLabel(state: string, source: 'server' | 'local'): string {
   if (state === 'sending') return '发送中…';
-  if (state === 'uncertain') return '状态未知';
+  if (state === 'uncertain' || state === 'unknown') return '状态未知';
+  if (state === 'never') return '未送达';
+  if (state === 'absent') return '不存在';
   if (state === 'error') return '未发送';
   if (state === 'queued') return source === 'local' ? '提交中…' : '排队中';
+  if (state === 'delivered') return '已发送';
+  if (state === 'discarded') return '已撤回';
   return state || '排队中';
 }

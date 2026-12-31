@@ -20,7 +20,7 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 6
+const stateVersion = 7
 
 // ContextFile is a reference relative to the project's root.
 type ContextFile struct {
@@ -241,6 +241,10 @@ type Thread struct {
 	// keep no message body: the body exists only in Queue until it is typed or
 	// discarded. Older receipts fall out once the bounded history is full.
 	Receipts []QueueReceipt `json:",omitempty"`
+	// ReceiptsOverflow marks a thread whose terminal history is known to be
+	// incomplete (older state format or pruned receipts), so absence cannot be
+	// reported as proven non-delivery.
+	ReceiptsOverflow bool `json:",omitempty"`
 }
 
 // Outgoing is a message on its way into a thread's terminal. Its state is on
@@ -397,9 +401,20 @@ func (s *Store) transaction(change func(*State) error) error {
 
 // upgrade numbers the threads that exist and gives the main chat its history.
 func (state *State) upgrade() {
+	previous := state.Version
 	state.Version = stateVersion
 	for i := range state.Projects {
 		p := &state.Projects[i]
+		if previous < 7 {
+			// Version 6 and earlier kept no overflow marker, and older formats
+			// kept no receipt history at all. Only keep "never seen" provable
+			// when the old history was clearly smaller than the bound.
+			p.EachThread(func(t *Thread) {
+				if previous < 6 || len(t.Receipts) >= keptQueueReceipts {
+					t.ReceiptsOverflow = true
+				}
+			})
+		}
 		for j := range p.Features {
 			for k := range p.Features[j].Threads {
 				if t := &p.Features[j].Threads[k]; t.N == 0 {

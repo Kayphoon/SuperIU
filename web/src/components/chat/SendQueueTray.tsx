@@ -117,8 +117,12 @@ export function SendQueueTray({
           {items.map((item, idx) => {
             const editing = editingId === item.id;
             const busy = busyId === item.id;
-            const editable = item.state !== 'sending';
-            const canRetry = item.state === 'uncertain' || item.state === 'error';
+            const editable =
+              item.state !== 'sending' && item.state !== 'absent' && item.state !== 'unknown';
+            const canRetry =
+              item.state === 'uncertain' || item.state === 'error' || item.state === 'never';
+            const canVerify =
+              item.state === 'uncertain' || item.state === 'absent' || item.state === 'unknown';
             const confirmingRetry = retryConfirmId === item.id;
             const status = paused && item.state === 'queued'
               ? '已暂停'
@@ -209,7 +213,7 @@ export function SendQueueTray({
                       </div>
                     ) : (
                       <div className="siu-queue-actions">
-                        {item.state === 'uncertain' && (
+                        {canVerify && (
                           <button
                             type="button"
                             className="siu-queue-btn"

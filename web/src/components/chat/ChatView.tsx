@@ -24,6 +24,7 @@ import { SendQueueTray } from './SendQueueTray';
 import {
   createQueueItemId,
   createQueueRequestId,
+  deliveryToLocalState,
   errorText,
   isUnknownDeliveryError,
   loadLocalQueue,
@@ -593,13 +594,53 @@ export function ChatView({
             if (!errorText(ve, '').includes('不支持')) outcome = null;
           }
         }
-        if (outcome && outcome.delivery && outcome.delivery !== 'unknown') {
+        if (outcome && outcome.delivery) {
           const delivery = outcome.delivery;
           if (delivery === 'delivered' || delivery === 'discarded') {
             return settleTerminal(delivery);
           }
-          if (delivery === 'uncertain') return markQueued(outcome.id || itemId, 'uncertain');
-          return markQueued(outcome.id || itemId, 'queued');
+          const state = deliveryToLocalState(delivery);
+          const serverBacked =
+            delivery === 'waiting' ||
+            delivery === 'queued' ||
+            delivery === 'sending' ||
+            delivery === 'uncertain';
+          if (state) {
+            const minVersion = serverBacked ? bootstrapVersionRef.current + 1 : undefined;
+            const verifyError =
+              delivery === 'uncertain' || delivery === 'unknown'
+                ? '状态未知，请核实'
+                : delivery === 'never'
+                  ? '服务端未收到这条消息，可安全重试'
+                  : delivery === 'absent'
+                    ? '服务端无此记录且历史已截断，无法确认是否已送达'
+                    : undefined;
+            applyLocalQueue((prev) =>
+              prev.map((it) =>
+                it.id === itemId
+                  ? {
+                      ...it,
+                      text: outcome.text && outcome.text.trim() ? outcome.text : it.text,
+                      state,
+                      confirmed: serverBacked,
+                      minBootstrapVersion: minVersion,
+                      error: verifyError,
+                    }
+                  : it,
+              ),
+            );
+            setQueueError(
+              delivery === 'never'
+                ? '服务端确认尚未收到这条消息，内容已保留，可安全重试'
+                : delivery === 'absent'
+                  ? '服务端无此消息记录且历史已截断，无法确认是否已送达；内容已保留'
+                  : delivery === 'uncertain' || delivery === 'unknown'
+                    ? '发送状态未知，内容已保留在待发列表，请核实后再决定是否重试'
+                    : null,
+            );
+            void loadBootstrap(true);
+            return true;
+          }
         }
         // Older daemon fallback: check the queue snapshot once.
         try {
@@ -672,224 +713,835 @@ export function ChatView({
     [bridge],
   );
 
+  const settleQueueTerminal = React.useCallback(
+    async (
+      key: string,
+      id: string,
+      delivery: 'delivered' | 'discarded',
+      context: 'send' | 'edit' | 'discard' | 'resend' | 'verify',
+    ): Promise<boolean> => {
+      applyLocalQueue((prev) =>
+        prev.filter((it) => !(it.id === id && it.targetKey === key)),
+      );
+      await loadBootstrap(true);
+      if (delivery === 'delivered') {
+        if (context === 'edit') setQueueNotice('消息已送达，无法修改');
+        else if (context === 'discard') setQueueNotice('消息已送达，无法撤回');
+        else setQueueNotice('消息已确认送达，无需重试');
+        void loadMessages({ silent: true });
+      } else if (context === 'edit') {
+        setQueueNotice('消息已撤回，无法修改');
+      } else {
+        setQueueNotice('消息已撤回，不会重发');
+      }
+      return true;
+    },
+    [applyLocalQueue, loadBootstrap, loadMessages],
+  );
+
+  const applyVerifiedLocal = React.useCallback(
+    (
+      key: string,
+      id: string,
+      outcome: QueueOpResult,
+      fallback?: { text?: string; agent?: string; model?: string },
+    ) => {
+      const delivery = outcome.delivery || '';
+      const state = deliveryToLocalState(delivery);
+      const serverBacked =
+        delivery === 'waiting' ||
+        delivery === 'queued' ||
+        delivery === 'sending' ||
+        delivery === 'uncertain' ||
+        delivery === 'edited' ||
+        delivery === 'resumed';
+      const error =
+        delivery === 'uncertain' || delivery === 'unknown'
+          ? '状态未知，请核实'
+          : delivery === 'never'
+            ? '服务端未收到这条消息，可安全重试'
+            : delivery === 'absent'
+              ? '服务端无此记录且回执历史不完整，无法确认是否已送达'
+              : undefined;
+      const minVersion = serverBacked ? bootstrapVersionRef.current + 1 : undefined;
+      applyLocalQueue((prev) => {
+        let found = false;
+        const next = prev.map((it) => {
+          if (it.id !== id || it.targetKey !== key) return it;
+          found = true;
+          const text =
+            outcome.text && outcome.text.trim() ? outcome.text : it.text;
+          return {
+            ...it,
+            text,
+            state: state ?? it.state,
+            confirmed: serverBacked,
+            minBootstrapVersion: minVersion,
+            error,
+          };
+        });
+        if (!found && state) {
+          const text =
+            (outcome.text && outcome.text.trim()) || fallback?.text || '';
+          if (text) {
+            next.push({
+              id,
+              text,
+              targetKey: key,
+              state,
+              confirmed: serverBacked,
+              minBootstrapVersion: minVersion,
+              error,
+              agent: fallback?.agent,
+              model: fallback?.model,
+            });
+          }
+        }
+        return next;
+      });
+    },
+    [applyLocalQueue],
+  );
+
+  const markLocalError = React.useCallback(
+    (key: string, id: string, message: string, state?: LocalQueueItem['state']) => {
+      applyLocalQueue((prev) =>
+        prev.map((it) =>
+          it.id === id && it.targetKey === key
+            ? { ...it, ...(state ? { state } : {}), error: message }
+            : it,
+        ),
+      );
+    },
+    [applyLocalQueue],
+  );
+
   const handleQueueEdit = React.useCallback(
     async (id: string, text: string): Promise<boolean> => {
       const next = text.trim();
       if (!next || !beginQueueOp(id, 'edit')) return false;
+      const target = { projectId, threadId: currentThreadId };
+      const key = queueTargetKey(projectId, currentThreadId);
+      const localItem = localQueueRef.current.find(
+        (it) => it.id === id && it.targetKey === key,
+      );
+      const serverItem = serverQueueRef.current.find((it) => it.id === id);
+      const fallback = {
+        text: localItem?.text || serverItem?.text || '',
+        agent: localItem?.agent,
+        model: localItem?.model,
+      };
       try {
-        const target = { projectId, threadId: currentThreadId };
-        const key = queueTargetKey(projectId, currentThreadId);
-        const serverItem = serverQueueRef.current.find((it) => it.id === id);
-        const localItem = localQueueRef.current.find(
-          (it) => it.id === id && it.targetKey === key,
-        );
-        if (!serverItem) {
-          if (!localItem) {
-            setQueueError('消息已送达或不存在，无法修改');
-            void loadBootstrap(true);
+        let verified: QueueOpResult | null = null;
+        try {
+          verified = await verifyTargetItem(target, id);
+        } catch {
+          markLocalError(key, id, '无法核实服务端状态，修改未保存；内容已保留');
+          setQueueError('无法核实服务端状态，修改未保存；内容已保留');
+          return false;
+        }
+        if (!verified) {
+          if (!serverItem || !bridge?.editQueuedMessage) {
+            setQueueError('当前后端不支持核实待发消息，修改未保存；内容已保留');
             return false;
           }
-          applyLocalQueue((prev) =>
-            prev.map((it) =>
-              it.id === id ? { ...it, text: next, error: undefined } : it,
-            ),
-          );
+          verified = {
+            ok: true,
+            id,
+            delivery: serverItem.state === 'uncertain' ? 'uncertain' : 'waiting',
+            text: serverItem.text,
+          };
+        }
+        const delivery = verified.delivery || '';
+        if (delivery === 'delivered' || delivery === 'discarded') {
+          return await settleQueueTerminal(key, id, delivery, 'edit');
+        }
+        if (delivery === 'never') {
+          applyLocalQueue((prev) => {
+            let found = false;
+            const mapped = prev.map((it) => {
+              if (it.id !== id || it.targetKey !== key) return it;
+              found = true;
+              return {
+                ...it,
+                text: next,
+                state: 'never' as const,
+                confirmed: false,
+                minBootstrapVersion: undefined,
+                error: undefined,
+              };
+            });
+            if (!found && fallback.text) {
+              mapped.push({
+                id,
+                text: next,
+                targetKey: key,
+                state: 'never',
+                confirmed: false,
+                agent: fallback.agent,
+                model: fallback.model,
+              });
+            }
+            return mapped;
+          });
+          await loadBootstrap(true);
+          setQueueNotice('服务端尚未收到这条消息，已更新本地草稿，重试时按同一 ID 发送');
           return true;
         }
+        if (delivery === 'absent') {
+          applyVerifiedLocal(key, id, verified, fallback);
+          await loadBootstrap(true);
+          setQueueError('服务端当前无此消息记录且历史不完整，无法确认状态；修改未保存，内容已保留');
+          return false;
+        }
+        if (delivery === 'sending') {
+          applyVerifiedLocal(key, id, verified, fallback);
+          await loadBootstrap(true);
+          setQueueError('消息正在投递中，暂时无法修改；内容已保留');
+          return false;
+        }
+        applyVerifiedLocal(key, id, verified, fallback);
         if (!bridge?.editQueuedMessage) {
           setQueueError('当前后端不支持修改待发消息，内容未变');
           return false;
         }
-        const res = await bridge.editQueuedMessage({
-          projectId: target.projectId,
-          threadId: target.threadId,
-          itemId: id,
-          text: next,
-          requestId: createQueueRequestId(),
-        });
-        if (!res || res.ok === false) throw new Error(res?.error || '修改失败，请重试');
-        await loadBootstrap(true);
-        return true;
-      } catch (e) {
-        setQueueError(errorText(e, '修改失败，请重试'));
-        void loadBootstrap(true);
-        return false;
+        const requestId = createQueueRequestId();
+        try {
+          const res = await bridge.editQueuedMessage({
+            projectId: target.projectId,
+            threadId: target.threadId,
+            itemId: id,
+            text: next,
+            requestId,
+          });
+          if (!res || res.ok === false) {
+            throw new Error(res?.error || '修改失败，请重试');
+          }
+          if (res.delivery === 'delivered' || res.delivery === 'discarded') {
+            return await settleQueueTerminal(key, id, res.delivery, 'edit');
+          }
+          const verifiedUncertain =
+            verified.delivery === 'uncertain' || verified.delivery === 'unknown';
+          const nextState: LocalQueueItem['state'] =
+            verifiedUncertain || res.delivery === 'uncertain' ? 'uncertain' : 'queued';
+          const minVersion = bootstrapVersionRef.current + 1;
+          applyLocalQueue((prev) => {
+            let found = false;
+            const mapped = prev.map((it) => {
+              if (it.id !== id || it.targetKey !== key) return it;
+              found = true;
+              return {
+                ...it,
+                text: next,
+                state: nextState,
+                confirmed: true,
+                minBootstrapVersion: minVersion,
+                error: nextState === 'uncertain' ? '状态未知，请核实' : undefined,
+              };
+            });
+            if (!found) {
+              mapped.push({
+                id,
+                text: next,
+                targetKey: key,
+                state: nextState,
+                confirmed: true,
+                minBootstrapVersion: minVersion,
+                error: nextState === 'uncertain' ? '状态未知，请核实' : undefined,
+                agent: fallback.agent,
+                model: fallback.model,
+              });
+            }
+            return mapped;
+          });
+          await loadBootstrap(true);
+          return true;
+        } catch (e) {
+          if (!isUnknownDeliveryError(e)) {
+            const msg = errorText(e, '修改失败，请重试');
+            setQueueError(msg);
+            try {
+              const again = await verifyTargetItem(target, id);
+              if (again) {
+                const d = again.delivery || '';
+                if (d === 'delivered' || d === 'discarded') {
+                  return await settleQueueTerminal(key, id, d, 'edit');
+                }
+                applyVerifiedLocal(key, id, again, fallback);
+                await loadBootstrap(true);
+                if (d === 'never') {
+                  setQueueError('服务端未收到这条消息，修改未保存；内容已保留');
+                }
+              }
+            } catch {
+              /* keep original error and local content */
+            }
+            return false;
+          }
+          let again: QueueOpResult | null = null;
+          try {
+            again = await verifyTargetItem(target, id);
+          } catch {
+            const msg = '修改结果未知，无法核实服务端状态；编辑内容已保留，请恢复连接后重试';
+            markLocalError(key, id, msg);
+            setQueueError(msg);
+            return false;
+          }
+          if (again) {
+            const d = again.delivery || '';
+            if (d === 'delivered' || d === 'discarded') {
+              return await settleQueueTerminal(key, id, d, 'edit');
+            }
+            if (d === 'never') {
+              applyLocalQueue((prev) => {
+                let found = false;
+                const mapped = prev.map((it) => {
+                  if (it.id !== id || it.targetKey !== key) return it;
+                  found = true;
+                  return {
+                    ...it,
+                    text: next,
+                    state: 'never' as const,
+                    confirmed: false,
+                    minBootstrapVersion: undefined,
+                    error: undefined,
+                  };
+                });
+                if (!found && fallback.text) {
+                  mapped.push({
+                    id,
+                    text: next,
+                    targetKey: key,
+                    state: 'never',
+                    confirmed: false,
+                    agent: fallback.agent,
+                    model: fallback.model,
+                  });
+                }
+                return mapped;
+              });
+              await loadBootstrap(true);
+              setQueueNotice('服务端尚未收到这条消息，已更新本地草稿，重试时按同一 ID 发送');
+              return true;
+            }
+            if (d === 'absent') {
+              applyVerifiedLocal(key, id, again, fallback);
+              await loadBootstrap(true);
+              setQueueError('服务端当前无此消息记录且历史不完整，无法确认修改结果；内容已保留');
+              return false;
+            }
+            if (d === 'sending') {
+              const applied = (again.text || '') === next;
+              applyVerifiedLocal(key, id, again, fallback);
+              await loadBootstrap(true);
+              if (applied) {
+                setQueueError('消息正在投递中，已无法再修改');
+                return true;
+              }
+              setQueueError('消息正在投递中，修改未保存；内容已保留');
+              return false;
+            }
+            const appliedText = again.text && again.text.trim() ? again.text : '';
+            if (appliedText === next) {
+              applyVerifiedLocal(key, id, again, fallback);
+              await loadBootstrap(true);
+              return true;
+            }
+            applyVerifiedLocal(key, id, again, fallback);
+            await loadBootstrap(true);
+            const msg = '修改结果未确认，已保留编辑内容；当前队列内容以服务端为准，请核实后重试';
+            markLocalError(key, id, msg);
+            setQueueError(msg);
+            return false;
+          }
+          const msg = '修改结果未知，无法核实服务端状态；编辑内容已保留，请恢复连接后重试';
+          markLocalError(key, id, msg);
+          setQueueError(msg);
+          return false;
+        }
       } finally {
         endQueueOp();
       }
     },
-    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap],
+    [
+      bridge,
+      projectId,
+      currentThreadId,
+      applyLocalQueue,
+      applyVerifiedLocal,
+      beginQueueOp,
+      endQueueOp,
+      loadBootstrap,
+      markLocalError,
+      settleQueueTerminal,
+      verifyTargetItem,
+    ],
   );
 
   const handleQueueDiscard = React.useCallback(
     async (id: string): Promise<boolean> => {
       if (!beginQueueOp(id, 'discard')) return false;
+      const target = { projectId, threadId: currentThreadId };
+      const key = queueTargetKey(projectId, currentThreadId);
+      const localItem = localQueueRef.current.find(
+        (it) => it.id === id && it.targetKey === key,
+      );
+      const serverItem = serverQueueRef.current.find((it) => it.id === id);
+      const fallback = {
+        text: localItem?.text || serverItem?.text || '',
+        agent: localItem?.agent,
+        model: localItem?.model,
+      };
       try {
-        const target = { projectId, threadId: currentThreadId };
-        const key = queueTargetKey(projectId, currentThreadId);
-        const serverItem = serverQueueRef.current.find((it) => it.id === id);
-        if (!serverItem) {
+        let verified: QueueOpResult | null = null;
+        try {
+          verified = await verifyTargetItem(target, id);
+        } catch {
+          markLocalError(key, id, '无法核实服务端状态，未撤回；内容已保留');
+          setQueueError('无法核实服务端状态，未撤回；内容已保留');
+          return false;
+        }
+        if (!verified) {
+          if (!serverItem || !bridge?.discardQueuedMessage) {
+            setQueueError('当前后端不支持核实待发消息，未撤回；内容已保留');
+            return false;
+          }
+          verified = {
+            ok: true,
+            id,
+            delivery: serverItem.state === 'uncertain' ? 'uncertain' : 'waiting',
+            text: serverItem.text,
+          };
+        }
+        const delivery = verified.delivery || '';
+        if (delivery === 'delivered' || delivery === 'discarded') {
+          return await settleQueueTerminal(key, id, delivery, 'discard');
+        }
+        if (delivery === 'never') {
           applyLocalQueue((prev) =>
             prev.filter((it) => !(it.id === id && it.targetKey === key)),
           );
+          await loadBootstrap(true);
+          setQueueNotice('消息未送达，已移除本地草稿');
           return true;
         }
+        if (delivery === 'absent') {
+          applyVerifiedLocal(key, id, verified, fallback);
+          await loadBootstrap(true);
+          setQueueError('服务端当前无此消息记录且历史不完整，无法确认状态；未撤回，内容已保留');
+          return false;
+        }
+        if (delivery === 'sending') {
+          applyVerifiedLocal(key, id, verified, fallback);
+          await loadBootstrap(true);
+          setQueueError('消息正在投递中，无法撤回');
+          return false;
+        }
+        applyVerifiedLocal(key, id, verified, fallback);
         if (!bridge?.discardQueuedMessage) {
           setQueueError('当前后端不支持撤回待发消息，内容已保留');
           return false;
         }
-        const res = await bridge.discardQueuedMessage({
-          projectId: target.projectId,
-          threadId: target.threadId,
-          itemId: id,
-          requestId: createQueueRequestId(),
-        });
-        if (!res || res.ok === false) throw new Error(res?.error || '撤回失败，请重试');
-        if (res.delivery === 'delivered') {
-          applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
-          setQueueNotice('消息已送达，无法撤回');
-          await loadBootstrap(true);
-          void loadMessages({ silent: true });
-          return true;
+        const requestId = createQueueRequestId();
+        try {
+          const res = await bridge.discardQueuedMessage({
+            projectId: target.projectId,
+            threadId: target.threadId,
+            itemId: id,
+            requestId,
+          });
+          if (!res || res.ok === false) {
+            throw new Error(res?.error || '撤回失败，请重试');
+          }
+          if (res.delivery === 'delivered' || res.delivery === 'discarded') {
+            return await settleQueueTerminal(key, id, res.delivery, 'discard');
+          }
+          setQueueError('撤回结果未确认，内容已保留');
+          return false;
+        } catch (e) {
+          if (!isUnknownDeliveryError(e)) {
+            const msg = errorText(e, '撤回失败，请重试');
+            let again: QueueOpResult | null = null;
+            try {
+              again = await verifyTargetItem(target, id);
+            } catch {
+              /* keep original error */
+            }
+            if (again) {
+              const d = again.delivery || '';
+              if (d === 'delivered' || d === 'discarded') {
+                return await settleQueueTerminal(key, id, d, 'discard');
+              }
+              if (d === 'never') {
+                applyLocalQueue((prev) =>
+                  prev.filter((it) => !(it.id === id && it.targetKey === key)),
+                );
+                await loadBootstrap(true);
+                setQueueNotice('消息未送达，已移除本地草稿');
+                return true;
+              }
+              applyVerifiedLocal(key, id, again, fallback);
+              await loadBootstrap(true);
+              if (d === 'sending') {
+                setQueueError('消息正在投递中，无法撤回');
+              } else {
+                setQueueError(msg);
+              }
+              return false;
+            }
+            setQueueError(msg);
+            return false;
+          }
+          let again: QueueOpResult | null = null;
+          try {
+            again = await verifyTargetItem(target, id);
+          } catch {
+            const msg = '撤回结果未确认，无法核实服务端状态；消息已保留，请恢复连接后核实';
+            markLocalError(key, id, msg);
+            setQueueError(msg);
+            return false;
+          }
+          if (again) {
+            const d = again.delivery || '';
+            if (d === 'delivered' || d === 'discarded') {
+              return await settleQueueTerminal(key, id, d, 'discard');
+            }
+            if (d === 'never') {
+              applyLocalQueue((prev) =>
+                prev.filter((it) => !(it.id === id && it.targetKey === key)),
+              );
+              await loadBootstrap(true);
+              setQueueNotice('消息未送达，已移除本地草稿');
+              return true;
+            }
+            applyVerifiedLocal(key, id, again, fallback);
+            await loadBootstrap(true);
+            if (d === 'sending') {
+              setQueueError('消息正在投递中，无法撤回');
+              return false;
+            }
+            if (d === 'absent') {
+              setQueueError('服务端无此消息记录且历史不完整，无法确认撤回结果；内容已保留');
+              return false;
+            }
+            if (d === 'waiting' || d === 'queued' || d === 'uncertain' || d === 'unknown') {
+              setQueueError('撤回结果未生效，消息仍在队列中；请核实后重试');
+              return false;
+            }
+          }
+          const msg = '撤回结果未确认，无法核实服务端状态；消息已保留，请恢复连接后核实';
+          markLocalError(key, id, msg);
+          setQueueError(msg);
+          return false;
         }
-        applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
-        await loadBootstrap(true);
-        return true;
-      } catch (e) {
-        setQueueError(errorText(e, '撤回失败，请重试'));
-        await loadBootstrap(true);
-        return false;
       } finally {
         endQueueOp();
       }
     },
-    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap, loadMessages],
+    [
+      bridge,
+      projectId,
+      currentThreadId,
+      applyLocalQueue,
+      applyVerifiedLocal,
+      beginQueueOp,
+      endQueueOp,
+      loadBootstrap,
+      markLocalError,
+      settleQueueTerminal,
+      verifyTargetItem,
+    ],
   );
 
   const handleQueueResend = React.useCallback(
     async (id: string): Promise<boolean> => {
       if (!beginQueueOp(id, 'resend')) return false;
+      const target = { projectId, threadId: currentThreadId };
+      const key = queueTargetKey(projectId, currentThreadId);
+      const localItem = localQueueRef.current.find(
+        (it) => it.id === id && it.targetKey === key,
+      );
+      const serverItem = serverQueueRef.current.find((it) => it.id === id);
+      const fallback = {
+        text: localItem?.text || serverItem?.text || '',
+        agent: localItem?.agent,
+        model: localItem?.model,
+      };
       try {
-        const target = { projectId, threadId: currentThreadId };
-        const key = queueTargetKey(projectId, currentThreadId);
-        const serverItem = serverQueueRef.current.find((it) => it.id === id);
-        const localItem = localQueueRef.current.find(
-          (it) => it.id === id && it.targetKey === key,
-        );
-        if (serverItem) {
+        let verified: QueueOpResult | null = null;
+        try {
+          verified = await verifyTargetItem(target, id);
+        } catch {
+          markLocalError(key, id, '无法核实状态，未重试；内容已保留');
+          setQueueError('无法核实服务端状态，未重试；内容已保留');
+          return false;
+        }
+        if (!verified) {
+          if (serverItem && bridge?.resendQueuedMessage) {
+            verified = {
+              ok: true,
+              id,
+              delivery: serverItem.state === 'uncertain' ? 'uncertain' : 'waiting',
+              text: serverItem.text,
+            };
+          } else if (localItem && localItem.state === 'never' && bridge?.enqueueMessage) {
+            verified = { ok: true, id, delivery: 'never' };
+          } else {
+            setQueueError('当前后端不支持核实待发消息，无法安全重试；内容已保留');
+            return false;
+          }
+        }
+        const delivery = verified.delivery || '';
+        if (delivery === 'delivered' || delivery === 'discarded') {
+          return await settleQueueTerminal(key, id, delivery, 'resend');
+        }
+        if (delivery === 'sending') {
+          applyVerifiedLocal(key, id, verified, fallback);
+          await loadBootstrap(true);
+          setQueueError('消息正在投递中，请稍后核实');
+          return false;
+        }
+        if (delivery === 'absent') {
+          applyVerifiedLocal(key, id, verified, fallback);
+          await loadBootstrap(true);
+          setQueueError('服务端无此消息记录且回执历史不完整，无法安全重试；内容已保留');
+          return false;
+        }
+        if (delivery === 'unknown') {
+          applyVerifiedLocal(key, id, verified, fallback);
+          await loadBootstrap(true);
+          setQueueError('无法确认消息状态，未重试；内容已保留');
+          return false;
+        }
+        if (delivery === 'waiting' || delivery === 'queued') {
+          applyVerifiedLocal(key, id, verified, fallback);
+          await loadBootstrap(true);
+          setQueueError(null);
+          return true;
+        }
+        if (delivery === 'never') {
+          const text = localItem?.text || verified.text || fallback.text;
+          if (!text) {
+            setQueueError('缺少待发送内容，无法重试');
+            return false;
+          }
+          if (!bridge?.enqueueMessage) {
+            applyVerifiedLocal(key, id, verified, fallback);
+            setQueueError('当前后端不支持重试发送，内容已保留');
+            return false;
+          }
+          const requestId = createQueueRequestId();
+          try {
+            const res = await bridge.enqueueMessage({
+              projectId: target.projectId,
+              threadId: target.threadId,
+              text,
+              itemId: id,
+              requestId,
+              agent: localItem?.agent,
+              model: localItem?.model,
+            });
+            if (!res || res.ok === false) {
+              throw new Error(res?.error || '重试失败，请重试');
+            }
+            if (res.delivery === 'delivered' || res.delivery === 'discarded') {
+              return await settleQueueTerminal(key, id, res.delivery, 'resend');
+            }
+            const outcome: QueueOpResult = {
+              ...res,
+              id: res.id || id,
+              delivery: res.delivery || 'waiting',
+              text: res.text || text,
+            };
+            applyVerifiedLocal(key, id, outcome, { ...fallback, text });
+            await loadBootstrap(true);
+            if (res.delivery === 'uncertain') {
+              setQueueError('发送状态未知，内容已保留在待发列表，请核实后再决定是否重试');
+            }
+            return true;
+          } catch (e) {
+            if (!isUnknownDeliveryError(e)) {
+              const msg = errorText(e, '重试失败，请重试');
+              try {
+                const again = await verifyTargetItem(target, id);
+                if (again) {
+                  const d = again.delivery || '';
+                  if (d === 'delivered' || d === 'discarded') {
+                    return await settleQueueTerminal(key, id, d, 'resend');
+                  }
+                  applyVerifiedLocal(key, id, again, { ...fallback, text });
+                  await loadBootstrap(true);
+                } else {
+                  markLocalError(key, id, msg, 'never');
+                }
+              } catch {
+                markLocalError(key, id, msg, 'never');
+              }
+              setQueueError(msg);
+              return false;
+            }
+            let again: QueueOpResult | null = null;
+            try {
+              again = await verifyTargetItem(target, id);
+            } catch {
+              const msg = '重试结果未知，无法核实服务端状态；内容已保留，请恢复连接后核实';
+              markLocalError(key, id, msg);
+              setQueueError(msg);
+              return false;
+            }
+            if (again) {
+              const d = again.delivery || '';
+              if (d === 'delivered' || d === 'discarded') {
+                return await settleQueueTerminal(key, id, d, 'resend');
+              }
+              if (d === 'waiting' || d === 'queued' || d === 'sending') {
+                applyVerifiedLocal(key, id, again, { ...fallback, text });
+                await loadBootstrap(true);
+                return true;
+              }
+              applyVerifiedLocal(key, id, again, { ...fallback, text });
+              await loadBootstrap(true);
+              const msg =
+                d === 'never' || d === 'absent'
+                  ? '重试结果未知，无法确认服务端状态；内容已保留，请核实'
+                  : '重试结果仍未确认，消息状态未知；内容已保留';
+              setQueueError(msg);
+              return false;
+            }
+            const msg = '重试结果未知，无法核实服务端状态；内容已保留，请恢复连接后核实';
+            markLocalError(key, id, msg);
+            setQueueError(msg);
+            return false;
+          }
+        }
+        if (delivery === 'uncertain') {
+          applyVerifiedLocal(key, id, verified, fallback);
           if (!bridge?.resendQueuedMessage) {
             setQueueError('当前后端不支持重试待发消息，内容已保留');
             return false;
           }
-          const res = await bridge.resendQueuedMessage({
-            projectId: target.projectId,
-            threadId: target.threadId,
-            itemId: id,
-            requestId: createQueueRequestId(),
-          });
-          if (!res || res.ok === false) throw new Error(res?.error || '重试失败，请重试');
-          if (res.delivery === 'delivered' || res.delivery === 'discarded') {
-            applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
-            setQueueNotice(
-              res.delivery === 'delivered' ? '消息已确认送达，无需重试' : '消息已撤回，不会重发',
-            );
+          const requestId = createQueueRequestId();
+          try {
+            const res = await bridge.resendQueuedMessage({
+              projectId: target.projectId,
+              threadId: target.threadId,
+              itemId: id,
+              requestId,
+            });
+            if (!res || res.ok === false) {
+              throw new Error(res?.error || '重试失败，请重试');
+            }
+            if (res.delivery === 'delivered' || res.delivery === 'discarded') {
+              return await settleQueueTerminal(key, id, res.delivery, 'resend');
+            }
+            const outcome: QueueOpResult = {
+              ...res,
+              id: res.id || id,
+              delivery: res.delivery || 'waiting',
+              text: res.text || verified.text || fallback.text,
+            };
+            applyVerifiedLocal(key, id, outcome, { ...fallback, text: outcome.text });
             await loadBootstrap(true);
-            if (res.delivery === 'delivered') void loadMessages({ silent: true });
+            if (res.delivery === 'uncertain' || res.delivery === 'unknown') {
+              setQueueError('状态仍未知，请核实后再决定是否重试；内容已保留');
+              return false;
+            }
             return true;
-          }
-          await loadBootstrap(true);
-          return true;
-        }
-        if (!localItem) {
-          setQueueError('待发消息已不存在');
-          void loadBootstrap(true);
-          return false;
-        }
-        // Local-only item: verify the same durable ID first. If the daemon
-        // proves a terminal/pending outcome, never submit a second request.
-        const verified = await verifyTargetItem(target, id);
-        if (verified && verified.delivery && verified.delivery !== 'unknown') {
-          if (verified.delivery === 'delivered' || verified.delivery === 'discarded') {
-            applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
-            setQueueNotice(
-              verified.delivery === 'delivered'
-                ? '消息已确认送达，无需重试'
-                : '消息已撤回，不会重发',
-            );
-            await loadBootstrap(true);
-            if (verified.delivery === 'delivered') void loadMessages({ silent: true });
-            return true;
-          }
-          // The backend has a durable record for this ID, so the server copy
-          // now owns it; drop the local-only placeholder before refreshing.
-          applyLocalQueue((prev) =>
-            prev.filter((it) => !(it.id === id && it.targetKey === key)),
-          );
-          await loadBootstrap(true);
-          if (verified.delivery === 'uncertain') {
-            setQueueError('状态未知：仍未确认是否已送达；请核对对话后再决定是否重试');
-          }
-          return true;
-        }
-        if (!bridge?.enqueueMessage) {
-          setQueueError('当前后端不支持重试发送，内容已保留');
-          return false;
-        }
-        const res = await bridge.enqueueMessage({
-          projectId: target.projectId,
-          threadId: target.threadId,
-          text: localItem.text,
-          itemId: localItem.id,
-          requestId: createQueueRequestId(),
-          agent: localItem.agent,
-          model: localItem.model,
-        });
-        if (!res || res.ok === false) throw new Error(res?.error || '重试失败，请重试');
-        if (res.delivery === 'delivered' || res.delivery === 'discarded') {
-          applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
-          setQueueNotice(
-            res.delivery === 'delivered' ? '消息已确认送达，无需重试' : '消息已撤回，不会重发',
-          );
-          await loadBootstrap(true);
-          if (res.delivery === 'delivered') void loadMessages({ silent: true });
-          return true;
-        }
-        const minVersion = bootstrapVersionRef.current + 1;
-        applyLocalQueue((prev) =>
-          prev.map((it) =>
-            it.id === id
-              ? {
-                  ...it,
-                  state: res.delivery === 'uncertain' ? 'uncertain' : 'queued',
-                  confirmed: true,
-                  minBootstrapVersion: minVersion,
-                  error: res.delivery === 'uncertain' ? '状态未知，请核实' : undefined,
+          } catch (e) {
+            if (!isUnknownDeliveryError(e)) {
+              const msg = errorText(e, '重试失败，请重试');
+              try {
+                const again = await verifyTargetItem(target, id);
+                if (again) {
+                  const d = again.delivery || '';
+                  if (d === 'delivered' || d === 'discarded') {
+                    return await settleQueueTerminal(key, id, d, 'resend');
+                  }
+                  applyVerifiedLocal(key, id, again, fallback);
+                  await loadBootstrap(true);
+                  if (d === 'waiting' || d === 'queued') {
+                    setQueueError(null);
+                    return true;
+                  }
                 }
-              : it,
-          ),
-        );
-        await loadBootstrap(true);
-        if (res.delivery === 'uncertain') {
-          setQueueError('发送状态未知，内容已保留在待发列表，请核实后再决定是否重试');
+              } catch {
+                /* keep original error */
+              }
+              setQueueError(msg);
+              return false;
+            }
+            let again: QueueOpResult | null = null;
+            try {
+              again = await verifyTargetItem(target, id);
+            } catch {
+              const msg = '重试结果未知，无法核实服务端状态；内容已保留，请恢复连接后核实';
+              markLocalError(key, id, msg, 'uncertain');
+              setQueueError(msg);
+              return false;
+            }
+            if (again) {
+              const d = again.delivery || '';
+              if (d === 'delivered' || d === 'discarded') {
+                return await settleQueueTerminal(key, id, d, 'resend');
+              }
+              if (d === 'waiting' || d === 'queued' || d === 'sending') {
+                applyVerifiedLocal(key, id, again, fallback);
+                await loadBootstrap(true);
+                return true;
+              }
+              applyVerifiedLocal(key, id, again, fallback);
+              await loadBootstrap(true);
+              if (d === 'uncertain' || d === 'unknown') {
+                setQueueError('重试结果仍未确认，消息状态未知；内容已保留');
+              } else {
+                setQueueError('重试结果未知，无法确认服务端状态；内容已保留');
+              }
+              return false;
+            }
+            const msg = '重试结果未知，无法核实服务端状态；内容已保留，请恢复连接后核实';
+            markLocalError(key, id, msg, 'uncertain');
+            setQueueError(msg);
+            return false;
+          }
         }
-        return true;
-      } catch (e) {
-        setQueueError(errorText(e, '重试失败，请重试'));
-        void loadBootstrap(true);
+        applyVerifiedLocal(key, id, verified, fallback);
+        await loadBootstrap(true);
+        setQueueError('无法确认消息状态，未重试；内容已保留');
         return false;
       } finally {
         endQueueOp();
       }
     },
-    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap, loadMessages, verifyTargetItem],
+    [
+      bridge,
+      projectId,
+      currentThreadId,
+      applyLocalQueue,
+      applyVerifiedLocal,
+      beginQueueOp,
+      endQueueOp,
+      loadBootstrap,
+      markLocalError,
+      settleQueueTerminal,
+      verifyTargetItem,
+    ],
   );
 
   const handleQueueVerify = React.useCallback(
     async (id: string): Promise<boolean> => {
       if (!beginQueueOp(id, 'verify')) return false;
+      const target = { projectId, threadId: currentThreadId };
+      const key = queueTargetKey(projectId, currentThreadId);
+      const localItem = localQueueRef.current.find(
+        (it) => it.id === id && it.targetKey === key,
+      );
+      const serverItem = serverQueueRef.current.find((it) => it.id === id);
+      const fallback = {
+        text: localItem?.text || serverItem?.text || '',
+        agent: localItem?.agent,
+        model: localItem?.model,
+      };
       try {
-        const target = { projectId, threadId: currentThreadId };
-        const key = queueTargetKey(projectId, currentThreadId);
         let outcome: QueueOpResult | null = null;
         try {
           outcome = await verifyTargetItem(target, id);
@@ -900,28 +1552,19 @@ export function ChatView({
         if (outcome) {
           const delivery = outcome.delivery || '';
           if (delivery === 'delivered' || delivery === 'discarded') {
-            applyLocalQueue((prev) =>
-              prev.filter((it) => !(it.id === id && it.targetKey === key)),
-            );
-            setQueueNotice(
-              delivery === 'delivered' ? '已确认送达，无需重试' : '消息已撤回，不会重发',
-            );
-            await loadBootstrap(true);
-            if (delivery === 'delivered') void loadMessages({ silent: true });
-            return true;
+            return await settleQueueTerminal(key, id, delivery, 'verify');
           }
-          if (delivery === 'unknown' || !delivery) {
-            setQueueError('记录中未找到这条消息，无法确认是否已送达；请核对对话后再决定是否重试');
-            return false;
-          }
-          // Verified record exists on the server side: remove the local-only
-          // placeholder and let the authoritative snapshot render it.
-          applyLocalQueue((prev) =>
-            prev.filter((it) => !(it.id === id && it.targetKey === key)),
-          );
+          applyVerifiedLocal(key, id, outcome, fallback);
           await loadBootstrap(true);
-          if (delivery === 'uncertain') {
+          if (delivery === 'never') {
+            setQueueError(null);
+            setQueueNotice('服务端确认尚未收到这条消息，可安全重试');
+          } else if (delivery === 'absent') {
+            setQueueError('服务端当前无此消息记录且历史不完整，无法确认是否已送达；内容已保留');
+          } else if (delivery === 'uncertain' || delivery === 'unknown') {
             setQueueError('状态未知：仍未确认是否已送达；请核对对话后再决定是否重试');
+          } else if (delivery === 'sending') {
+            setQueueError('消息正在投递中');
           } else {
             setQueueError(null);
           }
@@ -944,7 +1587,17 @@ export function ChatView({
         endQueueOp();
       }
     },
-    [beginQueueOp, endQueueOp, loadBootstrap, loadMessages, projectId, currentThreadId, applyLocalQueue, verifyTargetItem],
+    [
+      beginQueueOp,
+      endQueueOp,
+      loadBootstrap,
+      projectId,
+      currentThreadId,
+      applyLocalQueue,
+      applyVerifiedLocal,
+      settleQueueTerminal,
+      verifyTargetItem,
+    ],
   );
 
   const handleResumeQueue = React.useCallback(async (): Promise<boolean> => {

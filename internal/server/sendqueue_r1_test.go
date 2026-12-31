@@ -264,8 +264,8 @@ func TestR1QueueIDOwnershipRejectedAcrossTargets(t *testing.T) {
 
 func TestR1QueueStatusUnknownAndCrashWindow(t *testing.T) {
 	s, f, p, id := workingMain(t)
-	if status := s.call(rpc.Request{Op: "queueStatus", Project: p, Thread: id, Item: "never-seen"}); status.Error != "" || status.Delivery != "unknown" {
-		t.Fatalf("unknown status = %+v", status)
+	if status := s.call(rpc.Request{Op: "queueStatus", Project: p, Thread: id, Item: "never-seen"}); status.Error != "" || status.Delivery != "never" {
+		t.Fatalf("never-seen status = %+v", status)
 	}
 	if out := s.call(rpc.Request{Op: "enqueue", Project: p, Thread: id, Item: "crash", Text: "崩溃窗口", RequestID: "c1"}); out.Error != "" {
 		t.Fatal(out)

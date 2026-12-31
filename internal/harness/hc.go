@@ -209,9 +209,20 @@ func (h hcHandle) process(t hcTerminal) (string, error) {
 			return "", errHC
 		}
 	}
-	// starttime distinguishes PID reuse, startstack changes on exec with ASLR.
-	identity := []string{exe, f[19], f[25], p.Name, p.Argv[0]}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(identity, "\x00")))), nil
+	return processIdentity(exe, f[19], f[25], h.Agent, base, p.Name, p.Argv[0]), nil
+}
+
+// processIdentity binds one process lifetime (starttime distinguishes PID
+// reuse, startstack changes on exec with ASLR). Pi on Node is launched as a
+// script and briefly reports MainThread/node as its foreground name and
+// argv[0] before process.title becomes "pi"; normalize that one transition so
+// a handle sampled during startup keeps matching the same live process.
+func processIdentity(exe, starttime, startstack, agent, base, fgName, fgArgv0 string) string {
+	if agent == "pi" && base == "node" {
+		fgName, fgArgv0 = "pi", "pi"
+	}
+	identity := []string{exe, starttime, startstack, fgName, fgArgv0}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(identity, "\x00"))))
 }
 
 func (c hcClient) inspect(h *hcHandle, starting bool) error {

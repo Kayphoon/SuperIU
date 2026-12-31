@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -242,7 +243,7 @@ func TestSendQueueHTTPFlow(t *testing.T) {
 	}
 	if verify := mustOK(t, srv.URL, "verifyQueuedMessage", map[string]any{
 		"projectId": "p1", "threadId": "t1", "itemId": "h1",
-	}); verify["ok"] != true || verify["delivery"] != "queued" {
+	}); verify["ok"] != true || verify["delivery"] != "waiting" || verify["text"] != "排队 A 改" {
 		t.Fatalf("verify response = %+v", verify)
 	}
 	if discard := mustOK(t, srv.URL, "discardQueuedMessage", map[string]any{
@@ -255,10 +256,10 @@ func TestSendQueueHTTPFlow(t *testing.T) {
 	}); verify["ok"] != true || verify["delivery"] != "discarded" {
 		t.Fatalf("verify after discard = %+v", verify)
 	}
-	if unknown := mustOK(t, srv.URL, "verifyQueuedMessage", map[string]any{
+	if never := mustOK(t, srv.URL, "verifyQueuedMessage", map[string]any{
 		"projectId": "p1", "threadId": "t1", "itemId": "never-seen",
-	}); unknown["ok"] != true || unknown["delivery"] != "unknown" {
-		t.Fatalf("verify unknown = %+v", unknown)
+	}); never["ok"] != true || never["delivery"] != "never" {
+		t.Fatalf("verify never = %+v", never)
 	}
 }
 
@@ -336,7 +337,7 @@ func TestSendQueueMockReceiptsOwnershipAndSteerModes(t *testing.T) {
 	if t1 == nil || t1.Status != "working" || len(t1.Queue) != 2 || t1.Queue[0].ID != "u1" || t1.Queue[1].ID != "m1" || !t1.NativeSteer {
 		t.Fatalf("native steer mock state = %+v", t1)
 	}
-	if st, err := m.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "m1"}); err != nil || st.Delivery != "queued" {
+	if st, err := m.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "m1"}); err != nil || st.Delivery != "waiting" || st.Text != "第一条" {
 		t.Fatalf("verify pending = %+v err=%v", st, err)
 	}
 	// Discard m1 -> terminal tombstone; retries do not resurrect.
@@ -360,9 +361,18 @@ func TestSendQueueMockReceiptsOwnershipAndSteerModes(t *testing.T) {
 	if out, err := m.EnqueueMessage(ctx, QueueMessageParams{ProjectID: "p1", ThreadID: "t1", Text: "第一条", ItemID: "m2"}); err != nil || out.Delivery != "waiting" {
 		t.Fatalf("same text new id = %+v err=%v", out, err)
 	}
-	// Unknown status is explicit, not guessed from queue absence.
-	if st, err := m.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "never"}); err != nil || st.Delivery != "unknown" {
-		t.Fatalf("verify unknown = %+v err=%v", st, err)
+	// Proven never and truncated absent are distinct states; neither is guessed
+	// from a delivered/discarded receipt.
+	if st, err := m.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "never"}); err != nil || st.Delivery != "never" {
+		t.Fatalf("verify never = %+v err=%v", st, err)
+	}
+	m.mu.Lock()
+	for i := 0; i < 260; i++ {
+		m.addQueueReceiptLocked("p1/t1", fmt.Sprintf("cap-%d", i), "delivered")
+	}
+	m.mu.Unlock()
+	if st, err := m.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "evicted"}); err != nil || st.Delivery != "absent" {
+		t.Fatalf("verify absent = %+v err=%v", st, err)
 	}
 }
 

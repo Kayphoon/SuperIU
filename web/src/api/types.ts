@@ -269,6 +269,7 @@ export interface QueueOpResult {
   id?: string;
   delivery?: string;
   at?: number;
+  text?: string;
   error?: string;
 }
 

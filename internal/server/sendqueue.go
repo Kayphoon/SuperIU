@@ -18,6 +18,7 @@ type queueOwner struct {
 	projectID, threadID string
 	item                *projects.Outgoing
 	receipt             *projects.QueueReceipt
+	text                string
 }
 
 func (o queueOwner) found() bool { return o.item != nil || o.receipt != nil }
@@ -47,7 +48,11 @@ func findQueueOwner(state projects.State, id string) queueOwner {
 			for j := range t.Queue {
 				if t.Queue[j].ID == id {
 					cp := t.Queue[j]
-					out = queueOwner{projectID: p.ID, threadID: t.ID, item: &cp}
+					text := unbrief(*t, cp.Text)
+					if rid, body := relayBody(p, text); rid != "" && rid == cp.ID {
+						text = body
+					}
+					out = queueOwner{projectID: p.ID, threadID: t.ID, item: &cp, text: text}
 					return
 				}
 			}
@@ -75,7 +80,9 @@ func cleanQueueText(raw string) (string, error) {
 	return text, nil
 }
 
-// queueOutcome describes an existing item without touching it.
+// queueOutcome describes an existing item without touching it. Pending items
+// include their authoritative visible text so a client that lost a receipt can
+// verify without guessing from a stale local copy.
 func queueOutcome(id string, owner queueOwner) rpc.Response {
 	if owner.receipt != nil {
 		r := *owner.receipt
@@ -86,9 +93,23 @@ func queueOutcome(id string, owner queueOwner) rpc.Response {
 		if delivery == "queued" {
 			delivery = "waiting"
 		}
-		return rpc.Response{ID: id, Delivery: delivery}
+		return rpc.Response{ID: id, Delivery: delivery, Text: owner.text}
 	}
 	return rpc.Response{ID: id, Delivery: "unknown"}
+}
+
+// receiptHistoryComplete reports whether every thread still retains its full
+// terminal history, so absence from queue and receipts proves "never seen".
+func receiptHistoryComplete(state projects.State) bool {
+	complete := true
+	for i := range state.Projects {
+		state.Projects[i].EachThread(func(t *projects.Thread) {
+			if !t.ReceiptsComplete() {
+				complete = false
+			}
+		})
+	}
+	return complete
 }
 
 // appendQueued stores one durable outgoing message. The caller holds the
@@ -184,12 +205,21 @@ func (s *Server) enqueueMessage(p projects.Project, t projects.Thread, q rpc.Req
 	if resp, done := s.existingQueueResponse(owner, p.ID, t.ID, id); done {
 		return resp
 	}
+	current := s.thread(t.ID)
 	state := s.view(t.ID).State
 	switch {
 	case state == "needs_you":
 		return rpc.Response{Error: "thread waits for a choice"}
-	case state == "ended" || t.Pane == "" && !s.live.isStarting(t.ID):
-		return rpc.Response{Error: "thread ended"}
+	case state == "unknown":
+		return rpc.Response{Error: "线程状态未知，无法自动恢复"}
+	case current.QueuePaused:
+		return rpc.Response{Error: "待发队列已暂停，请先继续发送"}
+	case state == "ended" || current.Pane == "" && !s.live.isStarting(t.ID):
+		if err := s.reviveLocked(p, current, rpc.Request{}); err != nil {
+			s.live.bump()
+			s.live.poke()
+			return rpc.Response{Error: "无法恢复线程：" + err.Error()}
+		}
 	}
 	_, existing, err := s.appendQueued(p, t, id, text, "user", false)
 	if err != nil {
@@ -232,14 +262,22 @@ func (s *Server) steerMessage(p projects.Project, t projects.Thread, q rpc.Reque
 	}
 	current := s.thread(t.ID)
 	state := s.view(t.ID).State
+	if current.QueuePaused {
+		return rpc.Response{Error: "待发队列已暂停，请先继续发送"}
+	}
 	switch {
 	case state == "needs_you":
 		return rpc.Response{Error: "thread waits for a choice"}
+	case state == "unknown":
+		return rpc.Response{Error: "线程状态未知，无法自动恢复"}
 	case state == "ended" || current.Pane == "" && !s.live.isStarting(t.ID):
-		return rpc.Response{Error: "thread ended"}
-	}
-	if current.QueuePaused {
-		return rpc.Response{Error: "待发队列已暂停，请先继续发送"}
+		if err := s.reviveLocked(p, current, rpc.Request{}); err != nil {
+			s.live.bump()
+			s.live.poke()
+			return rpc.Response{Error: "无法恢复线程：" + err.Error()}
+		}
+		current = s.thread(t.ID)
+		state = s.view(t.ID).State
 	}
 	native := harness.NativeSteer(current.Agent)
 	if state == "working" && !native && !q.ConfirmInterrupt {
@@ -477,6 +515,13 @@ func (s *Server) resendQueuedMessage(p projects.Project, t projects.Thread, q rp
 		r := *owner.receipt
 		return rpc.Response{ID: id, Delivery: r.State, Receipt: &r}
 	}
+	state := s.view(t.ID).State
+	if state == "needs_you" {
+		return rpc.Response{Error: "thread waits for a choice"}
+	}
+	if state == "unknown" {
+		return rpc.Response{Error: "线程状态未知，无法自动恢复"}
+	}
 	wasQueued := false
 	err = s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
 		if current.QueuePaused {
@@ -497,6 +542,7 @@ func (s *Server) resendQueuedMessage(p projects.Project, t projects.Thread, q rp
 					current.Queue[i].Text = editText
 				}
 				current.Queue[i].State = "queued"
+				current.StoppedAt = 0
 				return nil
 			}
 		}
@@ -514,12 +560,33 @@ func (s *Server) resendQueuedMessage(p projects.Project, t projects.Thread, q rp
 }
 
 // resumeQueueMessage lets the user explicitly continue delivery paused by Stop.
+// An ended thread with a known queued user/steer item is revived in place.
 func (s *Server) resumeQueueMessage(p projects.Project, t projects.Thread) rpc.Response {
+	s.queueIDs.Lock()
+	defer s.queueIDs.Unlock()
+	lock := s.live.thread(t.ID)
+	lock.Lock()
+	defer lock.Unlock()
 	if err := s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
 		current.QueuePaused = false
+		current.StoppedAt = 0
 		return nil
 	}); err != nil {
 		return rpc.Response{Error: err.Error()}
+	}
+	p = s.project(p.ID)
+	current := s.thread(t.ID)
+	state := s.view(t.ID).State
+	if p.ID != "" && len(current.Queue) > 0 && current.Queue[0].State == "queued" &&
+		(current.Queue[0].Mode == "user" || current.Queue[0].Mode == "steer") &&
+		!p.Archived && p.Held == "" && p.NextID == "" &&
+		(state == "ended" || current.Pane == "" && !s.live.isStarting(t.ID)) &&
+		!current.QueuePaused && current.StoppedAt == 0 {
+		if err := s.reviveLocked(p, current, rpc.Request{}); err != nil {
+			s.live.bump()
+			s.live.poke()
+			return rpc.Response{Error: "无法恢复线程：" + err.Error()}
+		}
 	}
 	s.live.bump()
 	s.live.poke()
@@ -527,16 +594,21 @@ func (s *Server) resumeQueueMessage(p projects.Project, t projects.Thread) rpc.R
 }
 
 // queueStatus verifies an item ID against durable queue entries and receipts.
-// Absence from the queue is never reported as "not delivered": an unknown
-// result means no durable record remains (never received, or aged out).
+// Missing records are "never" only when all receipt history is demonstrably
+// complete; otherwise they are "absent" (no record, history may be truncated).
 func (s *Server) queueStatus(p projects.Project, t projects.Thread, q rpc.Request) rpc.Response {
 	id := strings.TrimSpace(q.Item)
 	if id == "" {
 		return rpc.Response{Error: "待发消息不存在"}
 	}
-	owner := findQueueOwner(s.store.Snapshot(), id)
+	state := s.store.Snapshot()
+	owner := findQueueOwner(state, id)
 	if !owner.found() {
-		return rpc.Response{ID: id, Delivery: "unknown"}
+		delivery := "absent"
+		if receiptHistoryComplete(state) {
+			delivery = "never"
+		}
+		return rpc.Response{ID: id, Delivery: delivery}
 	}
 	if !owner.same(p.ID, t.ID) {
 		return rpc.Response{Error: "消息属于其他项目或线程"}

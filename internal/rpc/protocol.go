@@ -139,7 +139,8 @@ type Response struct {
 	Kind string `json:",omitempty"`
 	Data []byte `json:",omitempty"`
 	// Delivery of a send/queue item: sent, waiting, queued, sending,
-	// uncertain, delivered, discarded, edited, resumed, or unknown.
+	// uncertain, delivered, discarded, edited, resumed, never, absent, or
+	// unknown.
 	Delivery string `json:",omitempty"`
 	// Receipt is the durable terminal outcome when Delivery is delivered or
 	// discarded.

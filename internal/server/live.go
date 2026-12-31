@@ -24,8 +24,10 @@ const (
 
 // Tests shorten these two.
 var (
-	settleMS = int64(4000) // a turn must stay finished this long
-	mergeMS  = int64(8000) // threads that stop within this go into one report
+	settleMS        = int64(4000) // a turn must stay finished this long
+	mergeMS         = int64(8000) // threads that stop within this go into one report
+	recoverSettleMS = int64(900)  // let an old terminal settle before a queued thread restarts
+	reviveSettleMS  = int64(700)  // and before an explicit revive reuses the same thread
 )
 
 // record is everything known about one thread between two looks. The view is
@@ -40,7 +42,10 @@ type record struct {
 	screenAt         int64
 	stillSince       int64
 	retryAt          int64
+	recoverAt        int64
+	endedAt          int64
 	delivering       bool
+	recovering       bool
 	sendingTurn      string // visible to commands that run before hc acknowledges Send
 	queueTurn        string // turn the input in flight opens, if the previous one has already finished
 	heldTurn         string // queueTurn of a send that hc refused, kept for the retry
@@ -77,6 +82,15 @@ func (l *liveState) record(id string) *record {
 		l.records[id] = r
 	}
 	return r
+}
+
+func (l *liveState) endedAtOf(id string) int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.records[id]; r != nil {
+		return r.endedAt
+	}
+	return 0
 }
 
 func (l *liveState) starting(id string, on bool) {
@@ -207,6 +221,7 @@ func (s *Server) sweep() {
 	known := map[string]bool{}
 	changed := false
 	var deliver []projects.Thread
+	var recover []projects.Thread
 	news := make(map[string]news, len(all))
 	for i, t := range all {
 		known[t.ID] = true
@@ -233,6 +248,13 @@ func (s *Server) sweep() {
 		// A delivery may have begun while the screen was read.
 		n.sendingTurn, n.queueTurn = kept.sendingTurn, kept.queueTurn
 		news[t.ID] = n
+		if view.State == "ended" {
+			if kept.endedAt == 0 {
+				kept.endedAt = now
+			}
+		} else {
+			kept.endedAt = 0
+		}
 		if !reflect.DeepEqual(view, kept.view) {
 			kept.view, changed = view, true
 		}
@@ -241,6 +263,12 @@ func (s *Server) sweep() {
 			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && canDeliver(byThread[t.ID], t, view.State) {
 				kept.delivering = true
 				deliver = append(deliver, t)
+			}
+		case "ended":
+			if !kept.recovering && kept.endedAt != 0 && now-kept.endedAt >= recoverSettleMS && now >= kept.recoverAt && s.canAutoRecoverEnded(byThread[t.ID], t, view.State) {
+				kept.recovering = true
+				kept.recoverAt = now + retryMS
+				recover = append(recover, t)
 			}
 		}
 		s.live.mu.Unlock()
@@ -265,6 +293,62 @@ func (s *Server) sweep() {
 			s.deliver(byThread[t.ID].ID, t)
 		}()
 	}
+	for _, t := range recover {
+		s.background.Add(1)
+		go func() {
+			defer s.background.Done()
+			s.autoRecoverEndedQueue(byThread[t.ID].ID, t)
+		}()
+	}
+}
+
+// canAutoRecoverEnded reports whether a known-ended thread may safely reopen
+// itself for a queued user/steer item. Explicit pause/stop, pending choices,
+// unknown identity, sending/uncertain items and terminal payloads never
+// trigger this path.
+func (s *Server) canAutoRecoverEnded(p *projects.Project, t projects.Thread, state string) bool {
+	if p == nil || p.Archived || p.Held != "" || p.NextID != "" || state != "ended" {
+		return false
+	}
+	if t.Pane == "" || t.QueuePaused || t.StoppedAt != 0 || len(t.Queue) == 0 {
+		return false
+	}
+	head := t.Queue[0]
+	return head.State == "queued" && (head.Mode == "user" || head.Mode == "steer")
+}
+
+// autoRecoverEndedQueue reopens one ended thread in place after a queued item
+// was left behind by an unexpected exit. The thread lock and queue lock make
+// concurrent sweeps/user requests revive the same thread only once.
+func (s *Server) autoRecoverEndedQueue(projectID string, scheduled projects.Thread) {
+	defer func() {
+		s.live.mu.Lock()
+		s.live.record(scheduled.ID).recovering = false
+		s.live.bumpLocked()
+		s.live.mu.Unlock()
+		s.live.poke()
+	}()
+	s.queueIDs.Lock()
+	defer s.queueIDs.Unlock()
+	lock := s.live.thread(scheduled.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	p := s.project(projectID)
+	if p.ID == "" {
+		return
+	}
+	t, ok := p.Thread(scheduled.ID)
+	if !ok || t.Pane == "" || t.Pane != scheduled.Pane {
+		return
+	}
+	if s.view(t.ID).State != "ended" || !s.canAutoRecoverEnded(&p, t, "ended") {
+		return
+	}
+	if err := s.reviveLocked(p, t, rpc.Request{}); err != nil {
+		return
+	}
+	s.live.bump()
+	s.live.poke()
 }
 
 // judge turns the evidence into one state. The order is the order of trust:

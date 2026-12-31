@@ -269,6 +269,12 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 		return errors.New("thread busy")
 	}
 	defer lock.Unlock()
+	return s.reviveLocked(p, t, q)
+}
+
+// reviveLocked is revive with the caller already holding the thread lock.
+// Queue operations use it so revival and enqueue are one serialized action.
+func (s *Server) reviveLocked(p projects.Project, t projects.Thread, q rpc.Request) error {
 	if q.Model != "" || q.Effort != "" {
 		t.Model, t.Effort = q.Model, q.Effort
 	}
@@ -281,6 +287,13 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 	}
 	if err := spec.Check(); err != nil {
 		return err
+	}
+	if t.Pane != "" && s.view(t.ID).State == "ended" {
+		if ended := s.live.endedAtOf(t.ID); ended > 0 {
+			if wait := reviveSettleMS - (time.Now().UnixMilli() - ended); wait > 0 {
+				time.Sleep(time.Duration(wait) * time.Millisecond)
+			}
+		}
 	}
 	if state := s.view(t.ID).State; t.Pane != "" && state != "ended" {
 		if state == "working" {
@@ -308,6 +321,9 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 			kept.Pane, kept.ACPToken, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, acpToken, t.Model, t.Effort, false, spec.Lead
 			kept.Turn, kept.TurnMessage, kept.PriorMessage, kept.Progress = "", "", "", nil
 			kept.FollowUp, kept.FollowUpEnd = false, 0
+			// A new program replaces the old one, so an old Stop marker no
+			// longer describes its turn.
+			kept.StoppedAt = 0
 			if spec.Resume == "" {
 				kept.Record, kept.Briefs = "", nil
 			}

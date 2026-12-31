@@ -46,6 +46,7 @@ type MockBridge struct {
 	queues          map[string][]QueueItem
 	queuePaused     map[string]bool
 	queueReceipts   map[string]map[string]mockQueueReceipt
+	receiptOverflow map[string]bool
 	mergeTrain      *mockMergeTrainState
 
 	nextMsgID     int
@@ -82,6 +83,7 @@ func NewMockBridgeWithLabel(label string) *MockBridge {
 		queues:          map[string][]QueueItem{},
 		queuePaused:     map[string]bool{},
 		queueReceipts:   map[string]map[string]mockQueueReceipt{},
+		receiptOverflow: map[string]bool{},
 		nextProjectID:   3,
 		nextQueueID:     1,
 		nextTaskID:      6,
@@ -1030,6 +1032,7 @@ func (m *MockBridge) addQueueReceiptLocked(key, id, state string) {
 		}
 	}
 	delete(m.queueReceipts[key], oldest)
+	m.receiptOverflow[key] = true
 }
 
 func (m *MockBridge) findQueueOwnerLocked(id string) (key string, idx int, receipt *mockQueueReceipt) {
@@ -1365,7 +1368,14 @@ func (m *MockBridge) VerifyQueuedMessage(ctx context.Context, p QueueItemParams)
 	}
 	ownerKey, idx, receipt := m.findQueueOwnerLocked(id)
 	if ownerKey == "" {
-		return QueueOpResult{Ok: true, ID: id, Delivery: "unknown"}, nil
+		delivery := "never"
+		for _, overflow := range m.receiptOverflow {
+			if overflow {
+				delivery = "absent"
+				break
+			}
+		}
+		return QueueOpResult{Ok: true, ID: id, Delivery: delivery}, nil
 	}
 	if ownerKey != key {
 		return QueueOpResult{}, fmt.Errorf("消息属于其他项目或线程")
@@ -1373,7 +1383,12 @@ func (m *MockBridge) VerifyQueuedMessage(ctx context.Context, p QueueItemParams)
 	if receipt != nil {
 		return QueueOpResult{Ok: true, ID: id, Delivery: receipt.State, At: receipt.At}, nil
 	}
-	return QueueOpResult{Ok: true, ID: id, Delivery: m.queues[key][idx].State}, nil
+	item := m.queues[key][idx]
+	delivery := item.State
+	if delivery == "queued" {
+		delivery = "waiting"
+	}
+	return QueueOpResult{Ok: true, ID: id, Delivery: delivery, Text: item.Text}, nil
 }
 
 func (m *MockBridge) ResumeQueue(ctx context.Context, p QueueItemParams) (QueueOpResult, error) {

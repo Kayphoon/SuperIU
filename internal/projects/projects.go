@@ -57,6 +57,12 @@ func (t *Thread) QueueReceipt(id string) *QueueReceipt {
 	return nil
 }
 
+// ReceiptsComplete reports whether every terminal outcome for this thread is
+// still in the bounded history, so an unseen item ID can be called "never".
+func (t *Thread) ReceiptsComplete() bool {
+	return !t.ReceiptsOverflow
+}
+
 // AddQueueReceipt records a terminal outcome once and bounds the history.
 // Older IDs fall out, so an ancient retry can no longer be proven terminal.
 func (t *Thread) AddQueueReceipt(id, state string, at int64) {
@@ -72,6 +78,7 @@ func (t *Thread) AddQueueReceipt(id, state string, at int64) {
 	t.Receipts = append(t.Receipts, QueueReceipt{ID: id, State: state, At: at})
 	if extra := len(t.Receipts) - keptQueueReceipts; extra > 0 {
 		t.Receipts = slices.Delete(t.Receipts, 0, extra)
+		t.ReceiptsOverflow = true
 	}
 }
 
