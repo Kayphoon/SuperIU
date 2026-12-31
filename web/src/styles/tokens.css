@@ -27,8 +27,8 @@
   --info: #2563eb;
 
   /* Chat specifics */
-  --user-bubble: #f4f4f5;
-  --user-bubble-foreground: #18181b;
+  --user-bubble: var(--bubble-user, #f4f4f5);
+  --user-bubble-foreground: var(--bubble-user-foreground, #18181b);
   --code-bg: #f6f6f7;
   --code-border: #ececef;
   --inline-code-bg: #f1f1f3;
@@ -63,6 +63,7 @@
   --agent-codex: #10a37f;
   --agent-agy: #6366f1;
   --agent-pi: #a855f7;
+  --agent-color: var(--muted-foreground);
 
   /* Radii */
   --radius: 10px;
@@ -108,8 +109,8 @@
   --warning-foreground: #1f1503;
   --info: #60a5fa;
 
-  --user-bubble: #1f1f24;
-  --user-bubble-foreground: #f4f4f5;
+  --user-bubble: var(--bubble-user, #1f1f24);
+  --user-bubble-foreground: var(--bubble-user-foreground, #f4f4f5);
   --code-bg: #151518;
   --code-border: #26262b;
   --inline-code-bg: #24242a;
