@@ -9,7 +9,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ApiBridge, PushEvent } from './api/types';
-import { SkeletonApp } from './SkeletonApp';
+import App from './App';
 
 function fallbackApiBase(): string {
   const w = window as Window & { __SUPERIU_API_BASE__?: string };
@@ -77,6 +77,6 @@ if (!window.superiu) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <SkeletonApp />
+    <App />
   </StrictMode>,
 );

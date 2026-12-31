@@ -136,11 +136,10 @@ func (h *httpTransport) Close() error {
 //     setPinnedFile/addContextFile/removeContextFile/createProject/setLead use
 //     real RPC ops (send, stop, answer, addFeature, setStatus, remember,
 //     pinFile, addFile, removeFile, create, switchLead).
-//   - getProjectDiff has no RPC; it runs local git in the project root and
-//     returns an empty GitStatus when the root is not accessible locally.
-//   - editMemory uses Op:"update" with the current project Rev and rewritten
-//     Memory because superiud has no standalone edit-by-note RPC (edit_memory
-//     is a terminal-context command).
+//   - getProjectDiff prefers the projectDiff RPC (remote git) and falls back
+//     to local git in the project root when the op is unavailable.
+//   - editMemory prefers the editMemory RPC and falls back to Op:"update" with
+//     the current project Rev and rewritten Memory for older daemons.
 //   - setRightPanel is client-only UI state kept in memory.
 //   - context file previews are read locally when the project root exists on
 //     this machine; remote roots simply omit preview/size.
@@ -635,36 +634,56 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 	threadID := params.ThreadID
 	title := ""
 	model := ""
+	snap, err := b.snapshot(ctx)
+	if err != nil {
+		return GetMessagesResult{}, err
+	}
+	p := findProject(snap, params.ProjectID)
+	if p == nil {
+		return GetMessagesResult{}, fmt.Errorf("unknown project: %s", params.ProjectID)
+	}
 	if threadID == "" {
-		resp, err := b.snapshot(ctx)
-		if err != nil {
-			return GetMessagesResult{}, err
-		}
-		p := findProject(resp, params.ProjectID)
-		if p == nil {
-			return GetMessagesResult{}, fmt.Errorf("unknown project: %s", params.ProjectID)
-		}
 		threadID = resolveMainThread(p)
 		title = p.Name + " · 主对话"
+	}
+	var thread *projects.Thread
+	if threadID != "" {
 		if t, ok := p.Thread(threadID); ok {
+			thread = &t
 			model = t.Model
 		}
 	}
 	if threadID == "" {
 		return GetMessagesResult{Messages: []ChatMessage{}, HasMore: false, Title: title}, nil
 	}
-	resp, err := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})
+
+	// Prefer the local TUI session record when it can be located on this
+	// machine: it carries structured thinking/tool/result data. Remote
+	// superiud deployments fall back to the RPC messages stream below.
+	if msgs, ok := b.transcriptMessages(snap, p, thread); ok {
+		hasMore := false
+		if params.Limit > 0 && len(msgs) > params.Limit {
+			msgs = msgs[len(msgs)-params.Limit:]
+			hasMore = true
+		}
+		return GetMessagesResult{Messages: msgs, HasMore: hasMore, Title: title}, nil
+	}
+
+	msgResp, err := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})
 	if err != nil {
 		return GetMessagesResult{}, err
 	}
-	msgs := convertMessages(resp.Messages, model)
+	msgs := convertMessages(msgResp.Messages, model)
+	msgs = b.insertBatchCard(msgs, snap, p, thread)
 	if len(msgs) == 0 {
 		msgs = []ChatMessage{}
 	}
+	hasMore := msgResp.More
 	if params.Limit > 0 && len(msgs) > params.Limit {
 		msgs = msgs[len(msgs)-params.Limit:]
+		hasMore = true
 	}
-	return GetMessagesResult{Messages: msgs, HasMore: resp.More, Title: title}, nil
+	return GetMessagesResult{Messages: msgs, HasMore: hasMore, Title: title}, nil
 }
 
 func convertMessages(in []harness.Message, model string) []ChatMessage {
@@ -892,7 +911,30 @@ func (b *RPCBridge) GetProjectDiff(ctx context.Context, params ProjectParams) (G
 	if p == nil {
 		return GitStatus{}, fmt.Errorf("unknown project: %s", params.ProjectID)
 	}
+	// Prefer the remote projectDiff RPC: superiud runs git in the project or
+	// thread worktree on its own machine, which is the only way to see diffs
+	// for remote dev projects. Older daemons without the op fall back to local
+	// git below.
+	if diffResp, derr := b.raw(ctx, rpc.Request{Op: "projectDiff", Project: p.ID}); derr == nil && diffResp.Error == "" {
+		return gitStatusFromRPC(diffResp.GitStatus), nil
+	}
 	return gitStatusForProject(ctx, p.Root), nil
+}
+
+func gitStatusFromRPC(in *rpc.GitStatus) GitStatus {
+	out := GitStatus{Files: []DiffFile{}}
+	if in == nil {
+		return out
+	}
+	out.Branch = in.Branch
+	out.Ahead = in.Ahead
+	out.Behind = in.Behind
+	for _, f := range in.Files {
+		out.Files = append(out.Files, DiffFile{
+			Path: f.Path, Status: f.Status, Additions: f.Additions, Deletions: f.Deletions, Diff: f.Diff,
+		})
+	}
+	return out
 }
 
 // gitStatusForProject is the local fallback for getProjectDiff because
@@ -1162,10 +1204,10 @@ func (b *RPCBridge) Remember(ctx context.Context, params RememberParams) (Rememb
 	return RememberResult{Ok: true, Note: &note}, nil
 }
 
-// EditMemory: superiud has no standalone edit-by-note RPC. The terminal
-// command `lead edit_memory` requires a terminal credential, so this method
-// rewrites the matching bullet in the project's Memory and calls Op:"update"
-// with the current project Rev. Conflicts are surfaced in EditMemoryResult.
+// EditMemory prefers superiud's editMemory RPC, which edits one note atomically
+// with exact byte offsets and preserves digest undo metadata. Older daemons
+// without that op fall back to rewriting the matching bullet in the project's
+// Memory and calling Op:"update" with the current project Rev.
 func (b *RPCBridge) EditMemory(ctx context.Context, params EditMemoryParams) (EditMemoryResult, error) {
 	resp, err := b.snapshot(ctx)
 	if err != nil {
@@ -1185,6 +1227,33 @@ func (b *RPCBridge) EditMemory(ctx context.Context, params EditMemoryParams) (Ed
 	if oldText == "" {
 		return EditMemoryResult{Ok: false, Error: "unknown note"}, nil
 	}
+
+	extResp, extErr := b.raw(ctx, rpc.Request{
+		Op: "editMemory", Project: p.ID, ID: params.ID,
+		Old: oldText, New: params.Text, Rev: int64(params.Rev),
+	})
+	if extErr == nil && extResp.Error == "" {
+		b.hub.Publish(PushEvent{Type: "context", ProjectID: params.ProjectID})
+		note := &MemoryNote{
+			ID: params.ID, Text: params.Text, Source: "user", Rev: params.Rev + 1,
+			UpdatedAt: nowISO(),
+		}
+		if extResp.State != nil {
+			if np := findProject(extResp, params.ProjectID); np != nil {
+				for i := range np.Notes {
+					if np.Notes[i].ID == params.ID {
+						note.Text = np.Notes[i].Text
+						note.Rev = i + 1
+						at := msToISO(np.Notes[i].At)
+						note.CreatedAt, note.UpdatedAt = at, at
+						break
+					}
+				}
+			}
+		}
+		return EditMemoryResult{Ok: true, Note: note}, nil
+	}
+
 	newMemory := strings.Replace(p.Memory, "- "+oldText, "- "+params.Text, 1)
 	if newMemory == p.Memory {
 		newMemory = strings.Replace(p.Memory, oldText, params.Text, 1)

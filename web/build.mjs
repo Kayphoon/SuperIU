@@ -9,7 +9,7 @@ const outdir = path.resolve(rootDir, 'internal/webui/dist');
 const entryEnv = process.env.ENTRY || './src/main.tsx';
 let entry = path.isAbsolute(entryEnv) ? entryEnv : path.resolve(process.cwd(), entryEnv);
 if (!fs.existsSync(entry)) entry = path.resolve(webDir, entryEnv);
-const production = process.env.NODE_ENV === 'production';
+const production = process.env.NODE_ENV !== 'development';
 
 fs.mkdirSync(outdir, { recursive: true });
 
@@ -38,8 +38,8 @@ await build({
   define: {
     'process.env.NODE_ENV': JSON.stringify(production ? 'production' : 'development'),
   },
-  minify: production,
-  sourcemap: production ? false : 'inline',
+  minify: true,
+  sourcemap: false,
   logLevel: 'info',
 });
 

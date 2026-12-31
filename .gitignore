@@ -32,6 +32,8 @@ coverage/
 !internal/webui/dist/
 internal/webui/dist/*
 !internal/webui/dist/index.html
+!internal/webui/dist/app.js
+!internal/webui/dist/app.css
 
 # WebUI build output
 /bin/
