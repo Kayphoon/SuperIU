@@ -207,6 +207,10 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		return s.mcpAdd(q)
 	case "mcpEdit":
 		return s.mcpEdit(q)
+	case "editMemory":
+		return s.editMemory(q)
+	case "projectDiff":
+		return s.projectDiff(q)
 	}
 	state := s.store.Snapshot()
 	var p projects.Project
