@@ -4,8 +4,16 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+)
+
+// Mock streaming cadence: 8 chunks * 250ms = 2s, within the 1.5-3s demo
+// target. Tests may shorten these to keep the suite fast.
+var (
+	mockStreamChunks   = 8
+	mockStreamInterval = 250 * time.Millisecond
 )
 
 // MockBridge is an in-memory, fully interactive backend used for demos,
@@ -27,6 +35,7 @@ type MockBridge struct {
 	models          []ModelOption
 	terminalInputs  map[string][]string
 	files           map[string]string
+	streamCancels   map[string]chan struct{}
 
 	nextMsgID     int
 	nextNoteID    int
@@ -57,6 +66,7 @@ func NewMockBridgeWithLabel(label string) *MockBridge {
 		models:          defaultModels(),
 		terminalInputs:  map[string][]string{},
 		files:           map[string]string{},
+		streamCancels:   map[string]chan struct{}{},
 		nextProjectID:   3,
 		nextTaskID:      6,
 		nextInboxID:     3,
@@ -128,7 +138,7 @@ func (m *MockBridge) seed() {
 	m.projects = []Project{
 		{
 			ID: "p1", Name: "SuperIU", Path: "/home/dev/superiu", Machine: "dev", Remote: true,
-			Color: "#6366f1", LeadAgent: "claude", LeadModel: "claude-opus-4-6", LeadStatus: "working",
+			Color: "#6366f1", LeadAgent: "claude", LeadModel: "claude-opus-4-6", LeadStatus: "idle",
 		},
 		{
 			ID: "p2", Name: "Magpie", Path: "/home/dev/magpie", Machine: "dev", Remote: true,
@@ -765,6 +775,9 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 		key = p.ProjectID + "/" + p.ThreadID
 	}
 	now := time.Now().UTC()
+	// A new message to the same conversation cancels any in-flight mock reply
+	// first so only one assistant message streams at a time.
+	prior := m.stopStreamLocked(key)
 	m.nextMsgID++
 	userMsg := ChatMessage{
 		ID: fmt.Sprintf("msg-%d-u", m.nextMsgID), Role: "user", AuthorLabel: "你",
@@ -813,26 +826,191 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 	reply := ChatMessage{
 		ID: fmt.Sprintf("msg-%d-a", m.nextMsgID), Role: "assistant", AuthorLabel: author,
 		Agent: agent, Model: model, CreatedAt: now.Add(time.Second).Format(time.RFC3339),
-		CostUsd: 0.001,
-		Usage:   &MessageUsage{Input: 120, Output: 64},
-		Parts:   []ContentPart{textPart(replyText)},
+		CostUsd: 0.001, Usage: &MessageUsage{Input: 120, Output: 64},
+		Streaming: true,
+		Parts:     []ContentPart{textPart("")},
 	}
 	m.messages[key] = append(m.messages[key], userMsg, reply)
+	cancel := make(chan struct{})
+	m.streamCancels[key] = cancel
+	m.setWorkingLocked(p.ProjectID, p.ThreadID, true)
 	userCopy := cloneMessage(userMsg)
-	msgs := cloneMessages([]ChatMessage{userMsg, reply})
+	initial := cloneMessages(append(append([]ChatMessage(nil), prior...), userMsg, reply))
 	m.mu.Unlock()
 
-	m.hub.Publish(PushEvent{Type: "messages", ProjectID: p.ProjectID, ThreadID: p.ThreadID, Messages: msgs})
+	m.hub.Publish(PushEvent{
+		Type: "messages", ProjectID: p.ProjectID, ThreadID: p.ThreadID,
+		Messages: initial, Streaming: true,
+	})
+	m.hub.Publish(PushEvent{Type: "threads"})
+	go m.streamReply(key, p.ProjectID, p.ThreadID, reply.ID, splitRunes(replyText, mockStreamChunks), cancel)
 	// SendMessageResult.Message is the user's just-sent message per the
 	// ApiBridge contract; the assistant reply is delivered via the messages
 	// event and the in-memory transcript.
 	return SendMessageResult{Ok: true, Message: &userCopy}, nil
 }
 
+func splitRunes(text string, n int) []string {
+	if n <= 0 {
+		return []string{text}
+	}
+	runes := []rune(text)
+	if len(runes) <= n {
+		out := make([]string, 0, len(runes))
+		for _, r := range runes {
+			out = append(out, string(r))
+		}
+		if len(out) == 0 {
+			out = append(out, "")
+		}
+		return out
+	}
+	base, rem := len(runes)/n, len(runes)%n
+	out := make([]string, 0, n)
+	at := 0
+	for i := 0; i < n; i++ {
+		size := base
+		if i < rem {
+			size++
+		}
+		out = append(out, string(runes[at:at+size]))
+		at += size
+	}
+	return out
+}
+
+func (m *MockBridge) streamReply(key, projectID, threadID, msgID string, chunks []string, cancel <-chan struct{}) {
+	interval := mockStreamInterval
+	if interval <= 0 {
+		interval = 250 * time.Millisecond
+	}
+	partial := ""
+	for i, chunk := range chunks {
+		timer := time.NewTimer(interval)
+		select {
+		case <-cancel:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		partial += chunk
+		final := i == len(chunks)-1
+		m.mu.Lock()
+		cur, ok := m.streamCancels[key]
+		if !ok || cur != cancel {
+			m.mu.Unlock()
+			return
+		}
+		msgs := m.messages[key]
+		idx := indexMessageID(msgs, msgID)
+		if idx < 0 {
+			m.mu.Unlock()
+			return
+		}
+		msgs[idx].Parts = []ContentPart{textPart(partial)}
+		msgs[idx].Streaming = !final
+		update := cloneMessage(msgs[idx])
+		if final {
+			delete(m.streamCancels, key)
+			m.setWorkingLocked(projectID, threadID, false)
+		}
+		m.mu.Unlock()
+		m.hub.Publish(PushEvent{
+			Type: "messages", ProjectID: projectID, ThreadID: threadID,
+			Messages: []ChatMessage{update}, Streaming: !final,
+		})
+		if final {
+			m.hub.Publish(PushEvent{Type: "threads"})
+			return
+		}
+	}
+}
+
+// setWorkingLocked updates the simulated project/thread status for a
+// conversation. Caller must hold m.mu.
+func (m *MockBridge) setWorkingLocked(projectID, threadID string, working bool) {
+	if threadID == "" {
+		for i := range m.projects {
+			if m.projects[i].ID == projectID {
+				if working {
+					m.projects[i].LeadStatus = "working"
+				} else {
+					m.projects[i].LeadStatus = "idle"
+				}
+				return
+			}
+		}
+		return
+	}
+	for i := range m.threads {
+		if m.threads[i].ID == threadID && m.threads[i].ProjectID == projectID {
+			if working {
+				m.threads[i].Status = "working"
+			} else {
+				m.threads[i].Status = "idle"
+			}
+			m.threads[i].Gtd = "in_progress"
+			return
+		}
+	}
+}
+
+// stopStreamLocked cancels one active mock stream and marks its partial
+// assistant message complete. Caller must hold m.mu.
+func (m *MockBridge) stopStreamLocked(key string) []ChatMessage {
+	cancel, ok := m.streamCancels[key]
+	if !ok {
+		return nil
+	}
+	delete(m.streamCancels, key)
+	close(cancel)
+	var updated []ChatMessage
+	for i := range m.messages[key] {
+		if m.messages[key][i].Streaming {
+			m.messages[key][i].Streaming = false
+			updated = append(updated, cloneMessage(m.messages[key][i]))
+		}
+	}
+	return updated
+}
+
 func (m *MockBridge) Interrupt(ctx context.Context, p InterruptParams) (OKResult, error) {
 	m.mu.Lock()
 	now := time.Now().UTC().Format(time.RFC3339)
 	found := false
+	var stopped []PushEvent
+	keys := make([]string, 0, len(m.streamCancels))
+	for key := range m.streamCancels {
+		if key == p.ProjectID || strings.HasPrefix(key, p.ProjectID+"/") {
+			if p.ThreadID != "" && key != p.ProjectID+"/"+p.ThreadID {
+				continue
+			}
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		updates := m.stopStreamLocked(key)
+		found = true
+		pid, tid := p.ProjectID, ""
+		if i := strings.Index(key, "/"); i >= 0 {
+			pid, tid = key[:i], key[i+1:]
+		}
+		m.setWorkingLocked(pid, tid, false)
+		if len(updates) == 0 {
+			continue
+		}
+		stopped = append(stopped, PushEvent{
+			Type: "messages", ProjectID: pid, ThreadID: tid, Messages: updates,
+		})
+	}
+	if p.ThreadID == "" {
+		for i := range m.projects {
+			if m.projects[i].ID == p.ProjectID {
+				m.projects[i].LeadStatus = "idle"
+				break
+			}
+		}
+	}
 	for i := range m.threads {
 		t := &m.threads[i]
 		if t.ProjectID != p.ProjectID {
@@ -850,6 +1028,9 @@ func (m *MockBridge) Interrupt(ctx context.Context, p InterruptParams) (OKResult
 		t.UpdatedAt = now
 	}
 	m.mu.Unlock()
+	for _, ev := range stopped {
+		m.hub.Publish(ev)
+	}
 	if found {
 		m.hub.Publish(PushEvent{Type: "threads"})
 	}

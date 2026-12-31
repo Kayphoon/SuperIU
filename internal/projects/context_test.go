@@ -20,7 +20,7 @@ func TestContextPersistence(t *testing.T) {
 	s := openStore(t, state)
 	data, err := os.ReadFile(state + ".v3.bak")
 	check(t, err)
-	if string(data) != old || s.Snapshot().Version != 4 {
+	if string(data) != old || s.Snapshot().Version != stateVersion {
 		t.Fatal("old data not backed up")
 	}
 	file := filepath.Join(root, "说明 文档.md")

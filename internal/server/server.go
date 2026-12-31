@@ -271,16 +271,24 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 			if current.Root != p.Root || q.Root != "" || q.Thread != "" || q.Paths != nil {
 				return errors.New("项目上下文参数无效")
 			}
+			if current.RequestDone(q.RequestID) {
+				return nil
+			}
+			var changeErr error
 			switch q.Op {
 			case "updateContext":
-				return current.UpdateContext(q.Rev, q.Instructions, q.Memory)
+				changeErr = current.UpdateContext(q.Rev, q.Instructions, q.Memory)
 			case "addFile":
-				return current.AddFiles([]string{q.Path}, q.Pinned)
+				changeErr = current.AddFiles([]string{q.Path}, q.Pinned)
 			case "pinFile":
-				return current.PinFile(q.Path, q.Pinned)
+				changeErr = current.PinFile(q.Path, q.Pinned)
 			default:
-				return current.RemoveFile(q.Path)
+				changeErr = current.RemoveFile(q.Path)
 			}
+			if changeErr == nil {
+				current.MarkRequest(q.RequestID)
+			}
+			return changeErr
 		})
 	case "addFeature":
 		id, err = s.store.AddFeature(p.ID, q.Title, q.Notes, q.RequestID)
@@ -301,11 +309,17 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 	case "resume":
 		err = s.resume(p)
 	case "remember":
-		err = s.store.Change(p.ID, func(p *projects.Project) error {
-			if p.Home || p.Archived || q.Thread != "" {
+		err = s.store.Change(p.ID, func(current *projects.Project) error {
+			if current.Home || current.Archived || q.Thread != "" {
 				return errors.New("project context unavailable")
 			}
-			_, err := p.Remember(q.Text)
+			if current.RequestDone(q.RequestID) {
+				return nil
+			}
+			_, err := current.Remember(q.Text)
+			if err == nil {
+				current.MarkRequest(q.RequestID)
+			}
 			return err
 		})
 	case "forget":

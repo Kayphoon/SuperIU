@@ -234,7 +234,7 @@ export interface WorkerDetail {
 
 export type PushEvent =
   | { type: 'snapshot' }
-  | { type: 'messages'; projectId: string; threadId?: string; messages: ChatMessage[] }
+  | { type: 'messages'; projectId: string; threadId?: string; messages: ChatMessage[]; streaming?: boolean }
   | { type: 'threads' }
   | { type: 'tasks' }
   | { type: 'inbox'; items: InboxItem[] }
