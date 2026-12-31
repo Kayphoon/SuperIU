@@ -211,6 +211,8 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		return s.editMemory(q)
 	case "projectDiff":
 		return s.projectDiff(q)
+	case "readFile":
+		return s.readFile(q)
 	}
 	state := s.store.Snapshot()
 	var p projects.Project

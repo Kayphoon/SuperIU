@@ -65,7 +65,7 @@ type Request struct {
 // Reads tells which operations change nothing and can be repeated freely.
 func (q Request) Reads() bool {
 	switch q.Op {
-	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "mcpInfo", "mcpRead":
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "mcpInfo", "mcpRead":
 		return true
 	}
 	return false
@@ -136,4 +136,6 @@ type Response struct {
 
 	// GitStatus is promoted to the top level for projectDiff only.
 	*GitStatus `json:",omitempty"`
+	// ReadFileResult is promoted to the top level for readFile only.
+	*ReadFileResult `json:",omitempty"`
 }

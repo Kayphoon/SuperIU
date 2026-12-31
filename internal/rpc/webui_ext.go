@@ -20,6 +20,15 @@ type DiffFile struct {
 	Diff      string `json:"diff"`
 }
 
+// ReadFileResult is the preview payload for one project or worktree file.
+type ReadFileResult struct {
+	FilePath   string `json:"filePath"`
+	Content    string `json:"content"`
+	Truncated  bool   `json:"truncated"`
+	Binary     bool   `json:"binary"`
+	TotalLines int    `json:"totalLines"`
+}
+
 // EditMemory edits one project memory note from the WebUI and returns the
 // updated snapshot, exactly like the remember RPC. An empty id selects the
 // unique text in oldText; oldText is still checked when id is set.
@@ -52,4 +61,21 @@ func (c *Client) ProjectDiff(project, thread string) (GitStatus, error) {
 		out.Files = []DiffFile{}
 	}
 	return out, nil
+}
+
+// ReadFile reads a text preview of one file inside a project root or thread
+// worktree. Binary files return an empty content with binary set; files larger
+// than 256 KiB are truncated instead of failing.
+func (c *Client) ReadFile(project, path, thread string) (ReadFileResult, error) {
+	resp, err := c.Call(Request{Op: "readFile", Project: project, Path: path, Thread: thread})
+	if err != nil {
+		return ReadFileResult{}, err
+	}
+	if resp.Error != "" {
+		return ReadFileResult{}, errors.New(resp.Error)
+	}
+	if resp.ReadFileResult == nil {
+		return ReadFileResult{}, errors.New("invalid readFile response")
+	}
+	return *resp.ReadFileResult, nil
 }
