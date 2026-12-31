@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuperIU ThreadTabs Preview</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" id="preview-css" href="/tmp/webui-tabs-preview.css" />
+    <style>
+      html,
+      body,
+      #app {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--siu-tabs-preview-bg, #ffffff);
+        color: var(--siu-tabs-preview-text, #18181b);
+        font-family: var(--siu-tab-font, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      const params = new URLSearchParams(window.location.search);
+      const bundle = params.get('bundle') || '/tmp/webui-tabs-preview.js';
+      const fallback = './preview-tabs.js';
+      const cssLink = document.getElementById('preview-css');
+      if (params.get('bundle') && cssLink) {
+        cssLink.href = bundle.replace(/\.js(\?.*)?$/, '.css');
+      }
+      import(bundle)
+        .catch(() => {
+          if (cssLink) cssLink.href = './preview-tabs.css';
+          return import(fallback);
+        })
+        .catch((err) => {
+          const app = document.getElementById('app');
+          if (app) {
+            app.innerHTML =
+              '<pre style="padding:16px;font:13px/1.6 monospace;white-space:pre-wrap;color:var(--siu-tab-status-needs-input,#d97706)">' +
+              '无法加载预览 bundle：' +
+              String(err) +
+              '\n\n请先运行:\n  npx --yes esbuild web/src/components/tabs/preview.tsx --bundle --outfile=/tmp/webui-tabs-preview.js --loader:.css=css' +
+              '</pre>';
+          }
+        });
+    </script>
+  </body>
+</html>
