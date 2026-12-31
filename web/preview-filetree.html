@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SuperIU WebUI · ProjectFileTree Preview</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/components/filetree/filetree.css" />
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+      }
+      body {
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!--
+      Standalone preview entry. Serve web/ with a TSX-aware dev server, or bundle with:
+      npx esbuild web/src/components/filetree/preview.tsx --bundle --loader:.css=css --outfile=/tmp/filetree-preview.js
+      Query params: ?open=1, ?theme=dark|light, ?compact=1
+    -->
+    <script type="module" src="./src/components/filetree/preview.tsx"></script>
+  </body>
+</html>
