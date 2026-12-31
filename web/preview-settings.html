@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SuperIU WebUI · Settings Preview</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/components/settings/settings.css" />
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+      }
+      body {
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!--
+      Standalone preview entry. Serve web/ with a TSX-aware dev server, or bundle with:
+      npx esbuild web/src/components/settings/preview.tsx --bundle --loader:.css=css --outfile=/tmp/settings-preview.js
+      Query params: ?open=1, ?section=general|appearance|engine|context|connection, ?theme=dark|light
+    -->
+    <script type="module" src="./src/components/settings/preview.tsx"></script>
+  </body>
+</html>
