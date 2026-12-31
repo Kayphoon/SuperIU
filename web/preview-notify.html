@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuperIU Inbox 通知预览</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: light;
+        --siu-bg: #ffffff;
+        --siu-bg-subtle: #f7f7f8;
+        --siu-bg-muted: #f1f1f3;
+        --siu-text: #18181b;
+        --siu-text-secondary: #3f3f46;
+        --siu-muted: #71717a;
+        --siu-faint: #a1a1aa;
+        --siu-border: #e4e4e7;
+        --siu-border-strong: #d4d4d8;
+        --siu-primary: #18181b;
+        --siu-primary-text: #ffffff;
+        --siu-hover: #f4f4f5;
+        --siu-accent: #6d5efc;
+        --siu-accent-bg: #eef0ff;
+        --siu-green: #16a34a;
+        --siu-green-bg: #ecfdf3;
+        --siu-shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
+        --siu-shadow-lg: 0 18px 44px rgba(24, 24, 27, 0.1), 0 2px 8px rgba(24, 24, 27, 0.04);
+        --siu-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        --siu-mono: "SFMono-Regular", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+      }
+
+      [data-theme="dark"] {
+        color-scheme: dark;
+        --siu-bg: #141416;
+        --siu-bg-subtle: #1b1b1e;
+        --siu-bg-muted: #242428;
+        --siu-text: #ececee;
+        --siu-text-secondary: #c9c9cf;
+        --siu-muted: #9898a2;
+        --siu-faint: #6f6f7a;
+        --siu-border: #2a2a30;
+        --siu-border-strong: #3a3a42;
+        --siu-primary: #ececee;
+        --siu-primary-text: #141416;
+        --siu-hover: #202024;
+        --siu-accent: #a99fff;
+        --siu-accent-bg: #23243a;
+        --siu-green: #4ade80;
+        --siu-green-bg: #172a20;
+        --siu-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+        --siu-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
+      }
+
+      html,
+      body,
+      #app {
+        min-height: 100%;
+        margin: 0;
+      }
+
+      body {
+        background: var(--siu-bg-subtle, #f7f7f8);
+        color: var(--siu-text, #18181b);
+        font-family: var(--siu-font, sans-serif);
+        overflow-x: hidden;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      button,
+      input {
+        font-family: inherit;
+      }
+
+      .siu-notify-preview {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        background: var(--siu-bg-subtle, #f7f7f8);
+        color: var(--siu-text, #18181b);
+        font-family: var(--siu-font, sans-serif);
+        font-size: 13px;
+      }
+
+      .siu-notify-top {
+        flex: 0 0 auto;
+        height: 46px;
+        padding: 0 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        background: var(--siu-bg, #ffffff);
+        border-bottom: 1px solid var(--siu-border, #e4e4e7);
+      }
+
+      .siu-notify-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .siu-notify-brand-name {
+        font-size: 14px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+        color: var(--siu-text, #18181b);
+      }
+
+      .siu-notify-conn {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex: 0 0 auto;
+        background: var(--siu-green, #16a34a);
+        box-shadow: 0 0 0 2px var(--siu-green-bg, #ecfdf3);
+      }
+
+      .siu-notify-top-label {
+        font-size: 12px;
+        color: var(--siu-muted, #71717a);
+        white-space: nowrap;
+      }
+
+      .siu-notify-top-meta {
+        padding: 2px 8px;
+        border: 1px solid var(--siu-border, #e4e4e7);
+        border-radius: 999px;
+        background: var(--siu-bg-subtle, #f7f7f8);
+        color: var(--siu-faint, #a1a1aa);
+        font-family: var(--siu-mono, monospace);
+        font-size: 10px;
+        white-space: nowrap;
+      }
+
+      .siu-notify-main {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 28px;
+      }
+
+      .siu-notify-card {
+        width: min(760px, 100%);
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        padding: 24px;
+        border: 1px solid var(--siu-border, #e4e4e7);
+        border-radius: 14px;
+        background: var(--siu-bg, #ffffff);
+        box-shadow: var(--siu-shadow-lg, 0 18px 44px rgba(24, 24, 27, 0.1));
+      }
+
+      .siu-notify-card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .siu-notify-card-head h1 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+        line-height: 1.35;
+      }
+
+      .siu-notify-card-head p {
+        margin: 6px 0 0;
+        max-width: 520px;
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--siu-muted, #71717a);
+      }
+
+      .siu-notify-pill {
+        flex: 0 0 auto;
+        padding: 3px 8px;
+        border: 1px solid var(--siu-border, #e4e4e7);
+        border-radius: 999px;
+        background: var(--siu-bg-subtle, #f7f7f8);
+        color: var(--siu-muted, #71717a);
+        font-family: var(--siu-mono, monospace);
+        font-size: 10px;
+        white-space: nowrap;
+      }
+
+      .siu-notify-stats {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .siu-notify-stat {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 10px 11px;
+        border: 1px solid var(--siu-border, #e4e4e7);
+        border-radius: 10px;
+        background: var(--siu-bg-subtle, #f7f7f8);
+      }
+
+      .siu-notify-stat-label {
+        font-size: 10px;
+        color: var(--siu-faint, #a1a1aa);
+      }
+
+      .siu-notify-stat-value {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--siu-text, #18181b);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .siu-notify-count {
+        font-size: 20px;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .siu-notify-mono {
+        font-family: var(--siu-mono, monospace);
+        font-size: 11px;
+        font-weight: 500;
+      }
+
+      .siu-notify-code {
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: var(--siu-accent-bg, #eef0ff);
+        color: var(--siu-accent, #6d5efc);
+        font-family: var(--siu-mono, monospace);
+        font-size: 10.5px;
+        font-weight: 500;
+      }
+
+      .siu-notify-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .siu-notify-btn {
+        height: 32px;
+        padding: 0 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid var(--siu-border, #e4e4e7);
+        border-radius: 8px;
+        background: var(--siu-bg, #ffffff);
+        color: var(--siu-text, #18181b);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+      }
+
+      .siu-notify-btn:hover {
+        background: var(--siu-hover, #f4f4f5);
+        border-color: var(--siu-border-strong, #d4d4d8);
+      }
+
+      .siu-notify-btn:focus-visible {
+        outline: 2px solid var(--siu-accent-bg, #eef0ff);
+        outline-offset: 1px;
+        border-color: var(--siu-accent, #6d5efc);
+      }
+
+      .siu-notify-btn-primary {
+        background: var(--siu-primary, #18181b);
+        border-color: var(--siu-primary, #18181b);
+        color: var(--siu-primary-text, #ffffff);
+      }
+
+      .siu-notify-btn-primary:hover {
+        background: var(--siu-primary, #18181b);
+        border-color: var(--siu-primary, #18181b);
+        opacity: 0.88;
+      }
+
+      .siu-notify-setting {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px 12px;
+        border: 1px solid var(--siu-border, #e4e4e7);
+        border-radius: 10px;
+        background: var(--siu-bg-subtle, #f7f7f8);
+      }
+
+      .siu-notify-setting-text {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+
+      .siu-notify-setting-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--siu-text, #18181b);
+      }
+
+      .siu-notify-setting-sub {
+        font-size: 10.5px;
+        line-height: 1.5;
+        color: var(--siu-faint, #a1a1aa);
+      }
+
+      .siu-notify-switch {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .siu-notify-switch input {
+        position: absolute;
+        width: 0;
+        height: 0;
+        opacity: 0;
+      }
+
+      .siu-notify-switch-track {
+        position: relative;
+        width: 36px;
+        height: 20px;
+        border-radius: 999px;
+        background: var(--siu-border-strong, #d4d4d8);
+        transition: background 0.14s ease;
+      }
+
+      .siu-notify-switch-thumb {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--siu-bg, #ffffff);
+        box-shadow: var(--siu-shadow-sm, 0 1px 2px rgba(24, 24, 27, 0.05));
+        transition: transform 0.14s ease;
+      }
+
+      .siu-notify-switch input:checked + .siu-notify-switch-track {
+        background: var(--siu-accent, #6d5efc);
+      }
+
+      .siu-notify-switch input:checked + .siu-notify-switch-track .siu-notify-switch-thumb {
+        transform: translateX(16px);
+      }
+
+      .siu-notify-switch input:focus-visible + .siu-notify-switch-track {
+        outline: 2px solid var(--siu-accent-bg, #eef0ff);
+        outline-offset: 2px;
+      }
+
+      .siu-notify-switch-state {
+        min-width: 24px;
+        font-size: 11px;
+        color: var(--siu-muted, #71717a);
+      }
+
+      .siu-notify-log-section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .siu-notify-log-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .siu-notify-log-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--siu-text, #18181b);
+      }
+
+      .siu-notify-log-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 17px;
+        height: 17px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--siu-bg-muted, #f1f1f3);
+        color: var(--siu-muted, #71717a);
+        font-size: 10px;
+        font-weight: 550;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .siu-notify-log-hint {
+        margin-left: auto;
+        font-family: var(--siu-mono, monospace);
+        font-size: 10px;
+        color: var(--siu-faint, #a1a1aa);
+      }
+
+      .siu-notify-log-empty {
+        padding: 16px;
+        border: 1px dashed var(--siu-border, #e4e4e7);
+        border-radius: 8px;
+        text-align: center;
+        font-size: 11.5px;
+        color: var(--siu-faint, #a1a1aa);
+      }
+
+      .siu-notify-log-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 190px;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: var(--siu-border-strong, #d4d4d8) transparent;
+      }
+
+      .siu-notify-log-item {
+        padding: 8px 10px;
+        border: 1px solid var(--siu-border, #e4e4e7);
+        border-radius: 8px;
+        background: var(--siu-bg-subtle, #f7f7f8);
+      }
+
+      .siu-notify-log-item-top {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .siu-notify-log-item-title {
+        flex: 1;
+        min-width: 0;
+        font-size: 12px;
+        font-weight: 550;
+        color: var(--siu-text, #18181b);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .siu-notify-log-item-time {
+        flex: 0 0 auto;
+        font-size: 10px;
+        color: var(--siu-faint, #a1a1aa);
+      }
+
+      .siu-notify-log-item-body {
+        margin-top: 3px;
+        font-size: 11.5px;
+        line-height: 1.5;
+        color: var(--siu-text-secondary, #3f3f46);
+      }
+
+      .siu-notify-log-item-tag {
+        margin-top: 3px;
+        font-family: var(--siu-mono, monospace);
+        font-size: 10px;
+        color: var(--siu-faint, #a1a1aa);
+      }
+
+      .siu-notify-note {
+        margin: 0;
+        padding-top: 12px;
+        border-top: 1px dashed var(--siu-border, #e4e4e7);
+        font-size: 11px;
+        line-height: 1.55;
+        color: var(--siu-muted, #71717a);
+      }
+
+      @media (max-width: 680px) {
+        .siu-notify-stats {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .siu-notify-card {
+          padding: 18px;
+        }
+
+        .siu-notify-card-head {
+          flex-direction: column;
+        }
+
+        .siu-notify-setting {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      const params = new URLSearchParams(window.location.search);
+      const bundle = params.get('bundle') || '/tmp/webui-notify-preview.js';
+      const fallback = './preview-notify.js';
+      import(bundle)
+        .catch(() => import(fallback))
+        .catch((err) => {
+          const app = document.getElementById('app');
+          if (app) {
+            app.innerHTML =
+              '<pre style="padding:16px;font:13px/1.6 monospace;white-space:pre-wrap;color:var(--siu-accent,#6d5efc)">' +
+              '无法加载预览 bundle：' +
+              String(err) +
+              '\n\n请先运行:\n  npx --yes esbuild web/src/components/notify/preview.tsx --bundle --outfile=/tmp/webui-notify-preview.js --loader:.css=css' +
+              '</pre>';
+          }
+        });
+    </script>
+  </body>
+</html>
