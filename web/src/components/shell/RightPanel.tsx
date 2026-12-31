@@ -26,10 +26,11 @@ import {
   taskStatusDot,
   taskStatusLabel,
 } from './AgentIcon';
+import { MergeTrainView } from '../mergetrain';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
-export type RightPanelTab = 'tasks' | 'context' | 'diff';
+export type RightPanelTab = 'tasks' | 'context' | 'diff' | 'mergetrain';
 
 export interface RightPanelProps {
   projectId: string;
@@ -37,6 +38,7 @@ export interface RightPanelProps {
   tab?: RightPanelTab;
   onTabChange?: (tab: RightPanelTab) => void;
   onOpenThread?: (threadId: string) => void;
+  onOpenProjectThread?: (projectId: string, threadId?: string) => void;
   onOpenFile?: (path: string) => void;
   onOpenOutputs?: (taskId?: string) => void;
   onClose?: () => void;
@@ -47,6 +49,7 @@ const TABS: Array<{ id: RightPanelTab; label: string }> = [
   { id: 'tasks', label: '任务' },
   { id: 'context', label: 'Context' },
   { id: 'diff', label: 'Diff' },
+  { id: 'mergetrain', label: '合并' },
 ];
 
 interface TaskDetailData {
@@ -222,6 +225,7 @@ export function RightPanel({
   tab,
   onTabChange,
   onOpenThread,
+  onOpenProjectThread,
   onOpenFile,
   onOpenOutputs,
   onClose,
@@ -1304,6 +1308,9 @@ export function RightPanel({
         {activeTab === 'tasks' && renderTasks()}
         {activeTab === 'context' && renderContext()}
         {activeTab === 'diff' && renderDiff()}
+        {activeTab === 'mergetrain' && (
+          <MergeTrainView projectId={projectId} bridge={bridge} onOpenThread={onOpenProjectThread} />
+        )}
       </div>
     </aside>
   );
