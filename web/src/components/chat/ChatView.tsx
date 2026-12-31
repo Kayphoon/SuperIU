@@ -1,0 +1,469 @@
+/// <reference path="./css.d.ts" />
+import * as React from 'react';
+import type {
+  AgentKind,
+  ApiBridge,
+  BootstrapData,
+  ChatMessage,
+  ModelOption,
+  WorkerThread,
+} from '../../api/types';
+import { AgentIcon } from './AgentIcon';
+import { MessageList } from './MessageList';
+import { Composer, type ComposerHandle } from './Composer';
+import { EmptyState } from './EmptyState';
+import { WorkingStrip } from './WorkingStrip';
+import '../../styles/tokens.css';
+import './ChatView.css';
+
+export interface ChatViewProps {
+  projectId: string;
+  threadId?: string;
+  title?: string;
+  bridge?: ApiBridge;
+  activeWorkers?: WorkerThread[];
+  onOpenTask?: (id: string) => void;
+  onOpenThread?: (id: string) => void;
+  onOpenPanel?: (tab: 'tasks' | 'context' | 'diff') => void;
+}
+
+function getBridge(explicit?: ApiBridge): ApiBridge | undefined {
+  if (explicit) return explicit;
+  if (typeof window !== 'undefined' && window.superiu) return window.superiu;
+  return undefined;
+}
+
+function normalizeThread(threadId?: string): string | undefined {
+  return threadId && threadId.trim() !== '' ? threadId : undefined;
+}
+
+function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === 'string') return e;
+  return 'Unknown error';
+}
+
+export function ChatView({
+  projectId,
+  threadId,
+  title,
+  bridge: bridgeProp,
+  activeWorkers,
+  onOpenTask,
+  onOpenThread,
+  onOpenPanel,
+}: ChatViewProps) {
+  const bridge = getBridge(bridgeProp);
+  const currentThreadId = normalizeThread(threadId);
+
+  const [bootstrap, setBootstrap] = React.useState<BootstrapData | null>(null);
+  const [messages, setMessages] = React.useState<ChatMessage[]>([]);
+  const [fetchedTitle, setFetchedTitle] = React.useState<string | undefined>(undefined);
+  const [loading, setLoading] = React.useState<boolean>(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const [sending, setSending] = React.useState(false);
+  const [selectedModel, setSelectedModel] = React.useState<string | undefined>(undefined);
+  const [scrolled, setScrolled] = React.useState(false);
+  const [atBottom, setAtBottom] = React.useState(true);
+
+  const scrollRef = React.useRef<HTMLDivElement | null>(null);
+  const composerRef = React.useRef<ComposerHandle | null>(null);
+  const reqRef = React.useRef(0);
+  const bootReqRef = React.useRef(0);
+  const atBottomRef = React.useRef(true);
+  const forceScrollRef = React.useRef(true);
+  const scrolledRef = React.useRef(false);
+
+  /* ----------------------------- data ----------------------------- */
+
+  const loadMessages = React.useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!bridge) {
+        setLoading(false);
+        return;
+      }
+      const req = ++reqRef.current;
+      if (!opts?.silent) setLoading(true);
+      try {
+        const res = await bridge.getMessages({
+          projectId,
+          threadId: currentThreadId,
+          limit: 200,
+        });
+        if (req !== reqRef.current) return;
+        setMessages(res.messages ?? []);
+        if (res.title) setFetchedTitle(res.title);
+        setError(null);
+        if (!opts?.silent) forceScrollRef.current = true;
+      } catch (e) {
+        if (req === reqRef.current && !opts?.silent) {
+          setError(errorMessage(e));
+        }
+      } finally {
+        if (req === reqRef.current && !opts?.silent) setLoading(false);
+      }
+    },
+    [bridge, projectId, currentThreadId],
+  );
+
+  const loadBootstrap = React.useCallback(
+    async (silent?: boolean) => {
+      if (!bridge) return;
+      const req = ++bootReqRef.current;
+      try {
+        const data = await bridge.getBootstrap();
+        if (req !== bootReqRef.current) return;
+        setBootstrap(data);
+        const models = data.models ?? [];
+        const project = (data.projects ?? []).find((p) => p.id === projectId);
+        setSelectedModel((prev) => {
+          if (prev) return prev;
+          if (project?.leadModel) return project.leadModel;
+          if (models.length > 0) return models[0].id;
+          return prev;
+        });
+      } catch (e) {
+        if (!silent && !bridge) setError(errorMessage(e));
+      }
+    },
+    [bridge, projectId],
+  );
+
+  // Initial load + reload when conversation changes.
+  React.useEffect(() => {
+    setMessages([]);
+    setFetchedTitle(undefined);
+    setError(null);
+    setSending(false);
+    atBottomRef.current = true;
+    forceScrollRef.current = true;
+    setAtBottom(true);
+    scrolledRef.current = false;
+    setScrolled(false);
+    void loadMessages();
+  }, [loadMessages]);
+
+  React.useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
+
+  // Live push events.
+  React.useEffect(() => {
+    if (!bridge) return;
+    const off = bridge.onEvent((ev) => {
+      if (ev.type === 'messages') {
+        if (ev.projectId !== projectId) return;
+        if (normalizeThread(ev.threadId) !== currentThreadId) return;
+        reqRef.current++;
+        setMessages(ev.messages ?? []);
+        setError(null);
+        setLoading(false);
+      } else if (ev.type === 'threads' || ev.type === 'snapshot') {
+        void loadBootstrap(true);
+        void loadMessages({ silent: true });
+      }
+    });
+    return off;
+  }, [bridge, projectId, currentThreadId, loadBootstrap, loadMessages]);
+
+  /* ---------------------------- derived --------------------------- */
+
+  const project = React.useMemo(
+    () => (bootstrap?.projects ?? []).find((p) => p.id === projectId),
+    [bootstrap, projectId],
+  );
+
+  const models: ModelOption[] = bootstrap?.models ?? [];
+
+  const allWorkers = React.useMemo<WorkerThread[]>(() => {
+    if (activeWorkers) return activeWorkers;
+    return bootstrap?.threads ?? [];
+  }, [activeWorkers, bootstrap]);
+
+  const workingWorkers = React.useMemo(
+    () => allWorkers.filter((w) => w.status === 'working' && (!w.projectId || w.projectId === projectId)),
+    [allWorkers, projectId],
+  );
+
+  const currentWorker = currentThreadId
+    ? allWorkers.find((w) => w.id === currentThreadId)
+    : undefined;
+
+  const currentAgent: AgentKind = currentWorker?.agent ?? project?.leadAgent ?? 'claude';
+
+  const streaming = React.useMemo(() => messages.some((m) => m.streaming), [messages]);
+
+  const threadWorking = currentThreadId
+    ? workingWorkers.some((w) => w.id === currentThreadId)
+    : project?.leadStatus === 'working';
+
+  const working = sending || streaming || !!threadWorking;
+
+  const contextPercent = React.useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const p = messages[i].contextPercent;
+      if (p !== undefined && p !== null) return p;
+    }
+    return currentWorker?.contextPercent;
+  }, [messages, currentWorker]);
+
+  const headerTitle = title || fetchedTitle || project?.name || 'Conversation';
+
+  const selectedModelLabel = React.useMemo(() => {
+    if (!selectedModel) return project?.leadModel || 'Model';
+    const found = models.find((m) => m.id === selectedModel);
+    return found ? found.label : selectedModel;
+  }, [selectedModel, models, project]);
+
+  /* ---------------------------- actions --------------------------- */
+
+  const handleSend = React.useCallback(
+    async (text: string) => {
+      if (!bridge) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const optimistic: ChatMessage = {
+        id: tempId,
+        role: 'user',
+        authorLabel: 'You',
+        createdAt: new Date().toISOString(),
+        parts: [{ type: 'text', text: trimmed }],
+      };
+
+      forceScrollRef.current = true;
+      setMessages((prev) => [...prev, optimistic]);
+      setSending(true);
+      setError(null);
+
+      try {
+        const res = await bridge.sendMessage({
+          projectId,
+          threadId: currentThreadId,
+          text: trimmed,
+          model: selectedModel,
+        });
+        if (res && res.ok === false) {
+          throw new Error('Failed to send message');
+        }
+        const returned = res?.message;
+        setMessages((prev) => {
+          if (returned) {
+            const withoutTemp = prev.filter((m) => m.id !== tempId);
+            if (withoutTemp.some((m) => m.id === returned.id)) return withoutTemp;
+            return [...withoutTemp, returned];
+          }
+          return prev.map((m) => (m.id === tempId ? { ...m, id: `sent-${tempId}` } : m));
+        });
+      } catch (e) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setError(`发送失败：${errorMessage(e)}`);
+        composerRef.current?.setText(trimmed);
+      } finally {
+        setSending(false);
+      }
+    },
+    [bridge, projectId, currentThreadId, selectedModel],
+  );
+
+  const handleStop = React.useCallback(async () => {
+    if (!bridge) return;
+    try {
+      await bridge.interrupt({ projectId, threadId: currentThreadId });
+    } catch (e) {
+      setError(`中断失败：${errorMessage(e)}`);
+    }
+  }, [bridge, projectId, currentThreadId]);
+
+  const handlePickSuggestion = React.useCallback((prompt: string) => {
+    composerRef.current?.setText(prompt);
+  }, []);
+
+  /* ----------------------------- scroll --------------------------- */
+
+  const scrollToBottom = React.useCallback((smooth: boolean) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (smooth && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+    atBottomRef.current = true;
+    setAtBottom(true);
+  }, []);
+
+  const handleScroll = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const bottom = distance < 48;
+    atBottomRef.current = bottom;
+    setAtBottom((prev) => (prev === bottom ? prev : bottom));
+
+    const isScrolled = el.scrollTop > 10;
+    if (scrolledRef.current !== isScrolled) {
+      scrolledRef.current = isScrolled;
+      setScrolled(isScrolled);
+    }
+  }, []);
+
+  // Auto-scroll on new messages when the user is already at the bottom.
+  React.useEffect(() => {
+    if (messages.length === 0) return;
+    if (forceScrollRef.current || atBottomRef.current) {
+      forceScrollRef.current = false;
+      const el = scrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    }
+  }, [messages]);
+
+  // Keep pinned to bottom on resize while at bottom.
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (atBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  /* ----------------------------- render --------------------------- */
+
+  const showEmpty = !loading && messages.length === 0;
+  const showScrollButton = !atBottom && messages.length > 0;
+
+  return (
+    <div className="siu-chat-root siu-chat">
+      <header className={`siu-chat-header ${scrolled ? 'is-scrolled' : ''}`}>
+        <div className="siu-chat-header-left">
+          <span className="siu-chat-header-agent">
+            <AgentIcon agent={currentAgent} size={22} />
+          </span>
+          <h1 className="siu-chat-title" title={headerTitle}>
+            {headerTitle}
+          </h1>
+          <span className="siu-chat-model-pill" title={selectedModel || selectedModelLabel}>
+            {selectedModelLabel}
+          </span>
+        </div>
+
+        <div className="siu-chat-header-actions">
+          <button
+            type="button"
+            className="siu-header-btn"
+            onClick={() => onOpenPanel?.('tasks')}
+            title="Open tasks panel"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M4 6.5l1.8 1.8L9 5M4 12.5l1.8 1.8L9 11M4 18.5l1.8 1.8L9 17M12.5 6.5H20M12.5 12.5H20M12.5 18.5H20" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>任务</span>
+          </button>
+          <button
+            type="button"
+            className="siu-header-btn"
+            onClick={() => onOpenPanel?.('context')}
+            title="Open context panel"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M12 3.5l8 4.2-8 4.2-8-4.2 8-4.2zM4 12l8 4.2 8-4.2M4 16.3l8 4.2 8-4.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>Context</span>
+          </button>
+          <button
+            type="button"
+            className="siu-header-btn"
+            onClick={() => onOpenPanel?.('diff')}
+            title="Open diff panel"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M8 6l-4 6 4 6M16 6l4 6-4 6M13.5 4l-3 16" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>Diff</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="siu-chat-body">
+        <div
+          className="siu-chat-scroll siu-scroll"
+          ref={scrollRef}
+          onScroll={handleScroll}
+        >
+          <div className={`siu-chat-column ${showEmpty ? 'is-empty' : ''}`}>
+            {loading && messages.length === 0 && (
+              <div className="siu-chat-loading">
+                <span className="siu-spinner siu-spinner--lg" />
+                <span>正在加载对话…</span>
+              </div>
+            )}
+
+            {!loading && showEmpty && (
+              <EmptyState projectName={project?.name} onPick={handlePickSuggestion} />
+            )}
+
+            {messages.length > 0 && (
+              <MessageList
+                messages={messages}
+                onOpenThread={onOpenThread}
+                onOpenTask={onOpenTask}
+              />
+            )}
+
+            {error && (
+              <div className="siu-chat-error" role="alert">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.7" />
+                  <path d="M12 7.8v5M12 16.1h.01" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+                </svg>
+                <span>{error}</span>
+                <button type="button" className="siu-chat-error-retry" onClick={() => void loadMessages()}>
+                  重试
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {showScrollButton && (
+          <button
+            type="button"
+            className="siu-scroll-bottom"
+            onClick={() => scrollToBottom(true)}
+            aria-label="Scroll to bottom"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
+              <path d="M12 5v14M6 13l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>回到底部</span>
+          </button>
+        )}
+      </div>
+
+      <div className="siu-chat-footer">
+        <div className="siu-chat-footer-inner">
+          <WorkingStrip workers={workingWorkers} onOpenThread={onOpenThread} />
+          <Composer
+            ref={composerRef}
+            projectId={projectId}
+            threadId={currentThreadId}
+            models={models}
+            model={selectedModel}
+            onModelChange={setSelectedModel}
+            agent={currentAgent}
+            working={working}
+            contextPercent={contextPercent}
+            disabled={!bridge}
+            onSend={(text) => void handleSend(text)}
+            onStop={() => void handleStop()}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default ChatView;
