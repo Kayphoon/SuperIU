@@ -35,12 +35,9 @@ func (s *Server) once(q rpc.Request) rpc.Response {
 	}
 	// A retry that is unknown here never arrived, unless superiud restarted
 	// since. New threads and tasks are also known on disk.
-	if q.Retry && !s.live.sameRun(q.Cursor) {
-		safeLead := q.Op == "lead" && (q.Event == "start" || q.Event == "status" || q.Event == "read" || q.Event == "projects" || q.Event == "tell")
-		if q.Op != "start" && q.Op != "addFeature" && !safeLead {
-			s.calls.mu.Unlock()
-			return rpc.Response{Error: "result unknown"}
-		}
+	if q.Retry && !s.live.sameRun(q.Cursor) && !safeRetry(q) {
+		s.calls.mu.Unlock()
+		return rpc.Response{Error: "result unknown"}
 	}
 	c = &call{done: make(chan struct{})}
 	s.calls.known[q.RequestID] = c
@@ -53,6 +50,26 @@ func (s *Server) once(q rpc.Request) rpc.Response {
 	defer close(c.done)
 	c.resp = s.call(q)
 	return c.resp
+}
+
+// safeRetry reports writes that may be repeated after a lost answer even if
+// superiud restarted: reads, naturally idempotent overwrites, and writes whose
+// request ID is stored with their effect on disk.
+func safeRetry(q rpc.Request) bool {
+	if q.Op == "lead" {
+		switch q.Event {
+		case "start", "status", "read", "projects", "tell",
+			"remember", "edit_memory", "add_files":
+			return true
+		}
+		return false
+	}
+	switch q.Op {
+	case "start", "addFeature", "remember", "editMemory", "mcpAdd", "mcpEdit",
+		"updateContext", "addFile", "pinFile", "removeFile", "writeFile":
+		return true
+	}
+	return false
 }
 
 func (l *liveState) sameRun(cursor string) bool {

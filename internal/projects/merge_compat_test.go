@@ -1,6 +1,11 @@
 package projects
 
-import "testing"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 // Context-panel exact edits and MCP line edits share one Note model and byte
 // offsets. Undoing them in mixed order must keep both memories intact.
@@ -50,5 +55,40 @@ func TestMergedTidyKeepsContextEditUndo(t *testing.T) {
 	check(t, p.Forget(e.ID))
 	if p.Memory != "头\n尾" {
 		t.Fatalf("edit undo after tidy = %q", p.Memory)
+	}
+}
+
+// A state written by either pre-merge branch has Version 4 but only one of
+// the two field sets. Opening it must still back it up and keep both sets.
+func TestVersion4BackupKeepsMergedFields(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	check(t, err)
+	path := filepath.Join(t.TempDir(), "projects.json")
+	old := fmt.Sprintf(`{"Version":4,"Projects":[{"ID":"p","Name":"A","Root":%q,"Memory":"- 手写","Digest":"- 摘要","Files":[{"Path":"a.md","Pinned":true}],"Notes":[{"ID":"n","Text":"记录","Old":"旧","Offset":1,"Join":"native"}],"ProjectThreads":[{"ID":"w","Progress":{"Line":"做","Steps":["一"],"Done":1}}]}]}`, root)
+	check(t, os.WriteFile(path, []byte(old), 0600))
+	s := openStore(t, path)
+	got := s.Snapshot()
+	if got.Version != stateVersion || len(got.Projects) != 1 {
+		t.Fatal(got)
+	}
+	p := got.Projects[0]
+	if p.Digest != "- 摘要" || len(p.Files) != 1 || p.Files[0].Path != "a.md" || len(p.Notes) != 1 || p.Notes[0].Join != joinNative {
+		t.Fatalf("v4 fields lost on open: %+v", p)
+	}
+	if th, ok := p.Thread("w"); !ok || th.Progress == nil || th.Progress.Done != 1 || th.Progress.Steps[0] != "一" {
+		t.Fatalf("v4 progress lost on open: %+v", th)
+	}
+	backup, err := os.ReadFile(path + ".v4.bak")
+	check(t, err)
+	if string(backup) != old {
+		t.Fatal("v4 data not backed up verbatim")
+	}
+	check(t, s.Change("p", func(p *Project) error { return p.PinFile("a.md", false) }))
+	reopened := openStore(t, path).Snapshot().Projects[0]
+	if reopened.Digest != "- 摘要" || len(reopened.Files) != 1 || reopened.Files[0].Pinned || reopened.Notes[0].Old != "旧" {
+		t.Fatalf("fields lost after write: %+v", reopened)
+	}
+	if th, ok := reopened.Thread("w"); !ok || th.Progress == nil || th.Progress.Line != "做" {
+		t.Fatalf("progress lost after write: %+v", th)
 	}
 }

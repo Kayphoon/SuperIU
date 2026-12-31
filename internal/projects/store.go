@@ -20,7 +20,7 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 4
+const stateVersion = 5
 
 // ContextFile is a reference relative to the project's root.
 type ContextFile struct {
@@ -62,6 +62,9 @@ type Project struct {
 	Pinned bool `json:",omitempty"`
 	// Asks are what the assistant passed on to this project's main chat.
 	Asks []Ask `json:",omitempty"`
+	// Requests are recent write request IDs already applied to this project,
+	// so a retry after a restart returns success without applying them twice.
+	Requests []string `json:",omitempty"`
 
 	// Digest is what a background model made of the project's memory, one
 	// "- " line each. Memory stays the user's own: the model only reads it,
@@ -279,6 +282,7 @@ func (s *Store) Snapshot() State {
 		p.ProjectThreads = cloneThreads(p.ProjectThreads)
 		p.Asks = slices.Clone(p.Asks)
 		p.Files = slices.Clone(p.Files)
+		p.Requests = slices.Clone(p.Requests)
 		p.Dropped = slices.Clone(p.Dropped)
 		p.Tidies = slices.Clone(p.Tidies)
 		for j := range p.Tidies {

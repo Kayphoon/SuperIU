@@ -19,6 +19,27 @@ func (state *State) project(id string) (*Project, error) {
 	return nil, errors.New("unknown project")
 }
 
+const keptRequests = 256
+
+// RequestDone reports whether a write with this request ID already changed
+// the project. It is used together with MarkRequest inside the same store
+// transaction as the change itself.
+func (p *Project) RequestDone(id string) bool {
+	return id != "" && slices.Contains(p.Requests, id)
+}
+
+// MarkRequest records a completed write request ID for retries after a
+// superiud restart. Older IDs fall out once the bounded history is full.
+func (p *Project) MarkRequest(id string) {
+	if id == "" || slices.Contains(p.Requests, id) {
+		return
+	}
+	p.Requests = append(p.Requests, id)
+	if extra := len(p.Requests) - keptRequests; extra > 0 {
+		p.Requests = slices.Delete(p.Requests, 0, extra)
+	}
+}
+
 func (p *Project) feature(id string) (*Feature, error) {
 	for i := range p.Features {
 		if p.Features[i].ID == id && id != "" {

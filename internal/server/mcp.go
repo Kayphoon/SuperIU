@@ -72,11 +72,17 @@ func (s *Server) mcpAdd(q rpc.Request) rpc.Response {
 	if caller.ID != p.PrimaryID {
 		return rpc.Response{Error: "worker threads can only read memory"}
 	}
-	err = s.store.Change(p.ID, func(p *projects.Project) error {
-		if caller.ID != p.PrimaryID {
+	err = s.store.Change(p.ID, func(current *projects.Project) error {
+		if caller.ID != current.PrimaryID {
 			return errors.New("worker threads can only read memory")
 		}
-		_, err := p.Remember(q.Text)
+		if current.RequestDone(q.RequestID) {
+			return nil
+		}
+		_, err := current.Remember(q.Text)
+		if err == nil {
+			current.MarkRequest(q.RequestID)
+		}
 		return err
 	})
 	if err != nil {
@@ -95,11 +101,17 @@ func (s *Server) mcpEdit(q rpc.Request) rpc.Response {
 	if caller.ID != p.PrimaryID {
 		return rpc.Response{Error: "worker threads can only read memory"}
 	}
-	err = s.store.Change(p.ID, func(p *projects.Project) error {
-		if caller.ID != p.PrimaryID {
+	err = s.store.Change(p.ID, func(current *projects.Project) error {
+		if caller.ID != current.PrimaryID {
 			return errors.New("worker threads can only read memory")
 		}
-		_, err := p.MemoryEdit(q.Old, q.Text)
+		if current.RequestDone(q.RequestID) {
+			return nil
+		}
+		_, err := current.MemoryEdit(q.Old, q.Text)
+		if err == nil {
+			current.MarkRequest(q.RequestID)
+		}
 		return err
 	})
 	if err != nil {
