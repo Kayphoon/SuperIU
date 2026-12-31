@@ -185,9 +185,10 @@ type RPCBridge struct {
 	label      string
 	serverName string
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+	pollWake chan struct{}
 
 	sigMu   sync.Mutex
 	lastSig string
@@ -227,6 +228,7 @@ func NewRPCBridge(addr string) (*RPCBridge, error) {
 		ctx:             ctx,
 		cancel:          cancel,
 		lastMsgSig:      map[string]string{},
+		pollWake:        make(chan struct{}, 1),
 		rightPanelWidth: 380,
 		rightPanelOpen:  true,
 	}
@@ -278,20 +280,41 @@ func (b *RPCBridge) call(ctx context.Context, q rpc.Request) (rpc.Response, erro
 	return resp, nil
 }
 
+const (
+	// pollIntervalWorking is used while any thread is working so streaming
+	// transcript updates reach the WebUI about once a second.
+	pollIntervalWorking = 1 * time.Second
+	// pollIntervalIdle is the fallback cadence when everything is idle.
+	pollIntervalIdle = 4 * time.Second
+	// streamingRecencyWindow marks a trailing assistant message as streaming
+	// only while it is fresh enough to still be receiving text.
+	streamingRecencyWindow = 15 * time.Second
+)
+
 func (b *RPCBridge) pollLoop() {
 	defer b.wg.Done()
-	ticker := time.NewTicker(2500 * time.Millisecond)
-	defer ticker.Stop()
+	timer := time.NewTimer(pollIntervalIdle)
+	defer timer.Stop()
 	for {
 		select {
 		case <-b.ctx.Done():
 			return
-		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(b.ctx, 10*time.Second)
-			resp, err := b.call(ctx, rpc.Request{Op: "snapshot"})
-			cancel()
-			if err != nil {
-				continue
+		case <-timer.C:
+		case <-b.pollWake:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		}
+		next := pollIntervalIdle
+		ctx, cancel := context.WithTimeout(b.ctx, 10*time.Second)
+		resp, err := b.call(ctx, rpc.Request{Op: "snapshot"})
+		cancel()
+		if err == nil {
+			if snapshotWorking(resp) {
+				next = pollIntervalWorking
 			}
 			sig := snapshotSignature(resp)
 			b.sigMu.Lock()
@@ -304,7 +327,31 @@ func (b *RPCBridge) pollLoop() {
 			}
 			b.pollMessages(b.ctx, resp)
 		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(next)
 	}
+}
+
+func (b *RPCBridge) wakePoll() {
+	select {
+	case b.pollWake <- struct{}{}:
+	default:
+	}
+}
+
+// snapshotWorking reports whether any live thread is currently generating.
+func snapshotWorking(resp rpc.Response) bool {
+	for _, live := range resp.Live {
+		if mapLiveStatus(live.State) == "working" {
+			return true
+		}
+	}
+	return false
 }
 
 type messageConv struct {
@@ -312,6 +359,7 @@ type messageConv struct {
 	eventThreadID string
 	rpcThreadID   string
 	model         string
+	working       bool
 }
 
 // collectMessageConvs chooses conversations to poll for transcript changes.
@@ -333,7 +381,7 @@ func collectMessageConvs(resp rpc.Response) []messageConv {
 	pollAllActive := totalThreads <= 30
 	seen := map[string]bool{}
 	out := make([]messageConv, 0, 8)
-	add := func(projectID, eventThreadID, rpcThreadID, model string) {
+	add := func(projectID, eventThreadID, rpcThreadID, model string, working bool) {
 		if rpcThreadID == "" || len(out) >= 30 {
 			return
 		}
@@ -344,7 +392,7 @@ func collectMessageConvs(resp rpc.Response) []messageConv {
 		seen[key] = true
 		out = append(out, messageConv{
 			projectID: projectID, eventThreadID: eventThreadID,
-			rpcThreadID: rpcThreadID, model: model,
+			rpcThreadID: rpcThreadID, model: model, working: working,
 		})
 	}
 	activeID := resp.State.Active
@@ -356,7 +404,7 @@ func collectMessageConvs(resp rpc.Response) []messageConv {
 			if t, ok := p.Thread(mainID); ok {
 				model = t.Model
 			}
-			add(p.ID, "", mainID, model)
+			add(p.ID, "", mainID, model, mapLiveStatus(resp.Live[mainID].State) == "working")
 		}
 		consider := func(t *projects.Thread) {
 			live := resp.Live[t.ID]
@@ -370,7 +418,7 @@ func collectMessageConvs(resp rpc.Response) []messageConv {
 					return
 				}
 			}
-			add(p.ID, normalizeEventThreadID(p, t.ID), t.ID, t.Model)
+			add(p.ID, normalizeEventThreadID(p, t.ID), t.ID, t.Model, status == "working")
 		}
 		for j := range p.ProjectThreads {
 			consider(&p.ProjectThreads[j])
@@ -397,10 +445,12 @@ func (b *RPCBridge) pollMessages(parent context.Context, resp rpc.Response) {
 		if err != nil {
 			continue
 		}
+		applyStreamingFlags(msgs, conv.working, time.Now())
 		if b.messagesChanged(conv.projectID, conv.eventThreadID, msgs) {
 			b.hub.Publish(PushEvent{
 				Type: "messages", ProjectID: conv.projectID,
 				ThreadID: conv.eventThreadID, Messages: msgs,
+				Streaming: conv.working || hasStreamingMessage(msgs),
 			})
 		}
 	}
@@ -435,7 +485,13 @@ func messageSignature(msgs []ChatMessage) string {
 			textLen += len([]rune(part.Tool.Summary)) + len([]rune(part.Tool.Result))
 		}
 	}
-	return fmt.Sprintf("%d|%s|%d", len(msgs), last.ID, textLen)
+	streaming := 0
+	for i := range msgs {
+		if msgs[i].Streaming {
+			streaming++
+		}
+	}
+	return fmt.Sprintf("%d|%s|%d|%d", len(msgs), last.ID, textLen, streaming)
 }
 
 func (b *RPCBridge) messagesChanged(projectID, eventThreadID string, msgs []ChatMessage) bool {
@@ -467,6 +523,43 @@ func (b *RPCBridge) fetchMessages(ctx context.Context, projectID, rpcThreadID, m
 		msgs = []ChatMessage{}
 	}
 	return msgs, nil
+}
+
+func hasStreamingMessage(msgs []ChatMessage) bool {
+	for i := range msgs {
+		if msgs[i].Streaming {
+			return true
+		}
+	}
+	return false
+}
+
+// applyStreamingFlags marks a fresh trailing assistant message as streaming
+// while its conversation is working, and clears streaming flags once the
+// conversation stops working. This is used both for getMessages snapshots and
+// for incremental poll pushes so the frontend always converges on a final
+// non-streaming message after stop/complete.
+func applyStreamingFlags(msgs []ChatMessage, working bool, now time.Time) {
+	if len(msgs) == 0 {
+		return
+	}
+	if !working {
+		for i := range msgs {
+			msgs[i].Streaming = false
+		}
+		return
+	}
+	last := len(msgs) - 1
+	if msgs[last].Role != "assistant" {
+		return
+	}
+	recent := true
+	if t, err := time.Parse(time.RFC3339, msgs[last].CreatedAt); err == nil {
+		recent = now.Sub(t) < streamingRecencyWindow
+	}
+	if recent {
+		msgs[last].Streaming = true
+	}
 }
 
 func snapshotSignature(resp rpc.Response) string {
@@ -866,10 +959,12 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 		return GetMessagesResult{Messages: []ChatMessage{}, HasMore: false, Title: title}, nil
 	}
 
+	working := mapLiveStatus(snap.Live[threadID].State) == "working"
 	// Prefer the local TUI session record when it can be located on this
 	// machine: it carries structured thinking/tool/result data. Remote
 	// superiud deployments fall back to the RPC messages stream below.
 	if msgs, ok := b.transcriptMessages(snap, p, thread); ok {
+		applyStreamingFlags(msgs, working, time.Now())
 		msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
 		return GetMessagesResult{Messages: msgs, HasMore: trimmed, Title: title}, nil
 	}
@@ -880,6 +975,7 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 	}
 	msgs := convertMessages(msgResp.Messages, model)
 	msgs = b.insertBatchCard(msgs, snap, p, thread)
+	applyStreamingFlags(msgs, working, time.Now())
 	msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
 	// superiud's messages RPC only accepts an opaque After cursor (Response.Next)
 	// for incremental reads; Before is applied client-side as a message ID or
@@ -1321,7 +1417,9 @@ func (b *RPCBridge) SendMessage(ctx context.Context, params SendMessageParams) (
 	b.hub.Publish(PushEvent{Type: "threads"})
 	b.hub.Publish(PushEvent{
 		Type: "messages", ProjectID: p.ID, ThreadID: eventThreadID, Messages: msgs,
+		Streaming: hasStreamingMessage(msgs),
 	})
+	b.wakePoll()
 	return SendMessageResult{Ok: true}, nil
 }
 
@@ -1344,7 +1442,23 @@ func (b *RPCBridge) Interrupt(ctx context.Context, params InterruptParams) (OKRe
 	if _, err := b.call(ctx, rpc.Request{Op: "stop", Project: p.ID, Thread: threadID}); err != nil {
 		return OKResult{}, err
 	}
+	eventThreadID := normalizeEventThreadID(p, threadID)
+	model := ""
+	if t, ok := p.Thread(threadID); ok {
+		model = t.Model
+	}
+	mctx, mcancel := context.WithTimeout(ctx, 5*time.Second)
+	msgs, merr := b.fetchMessages(mctx, p.ID, threadID, model)
+	mcancel()
+	if merr == nil {
+		applyStreamingFlags(msgs, false, time.Now())
+		b.setMessageSig(p.ID, eventThreadID, msgs)
+		b.hub.Publish(PushEvent{
+			Type: "messages", ProjectID: p.ID, ThreadID: eventThreadID, Messages: msgs,
+		})
+	}
 	b.hub.Publish(PushEvent{Type: "threads"})
+	b.wakePoll()
 	return OKResult{Ok: true}, nil
 }
 
