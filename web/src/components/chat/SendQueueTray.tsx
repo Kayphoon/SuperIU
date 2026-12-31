@@ -9,6 +9,7 @@ export interface SendQueueTrayProps {
   busyId: string | null;
   busyAction: 'edit' | 'discard' | 'resend' | 'resume' | 'verify' | null;
   error: string | null;
+  notice?: string | null;
   onEdit: (id: string, text: string) => Promise<boolean>;
   onDiscard: (id: string) => Promise<boolean>;
   onResend: (id: string) => Promise<boolean>;
@@ -22,6 +23,7 @@ export function SendQueueTray({
   busyId,
   busyAction,
   error,
+  notice,
   onEdit,
   onDiscard,
   onResend,
@@ -30,6 +32,7 @@ export function SendQueueTray({
 }: SendQueueTrayProps) {
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editDraft, setEditDraft] = React.useState('');
+  const [retryConfirmId, setRetryConfirmId] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
 
   React.useEffect(() => {
@@ -42,18 +45,22 @@ export function SendQueueTray({
     return () => window.clearTimeout(t);
   }, [editingId]);
 
-  // If the item disappears (delivered/discarded elsewhere), leave edit mode.
+  // If the item disappears (delivered/discarded elsewhere), leave edit/confirm mode.
   React.useEffect(() => {
     if (editingId && !items.some((it) => it.id === editingId)) {
       setEditingId(null);
       setEditDraft('');
     }
-  }, [items, editingId]);
+    if (retryConfirmId && !items.some((it) => it.id === retryConfirmId)) {
+      setRetryConfirmId(null);
+    }
+  }, [items, editingId, retryConfirmId]);
 
-  if (items.length === 0 && !paused) return null;
+  if (items.length === 0 && !paused && !error && !notice) return null;
 
   const startEdit = (item: DisplayQueueItem) => {
     setEditingId(item.id);
+    setRetryConfirmId(null);
     setEditDraft(item.text);
   };
 
@@ -72,27 +79,38 @@ export function SendQueueTray({
     }
   };
 
+  const requestRetry = (item: DisplayQueueItem) => {
+    if (item.state === 'uncertain' && retryConfirmId !== item.id) {
+      setRetryConfirmId(item.id);
+      return;
+    }
+    setRetryConfirmId(null);
+    void onResend(item.id);
+  };
+
   return (
     <section className="siu-queue-tray" aria-label="待发送消息">
-      <div className="siu-queue-head">
-        <span className="siu-queue-title">
-          待发消息{items.length > 0 ? ` · ${items.length}` : ''}
-        </span>
-        {paused && items.length > 0 && (
-          <span className="siu-queue-pause-note">已停止，待发消息已暂停，不会自动发送</span>
-        )}
-        {paused && items.length > 0 && (
-          <button
-            type="button"
-            className="siu-queue-resume"
-            disabled={busyAction === 'resume'}
-            onClick={() => void onResume()}
-            aria-label="继续发送队列"
-          >
-            {busyAction === 'resume' ? '继续中…' : '继续发送'}
-          </button>
-        )}
-      </div>
+      {(items.length > 0 || paused) && (
+        <div className="siu-queue-head">
+          <span className="siu-queue-title">
+            待发消息{items.length > 0 ? ` · ${items.length}` : ''}
+          </span>
+          {paused && items.length > 0 && (
+            <span className="siu-queue-pause-note">已停止，待发消息已暂停，不会自动发送</span>
+          )}
+          {paused && items.length > 0 && (
+            <button
+              type="button"
+              className="siu-queue-resume"
+              disabled={busyAction === 'resume'}
+              onClick={() => void onResume()}
+              aria-label="继续发送队列"
+            >
+              {busyAction === 'resume' ? '继续中…' : '继续发送'}
+            </button>
+          )}
+        </div>
+      )}
 
       {items.length > 0 && (
         <div className="siu-queue-list" role="list">
@@ -101,6 +119,7 @@ export function SendQueueTray({
             const busy = busyId === item.id;
             const editable = item.state !== 'sending';
             const canRetry = item.state === 'uncertain' || item.state === 'error';
+            const confirmingRetry = retryConfirmId === item.id;
             const status = paused && item.state === 'queued'
               ? '已暂停'
               : queueStateLabel(item.state, item.source);
@@ -165,52 +184,77 @@ export function SendQueueTray({
                             : status}
                       </span>
                     </div>
-                    <div className="siu-queue-actions">
-                      {item.source === 'local' && item.state === 'uncertain' && (
+                    {confirmingRetry ? (
+                      <div className="siu-queue-retry-confirm" role="alert">
+                        <span className="siu-queue-retry-note">
+                          未确认此前是否已送达，重试可能重复；请先核对对话。
+                        </span>
                         <button
                           type="button"
                           className="siu-queue-btn"
-                          disabled={busy}
-                          onClick={() => void onVerify(item.id)}
-                          aria-label={`核实消息状态：${item.text.slice(0, 24)}`}
+                          onClick={() => setRetryConfirmId(null)}
+                          aria-label="取消重试待发消息"
                         >
-                          {busy && busyAction === 'verify' ? '核实中…' : '核实'}
+                          取消
                         </button>
-                      )}
-                      {canRetry && (
                         <button
                           type="button"
                           className="siu-queue-btn is-primary"
                           disabled={busy}
-                          onClick={() => void onResend(item.id)}
-                          aria-label={`重试发送：${item.text.slice(0, 24)}`}
+                          onClick={() => requestRetry(item)}
+                          aria-label={`确认重试发送：${item.text.slice(0, 24)}`}
                         >
-                          {busy && busyAction === 'resend' ? '重试中…' : '重试'}
+                          确认重试
                         </button>
-                      )}
-                      {editable && (
-                        <button
-                          type="button"
-                          className="siu-queue-btn"
-                          disabled={busy}
-                          onClick={() => startEdit(item)}
-                          aria-label={`编辑待发送消息：${item.text.slice(0, 24)}`}
-                        >
-                          编辑
-                        </button>
-                      )}
-                      {editable && (
-                        <button
-                          type="button"
-                          className="siu-queue-btn"
-                          disabled={busy}
-                          onClick={() => void onDiscard(item.id)}
-                          aria-label={`撤回待发送消息：${item.text.slice(0, 24)}`}
-                        >
-                          {busy && busyAction === 'discard' ? '撤回中…' : '撤回'}
-                        </button>
-                      )}
-                    </div>
+                      </div>
+                    ) : (
+                      <div className="siu-queue-actions">
+                        {item.state === 'uncertain' && (
+                          <button
+                            type="button"
+                            className="siu-queue-btn"
+                            disabled={busy}
+                            onClick={() => void onVerify(item.id)}
+                            aria-label={`核实消息状态：${item.text.slice(0, 24)}`}
+                          >
+                            {busy && busyAction === 'verify' ? '核实中…' : '核实'}
+                          </button>
+                        )}
+                        {canRetry && (
+                          <button
+                            type="button"
+                            className="siu-queue-btn is-primary"
+                            disabled={busy}
+                            onClick={() => requestRetry(item)}
+                            aria-label={`重试发送：${item.text.slice(0, 24)}`}
+                          >
+                            {busy && busyAction === 'resend' ? '重试中…' : '重试'}
+                          </button>
+                        )}
+                        {editable && (
+                          <button
+                            type="button"
+                            className="siu-queue-btn"
+                            disabled={busy}
+                            onClick={() => startEdit(item)}
+                            aria-label={`编辑待发送消息：${item.text.slice(0, 24)}`}
+                          >
+                            编辑
+                          </button>
+                        )}
+                        {editable && (
+                          <button
+                            type="button"
+                            className="siu-queue-btn"
+                            disabled={busy}
+                            onClick={() => void onDiscard(item.id)}
+                            aria-label={`撤回待发送消息：${item.text.slice(0, 24)}`}
+                          >
+                            {busy && busyAction === 'discard' ? '撤回中…' : '撤回'}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -219,6 +263,11 @@ export function SendQueueTray({
         </div>
       )}
 
+      {notice && (
+        <div className="siu-queue-notice" role="status">
+          {notice}
+        </div>
+      )}
       {error && (
         <div className="siu-queue-error" role="alert">
           {error}

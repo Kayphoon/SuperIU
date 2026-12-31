@@ -18,6 +18,7 @@ export interface Project {
   leadStatus?: 'idle' | 'working' | 'needs_input' | 'error';
   queue?: QueueItem[];
   queuePaused?: boolean;
+  nativeSteer?: boolean;
 }
 
 export interface QueueItem {
@@ -49,6 +50,7 @@ export interface WorkerThread {
   unread?: boolean;
   queue?: QueueItem[];
   queuePaused?: boolean;
+  nativeSteer?: boolean;
 }
 
 export interface StepItem {
@@ -244,6 +246,7 @@ export interface QueueMessageParams {
   requestId?: string;
   agent?: string;
   model?: string;
+  confirmInterrupt?: boolean;
 }
 
 export interface QueueEditParams {
@@ -265,6 +268,7 @@ export interface QueueOpResult {
   ok: boolean;
   id?: string;
   delivery?: string;
+  at?: number;
   error?: string;
 }
 
@@ -326,6 +330,7 @@ export interface ApiBridge {
   resendQueuedMessage?(params: QueueEditParams): Promise<QueueOpResult>;
   steerMessage?(params: QueueMessageParams): Promise<QueueOpResult>;
   resumeQueue?(params: QueueItemParams): Promise<QueueOpResult>;
+  verifyQueuedMessage?(params: QueueItemParams): Promise<QueueOpResult>;
   interrupt(params: { threadId?: string; projectId: string }): Promise<{ ok: boolean }>;
   answerInbox(params: { inboxId: string; optionIndex?: number; text?: string }): Promise<{ ok: boolean }>;
   createTask(params: { projectId: string; title: string; description?: string }): Promise<FeatureTask>;

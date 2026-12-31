@@ -795,11 +795,13 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 			proj.LeadStatus = mapLeadStatus(resp.Live[lt.ID].State)
 			proj.Queue = queueItemsFromLive(resp.Live[lt.ID].Queue)
 			proj.QueuePaused = resp.Live[lt.ID].QueuePaused
+			proj.NativeSteer = harness.NativeSteer(lt.Agent)
 		} else {
 			proj.LeadStatus = "idle"
 			if pref, ok := b.leadPref(p.ID); ok {
 				proj.LeadAgent = mapAgent(pref.LeadAgent)
 				proj.LeadModel = pref.LeadModel
+				proj.NativeSteer = harness.NativeSteer(strings.ToLower(pref.LeadAgent))
 			}
 		}
 		out.Projects = append(out.Projects, proj)
@@ -969,6 +971,7 @@ func (b *RPCBridge) threadFrom(p *projects.Project, t *projects.Thread, taskID, 
 		Unread:      live.State == "done" && t.Seen == 0,
 		Queue:       queueItemsFromLive(live.Queue),
 		QueuePaused: live.QueuePaused,
+		NativeSteer: harness.NativeSteer(t.Agent),
 		// contextPercent/costUsd are not exposed by superiud's live view.
 	}
 }

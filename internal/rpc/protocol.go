@@ -26,8 +26,11 @@ type Request struct {
 	Cursor string `json:",omitempty"`
 	// After asks messages for what follows the Next of an earlier answer.
 	After string `json:",omitempty"`
-	// Item names one queued message for resend and discard.
+	// Item names one queued message for queue operations and status.
 	Item string `json:",omitempty"`
+	// ConfirmInterrupt is set only after the user explicitly chooses to
+	// interrupt the current turn for an engine without lossless steering.
+	ConfirmInterrupt bool `json:",omitempty"`
 	// ID names one memory note for the WebUI editMemory operation.
 	ID string `json:",omitempty"`
 	// Session and Event come from a CLI hook on the same machine.
@@ -75,7 +78,7 @@ type Request struct {
 // Reads tells which operations change nothing and can be repeated freely.
 func (q Request) Reads() bool {
 	switch q.Op {
-	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "listProjectFiles", "searchMessages", "mcpInfo", "mcpRead":
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "listProjectFiles", "searchMessages", "mcpInfo", "mcpRead", "queueStatus":
 		return true
 	}
 	return false
@@ -135,9 +138,12 @@ type Response struct {
 	// Kind and Data describe an output. Data is set for a picture.
 	Kind string `json:",omitempty"`
 	Data []byte `json:",omitempty"`
-	// Delivery of a send: sent, queued in the CLI, waiting on disk because the
-	// CLI is not ready, or uncertain.
+	// Delivery of a send/queue item: sent, waiting, queued, sending,
+	// uncertain, delivered, discarded, edited, resumed, or unknown.
 	Delivery string `json:",omitempty"`
+	// Receipt is the durable terminal outcome when Delivery is delivered or
+	// discarded.
+	Receipt *projects.QueueReceipt `json:",omitempty"`
 
 	// MCP memory fields.
 	CanWrite    bool     `json:",omitempty"`

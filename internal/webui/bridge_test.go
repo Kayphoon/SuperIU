@@ -490,6 +490,8 @@ func TestBridgeScriptAndIndexInjection(t *testing.T) {
 		"getProjectDiff", "sendMessage", "interrupt", "answerInbox", "createTask",
 		"updateTaskStatus", "remember", "editMemory", "setPinnedFile", "addContextFile",
 		"removeContextFile", "createProject", "setLead", "setRightPanel", "onEvent",
+		"enqueueMessage", "editQueuedMessage", "discardQueuedMessage", "resendQueuedMessage",
+		"steerMessage", "resumeQueue", "verifyQueuedMessage",
 	} {
 		if !strings.Contains(script, method) {
 			t.Fatalf("bridge.js missing method %s", method)

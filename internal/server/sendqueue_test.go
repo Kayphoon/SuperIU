@@ -68,11 +68,14 @@ func TestSendQueueEnqueueEditDiscardDedupAndOrder(t *testing.T) {
 		t.Fatalf("working thread typed while queueing: %q", got)
 	}
 
-	// Unknown result across a restart is not blindly retried.
+	// A retry after a restart reuses the durable item ID without duplicating.
 	again := New(s.store, f.runner())
 	out := again.once(rpc.Request{Op: "enqueue", Project: p, Thread: id, Item: "m1", Text: "one", RequestID: "r1", Retry: true, Cursor: "old:1"})
-	if out.Error != "result unknown" {
+	if out.Error != "" || out.ID != "m1" || out.Delivery != "waiting" {
 		t.Fatalf("restart retry = %+v", out)
+	}
+	if live := again.snapshot().Live[id]; len(live.Queue) != 2 {
+		t.Fatalf("restart retry duplicated queue item: %+v", live.Queue)
 	}
 
 	// Delivering in order removes each item only after Send succeeds.
@@ -121,7 +124,7 @@ func TestSendQueueStopPausesAndResumeContinues(t *testing.T) {
 	}
 }
 
-func TestSendQueueSteerInterruptsSameThreadAndRefusesChoice(t *testing.T) {
+func TestSendQueueSteerNativeAndRefusesChoice(t *testing.T) {
 	s, f, p, id := workingMain(t)
 	if out := s.call(rpc.Request{Op: "enqueue", Project: p, Thread: id, Item: "old", Text: "later", RequestID: "rold"}); out.Error != "" {
 		t.Fatal(out)
@@ -131,19 +134,19 @@ func TestSendQueueSteerInterruptsSameThreadAndRefusesChoice(t *testing.T) {
 		t.Fatalf("steer = %+v", out)
 	}
 	f.Lock()
-	interrupted := false
 	for _, k := range f.keys {
 		if k == "interrupt pane-pi" {
-			interrupted = true
+			f.Unlock()
+			t.Fatalf("native steer interrupted current turn: %+v", f.keys)
 		}
 	}
 	f.Unlock()
-	if !interrupted {
-		t.Fatalf("steer did not interrupt current turn: %+v", f.keys)
-	}
 	live := s.snapshot().Live[id]
-	if len(live.Queue) != 2 || live.Queue[0].ID != "urgent" || live.Queue[1].ID != "old" || live.QueuePaused {
+	if len(live.Queue) != 1 || live.Queue[0].ID != "old" || live.QueuePaused {
 		t.Fatalf("steer queue = %+v paused=%v", live.Queue, live.QueuePaused)
+	}
+	if got := f.history(); got != "pane-pi:first,pane-pi:interject" {
+		t.Fatalf("native steer did not reach current turn: %q", got)
 	}
 	f.set("pane-pi", harness.Observation{Program: "idle", ProgramAt: 5}, ">")
 	for range 4 {

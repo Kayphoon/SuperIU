@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   ModelOption,
   QueueItem,
+  QueueOpResult,
   WorkerThread,
 } from '../../api/types';
 import { AgentIcon } from './AgentIcon';
@@ -97,6 +98,7 @@ export function ChatView({
     action: 'edit' | 'discard' | 'resend' | 'resume' | 'verify' | null;
   }>({ id: null, action: null });
   const [queueError, setQueueError] = React.useState<string | null>(null);
+  const [queueNotice, setQueueNotice] = React.useState<string | null>(null);
 
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const composerRef = React.useRef<ComposerHandle | null>(null);
@@ -346,6 +348,21 @@ export function ChatView({
 
   const working = sending || streaming || !!threadWorking;
 
+  // Steering capability comes from the backend; fall back conservatively for
+  // older payloads. Non-lossless engines require an explicit interrupt choice.
+  const targetNativeSteer = React.useMemo(() => {
+    if (currentThreadId) {
+      if (currentWorker && typeof currentWorker.nativeSteer === 'boolean') {
+        return currentWorker.nativeSteer;
+      }
+      const fromBoot = (bootstrap?.threads ?? []).find((t) => t.id === currentThreadId);
+      if (fromBoot && typeof fromBoot.nativeSteer === 'boolean') return fromBoot.nativeSteer;
+    } else if (project && typeof project.nativeSteer === 'boolean') {
+      return project.nativeSteer;
+    }
+    return currentAgent === 'pi' || currentAgent === 'claude' || currentAgent === 'codex';
+  }, [bootstrap, currentThreadId, currentWorker, project, currentAgent]);
+
   const contextPercent = React.useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const p = messages[i].contextPercent;
@@ -437,7 +454,11 @@ export function ChatView({
   );
 
   const handleSend = React.useCallback(
-    async (text: string, mode: 'queue' | 'steer' = 'queue'): Promise<boolean> => {
+    async (
+      text: string,
+      mode: 'queue' | 'steer' = 'queue',
+      confirmInterrupt = false,
+    ): Promise<boolean> => {
       if (!bridge) {
         setScopedError('messages', '未连接后端，无法发送');
         return false;
@@ -445,6 +466,7 @@ export function ChatView({
       const trimmed = text.trim();
       if (!trimmed) return false;
       setQueueError(null);
+      setQueueNotice(null);
       errorSourceRef.current = null;
       setError(null);
 
@@ -484,6 +506,41 @@ export function ChatView({
         },
       ]);
 
+      const settleTerminal = async (delivery: string) => {
+        applyLocalQueue((prev) => prev.filter((it) => it.id !== itemId));
+        await loadBootstrap(true);
+        if (delivery === 'delivered') {
+          setQueueNotice('消息已确认送达，无需重试');
+          void loadMessages({ silent: true });
+        } else if (delivery === 'discarded') {
+          setQueueNotice('消息已撤回，不会重发');
+        }
+        return true;
+      };
+
+      const markQueued = async (serverId: string, state: 'queued' | 'uncertain') => {
+        const minVersion = bootstrapVersionRef.current + 1;
+        applyLocalQueue((prev) =>
+          prev.map((it) =>
+            it.id === itemId
+              ? {
+                  ...it,
+                  id: serverId,
+                  state,
+                  confirmed: true,
+                  minBootstrapVersion: minVersion,
+                  error: state === 'uncertain' ? '状态未知，请核实' : undefined,
+                }
+              : it,
+          ),
+        );
+        await loadBootstrap(true);
+        if (state === 'uncertain') {
+          setQueueError('发送状态未知，内容已保留在待发列表，请核实后再决定是否重试');
+        }
+        return true;
+      };
+
       try {
         const call = mode === 'steer' ? bridge.steerMessage! : bridge.enqueueMessage!;
         const res = await call.call(bridge, {
@@ -494,80 +551,75 @@ export function ChatView({
           requestId,
           agent,
           model,
+          ...(mode === 'steer' ? { confirmInterrupt } : {}),
         });
         if (!res || res.ok === false) {
           throw new Error(res?.error || '发送失败，请重试');
         }
         const serverId = res.id || itemId;
-        if (res.delivery === 'sent') {
-          applyLocalQueue((prev) => prev.filter((it) => it.id !== itemId));
-          await loadBootstrap(true);
-          void loadMessages({ silent: true });
-          return true;
+        const delivery = res.delivery || '';
+        if (delivery === 'sent' || delivery === 'delivered' || delivery === 'discarded') {
+          if (delivery === 'sent') {
+            applyLocalQueue((prev) => prev.filter((it) => it.id !== itemId));
+            await loadBootstrap(true);
+            void loadMessages({ silent: true });
+            return true;
+          }
+          return settleTerminal(delivery);
         }
-        const minVersion = bootstrapVersionRef.current + 1;
+        if (delivery === 'uncertain') {
+          return markQueued(serverId, 'uncertain');
+        }
+        return markQueued(serverId, 'queued');
+      } catch (e) {
+        // Unknown delivery: verify the logical item ID against durable queue
+        // and receipts. Never infer "not delivered" just from absence in Queue.
+        if (!isUnknownDeliveryError(e)) {
+          applyLocalQueue((prev) => prev.filter((it) => it.id !== itemId));
+          const msg = errorText(e, '发送失败，请重试');
+          setQueueError(msg);
+          setScopedError('messages', msg);
+          return false;
+        }
+        let outcome: QueueOpResult | null = null;
+        if (bridge.verifyQueuedMessage) {
+          try {
+            outcome = await bridge.verifyQueuedMessage({
+              projectId: target.projectId,
+              threadId: target.threadId,
+              itemId,
+            });
+          } catch (ve) {
+            if (!errorText(ve, '').includes('不支持')) outcome = null;
+          }
+        }
+        if (outcome && outcome.delivery && outcome.delivery !== 'unknown') {
+          const delivery = outcome.delivery;
+          if (delivery === 'delivered' || delivery === 'discarded') {
+            return settleTerminal(delivery);
+          }
+          if (delivery === 'uncertain') return markQueued(outcome.id || itemId, 'uncertain');
+          return markQueued(outcome.id || itemId, 'queued');
+        }
+        // Older daemon fallback: check the queue snapshot once.
+        try {
+          const data = await bridge.getBootstrap();
+          const server = queueForTarget(data, target);
+          if (server.items.some((it) => it.id === itemId)) {
+            return markQueued(itemId, 'queued');
+          }
+        } catch {
+          /* keep content as uncertain below */
+        }
         applyLocalQueue((prev) =>
           prev.map((it) =>
             it.id === itemId
-              ? {
-                  ...it,
-                  id: serverId,
-                  state: 'queued',
-                  confirmed: true,
-                  minBootstrapVersion: minVersion,
-                  error: undefined,
-                }
+              ? { ...it, state: 'uncertain', error: '状态未知，请核实' }
               : it,
           ),
         );
-        void loadBootstrap(true);
+        setQueueError('发送状态未知，无法确认是否已送达；内容已保留，请核实后再决定是否重试');
         return true;
-      } catch (e) {
-        // Unknown delivery: verify against a durable snapshot before deciding.
-        let verifiedQueued = false;
-        if (isUnknownDeliveryError(e)) {
-          try {
-            const data = await bridge.getBootstrap();
-            const server = queueForTarget(data, target);
-            if (server.items.some((it) => it.id === itemId)) verifiedQueued = true;
-          } catch {
-            /* verification failed: keep content as uncertain */
-          }
-        }
-        if (verifiedQueued) {
-          const minVersion = bootstrapVersionRef.current + 1;
-          applyLocalQueue((prev) =>
-            prev.map((it) =>
-              it.id === itemId
-                ? {
-                    ...it,
-                    state: 'queued',
-                    confirmed: true,
-                    minBootstrapVersion: minVersion,
-                    error: undefined,
-                  }
-                : it,
-            ),
-          );
-          void loadBootstrap(true);
-          return true;
-        }
-        if (isUnknownDeliveryError(e)) {
-          applyLocalQueue((prev) =>
-            prev.map((it) =>
-              it.id === itemId
-                ? { ...it, state: 'uncertain', error: '状态未知，请核实后重试' }
-                : it,
-            ),
-          );
-          setQueueError('发送状态未知，内容已保留在待发列表，请核实后再重试');
-          return true;
-        }
-        applyLocalQueue((prev) => prev.filter((it) => it.id !== itemId));
-        const msg = errorText(e, '发送失败，请重试');
-        setQueueError(msg);
-        setScopedError('messages', msg);
-        return false;
       }
     },
     [
@@ -579,6 +631,7 @@ export function ChatView({
       selectedModel,
       applyLocalQueue,
       loadBootstrap,
+      loadMessages,
       legacySend,
       setScopedError,
     ],
@@ -591,6 +644,7 @@ export function ChatView({
       queueInFlightRef.current.add(guard);
       setQueueBusy({ id, action });
       setQueueError(null);
+      setQueueNotice(null);
       return true;
     },
     [],
@@ -600,6 +654,23 @@ export function ChatView({
     queueInFlightRef.current.clear();
     setQueueBusy({ id: null, action: null });
   }, []);
+
+  const verifyTargetItem = React.useCallback(
+    async (target: { projectId: string; threadId?: string }, id: string): Promise<QueueOpResult | null> => {
+      if (!bridge?.verifyQueuedMessage) return null;
+      try {
+        return await bridge.verifyQueuedMessage({
+          projectId: target.projectId,
+          threadId: target.threadId,
+          itemId: id,
+        });
+      } catch (e) {
+        if (errorText(e, '').includes('不支持')) return null;
+        throw e;
+      }
+    },
+    [bridge],
+  );
 
   const handleQueueEdit = React.useCallback(
     async (id: string, text: string): Promise<boolean> => {
@@ -658,7 +729,6 @@ export function ChatView({
         const key = queueTargetKey(projectId, currentThreadId);
         const serverItem = serverQueueRef.current.find((it) => it.id === id);
         if (!serverItem) {
-          // Local-only pending item: withdraw it explicitly.
           applyLocalQueue((prev) =>
             prev.filter((it) => !(it.id === id && it.targetKey === key)),
           );
@@ -675,6 +745,13 @@ export function ChatView({
           requestId: createQueueRequestId(),
         });
         if (!res || res.ok === false) throw new Error(res?.error || '撤回失败，请重试');
+        if (res.delivery === 'delivered') {
+          applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
+          setQueueNotice('消息已送达，无法撤回');
+          await loadBootstrap(true);
+          void loadMessages({ silent: true });
+          return true;
+        }
         applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
         await loadBootstrap(true);
         return true;
@@ -686,7 +763,7 @@ export function ChatView({
         endQueueOp();
       }
     },
-    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap],
+    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap, loadMessages],
   );
 
   const handleQueueResend = React.useCallback(
@@ -711,6 +788,15 @@ export function ChatView({
             requestId: createQueueRequestId(),
           });
           if (!res || res.ok === false) throw new Error(res?.error || '重试失败，请重试');
+          if (res.delivery === 'delivered' || res.delivery === 'discarded') {
+            applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
+            setQueueNotice(
+              res.delivery === 'delivered' ? '消息已确认送达，无需重试' : '消息已撤回，不会重发',
+            );
+            await loadBootstrap(true);
+            if (res.delivery === 'delivered') void loadMessages({ silent: true });
+            return true;
+          }
           await loadBootstrap(true);
           return true;
         }
@@ -718,6 +804,32 @@ export function ChatView({
           setQueueError('待发消息已不存在');
           void loadBootstrap(true);
           return false;
+        }
+        // Local-only item: verify the same durable ID first. If the daemon
+        // proves a terminal/pending outcome, never submit a second request.
+        const verified = await verifyTargetItem(target, id);
+        if (verified && verified.delivery && verified.delivery !== 'unknown') {
+          if (verified.delivery === 'delivered' || verified.delivery === 'discarded') {
+            applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
+            setQueueNotice(
+              verified.delivery === 'delivered'
+                ? '消息已确认送达，无需重试'
+                : '消息已撤回，不会重发',
+            );
+            await loadBootstrap(true);
+            if (verified.delivery === 'delivered') void loadMessages({ silent: true });
+            return true;
+          }
+          // The backend has a durable record for this ID, so the server copy
+          // now owns it; drop the local-only placeholder before refreshing.
+          applyLocalQueue((prev) =>
+            prev.filter((it) => !(it.id === id && it.targetKey === key)),
+          );
+          await loadBootstrap(true);
+          if (verified.delivery === 'uncertain') {
+            setQueueError('状态未知：仍未确认是否已送达；请核对对话后再决定是否重试');
+          }
+          return true;
         }
         if (!bridge?.enqueueMessage) {
           setQueueError('当前后端不支持重试发送，内容已保留');
@@ -733,21 +845,33 @@ export function ChatView({
           model: localItem.model,
         });
         if (!res || res.ok === false) throw new Error(res?.error || '重试失败，请重试');
+        if (res.delivery === 'delivered' || res.delivery === 'discarded') {
+          applyLocalQueue((prev) => prev.filter((it) => it.id !== id));
+          setQueueNotice(
+            res.delivery === 'delivered' ? '消息已确认送达，无需重试' : '消息已撤回，不会重发',
+          );
+          await loadBootstrap(true);
+          if (res.delivery === 'delivered') void loadMessages({ silent: true });
+          return true;
+        }
         const minVersion = bootstrapVersionRef.current + 1;
         applyLocalQueue((prev) =>
           prev.map((it) =>
             it.id === id
               ? {
                   ...it,
-                  state: 'queued',
+                  state: res.delivery === 'uncertain' ? 'uncertain' : 'queued',
                   confirmed: true,
                   minBootstrapVersion: minVersion,
-                  error: undefined,
+                  error: res.delivery === 'uncertain' ? '状态未知，请核实' : undefined,
                 }
               : it,
           ),
         );
         await loadBootstrap(true);
+        if (res.delivery === 'uncertain') {
+          setQueueError('发送状态未知，内容已保留在待发列表，请核实后再决定是否重试');
+        }
         return true;
       } catch (e) {
         setQueueError(errorText(e, '重试失败，请重试'));
@@ -757,26 +881,70 @@ export function ChatView({
         endQueueOp();
       }
     },
-    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap],
+    [bridge, projectId, currentThreadId, applyLocalQueue, beginQueueOp, endQueueOp, loadBootstrap, loadMessages, verifyTargetItem],
   );
 
   const handleQueueVerify = React.useCallback(
     async (id: string): Promise<boolean> => {
       if (!beginQueueOp(id, 'verify')) return false;
       try {
+        const target = { projectId, threadId: currentThreadId };
+        const key = queueTargetKey(projectId, currentThreadId);
+        let outcome: QueueOpResult | null = null;
+        try {
+          outcome = await verifyTargetItem(target, id);
+        } catch (e) {
+          setQueueError(errorText(e, '核实失败，请重试'));
+          return false;
+        }
+        if (outcome) {
+          const delivery = outcome.delivery || '';
+          if (delivery === 'delivered' || delivery === 'discarded') {
+            applyLocalQueue((prev) =>
+              prev.filter((it) => !(it.id === id && it.targetKey === key)),
+            );
+            setQueueNotice(
+              delivery === 'delivered' ? '已确认送达，无需重试' : '消息已撤回，不会重发',
+            );
+            await loadBootstrap(true);
+            if (delivery === 'delivered') void loadMessages({ silent: true });
+            return true;
+          }
+          if (delivery === 'unknown' || !delivery) {
+            setQueueError('记录中未找到这条消息，无法确认是否已送达；请核对对话后再决定是否重试');
+            return false;
+          }
+          // Verified record exists on the server side: remove the local-only
+          // placeholder and let the authoritative snapshot render it.
+          applyLocalQueue((prev) =>
+            prev.filter((it) => !(it.id === id && it.targetKey === key)),
+          );
+          await loadBootstrap(true);
+          if (delivery === 'uncertain') {
+            setQueueError('状态未知：仍未确认是否已送达；请核对对话后再决定是否重试');
+          } else {
+            setQueueError(null);
+          }
+          return true;
+        }
+        // Older daemon fallback: only the queue snapshot is available. Absence
+        // cannot prove non-delivery, so keep the item uncertain and warn.
         const data = await loadBootstrap(true);
-        const server = queueForTarget(data, { projectId, threadId: currentThreadId });
+        const server = queueForTarget(data, target);
         if (server.items.some((it) => it.id === id)) {
+          applyLocalQueue((prev) =>
+            prev.filter((it) => !(it.id === id && it.targetKey === key)),
+          );
           setQueueError(null);
           return true;
         }
-        setQueueError('待发队列中未找到这条消息，可能已送达；请核对对话后再决定是否重试');
+        setQueueError('无法查询送达记录，队列中也没有该消息；请核对对话后再决定是否重试');
         return false;
       } finally {
         endQueueOp();
       }
     },
-    [beginQueueOp, endQueueOp, loadBootstrap, projectId, currentThreadId],
+    [beginQueueOp, endQueueOp, loadBootstrap, loadMessages, projectId, currentThreadId, applyLocalQueue, verifyTargetItem],
   );
 
   const handleResumeQueue = React.useCallback(async (): Promise<boolean> => {
@@ -1015,6 +1183,7 @@ export function ChatView({
             busyId={queueBusy.id}
             busyAction={queueBusy.action}
             error={queueError}
+            notice={queueNotice}
             onEdit={handleQueueEdit}
             onDiscard={handleQueueDiscard}
             onResend={handleQueueResend}
@@ -1033,9 +1202,10 @@ export function ChatView({
             composerAgent={composerAgent}
             onComposerAgentChange={handleComposerAgentChange}
             working={working}
+            steerRequiresConfirm={!targetNativeSteer}
             contextPercent={contextPercent}
             disabled={!bridge}
-            onSend={(text, mode) => handleSend(text, mode)}
+            onSend={(text, mode, confirmInterrupt) => handleSend(text, mode, confirmInterrupt)}
             onStop={() => void handleStop()}
           />
         </div>

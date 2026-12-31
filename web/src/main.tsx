@@ -76,6 +76,7 @@ function makeFallbackBridge(): ApiBridge {
     resendQueuedMessage: (params) => call('resendQueuedMessage', params),
     steerMessage: (params) => call('steerMessage', params),
     resumeQueue: (params) => call('resumeQueue', params),
+    verifyQueuedMessage: (params) => call('verifyQueuedMessage', params),
     interrupt: (params) => call('interrupt', params),
     answerInbox: (params) => call('answerInbox', params),
     createTask: (params) => call('createTask', params),

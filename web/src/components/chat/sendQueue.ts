@@ -136,7 +136,14 @@ export function reconcileLocalQueue(
       continue;
     }
     if (serverIds.has(it.id)) {
-      changed = true;
+      if (it.confirmed) {
+        changed = true;
+        continue;
+      }
+      // Still in-flight in this tab: keep the local copy hidden behind the
+      // server item. If the response is lost after the server dequeues it, the
+      // local content and unknown state must still be available for verify.
+      next.push(it);
       continue;
     }
     if (

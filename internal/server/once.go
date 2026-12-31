@@ -66,7 +66,8 @@ func safeRetry(q rpc.Request) bool {
 	}
 	switch q.Op {
 	case "start", "addFeature", "remember", "editMemory", "mcpAdd", "mcpEdit",
-		"updateContext", "addFile", "pinFile", "removeFile", "writeFile":
+		"updateContext", "addFile", "pinFile", "removeFile", "writeFile",
+		"enqueue", "steer", "editQueued", "discard", "resend", "resumeQueue":
 		return true
 	}
 	return false

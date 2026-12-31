@@ -2899,3 +2899,90 @@
     padding-left: 24px;
   }
 }
+
+/* R1: explicit interrupt-steer confirmation + queue notices */
+.siu-steer-confirm {
+  margin: 2px 0 8px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--siu-surface-card, var(--card));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.siu-steer-confirm-text {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--foreground);
+}
+
+.siu-steer-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.siu-steer-confirm-cancel,
+.siu-steer-confirm-ok {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+
+.siu-steer-confirm-cancel:hover,
+.siu-steer-confirm-ok:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover, var(--accent));
+  color: var(--foreground);
+}
+
+.siu-steer-confirm-ok {
+  color: var(--siu-focus-outline, #c26d3d);
+}
+
+.siu-steer-confirm-ok:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.siu-queue-notice {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--siu-focus-outline, #c26d3d);
+}
+
+.siu-queue-retry-confirm {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.siu-queue-retry-note {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--siu-warning, #b8862f);
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .siu-queue-retry-note {
+    flex-basis: 100%;
+    text-align: left;
+  }
+}

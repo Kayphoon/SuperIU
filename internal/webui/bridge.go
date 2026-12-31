@@ -34,6 +34,7 @@ type Project struct {
 	LeadStatus  string      `json:"leadStatus,omitempty"`
 	Queue       []QueueItem `json:"queue,omitempty"`
 	QueuePaused bool        `json:"queuePaused,omitempty"`
+	NativeSteer bool        `json:"nativeSteer"`
 }
 
 // QueueItem is one durable outgoing message waiting for a thread's CLI.
@@ -71,6 +72,7 @@ type WorkerThread struct {
 	Unread         bool        `json:"unread,omitempty"`
 	Queue          []QueueItem `json:"queue,omitempty"`
 	QueuePaused    bool        `json:"queuePaused,omitempty"`
+	NativeSteer    bool        `json:"nativeSteer"`
 }
 
 type FeatureTask struct {
@@ -792,7 +794,7 @@ func (s *HTTPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "mergeTrainStatus", "mergeTrainAction":
 		s.handleMergeTrainAPI(w, r, method)
 		return
-	case "enqueueMessage", "editQueuedMessage", "discardQueuedMessage", "resendQueuedMessage", "steerMessage", "resumeQueue":
+	case "enqueueMessage", "editQueuedMessage", "discardQueuedMessage", "resendQueuedMessage", "steerMessage", "resumeQueue", "verifyQueuedMessage":
 		s.handleSendQueueAPI(w, r, method)
 		return
 	default:
@@ -895,7 +897,7 @@ func BridgeScript() string {
 		"getUsageStats",
 		"mergeTrainStatus", "mergeTrainAction",
 		"enqueueMessage", "editQueuedMessage", "discardQueuedMessage",
-		"resendQueuedMessage", "steerMessage", "resumeQueue",
+		"resendQueuedMessage", "steerMessage", "resumeQueue", "verifyQueuedMessage",
 	}
 	var b strings.Builder
 	b.WriteString(`(function () {

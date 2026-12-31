@@ -41,6 +41,8 @@ func TestSendQueueRPCBridgeMapsQueueAndOperations(t *testing.T) {
 			return `{}`
 		case "resumeQueue":
 			return `{"Delivery":"resumed"}`
+		case "queueStatus":
+			return `{"ID":"` + q.Item + `","Delivery":"delivered","Receipt":{"ID":"` + q.Item + `","State":"delivered","At":1700000999000}}`
 		}
 		return `{"Error":"unexpected op: ` + q.Op + `"}`
 	})
@@ -86,19 +88,22 @@ func TestSendQueueRPCBridgeMapsQueueAndOperations(t *testing.T) {
 	if res, err := bridge.ResumeQueue(ctx, QueueItemParams{ProjectID: "p1", RequestID: "req-6"}); err != nil || !res.Ok {
 		t.Fatalf("ResumeQueue = %+v err=%v", res, err)
 	}
+	if res, err := bridge.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ItemID: "item-1"}); err != nil || !res.Ok || res.Delivery != "delivered" || res.At != 1700000999000 {
+		t.Fatalf("VerifyQueuedMessage = %+v err=%v", res, err)
+	}
 
 	var ops []string
 	byOp := map[string]rpc.Request{}
 	for _, q := range seen() {
 		switch q.Op {
-		case "enqueue", "editQueued", "discard", "resend", "steer", "resumeQueue":
+		case "enqueue", "editQueued", "discard", "resend", "steer", "resumeQueue", "queueStatus":
 		default:
 			continue
 		}
 		ops = append(ops, q.Op)
 		byOp[q.Op] = q
 	}
-	if strings.Join(ops, ",") != "enqueue,editQueued,discard,resend,steer,resumeQueue" {
+	if strings.Join(ops, ",") != "enqueue,editQueued,discard,resend,steer,resumeQueue,queueStatus" {
 		t.Fatalf("rpc ops = %v", ops)
 	}
 	if q := byOp["enqueue"]; q.Project != "p1" || q.Thread != "lead1" || q.Item != "item-1" || q.RequestID != "req-1" || q.Text != "hello" {
@@ -115,6 +120,9 @@ func TestSendQueueRPCBridgeMapsQueueAndOperations(t *testing.T) {
 	}
 	if q := byOp["resumeQueue"]; q.Thread != "lead1" || q.RequestID != "req-6" {
 		t.Fatalf("resumeQueue request = %+v", q)
+	}
+	if q := byOp["queueStatus"]; q.Thread != "lead1" || q.Item != "item-1" {
+		t.Fatalf("queueStatus request = %+v", q)
 	}
 }
 
@@ -232,10 +240,129 @@ func TestSendQueueHTTPFlow(t *testing.T) {
 	if !found {
 		t.Fatalf("bootstrap queue missing edit: %+v", threads)
 	}
+	if verify := mustOK(t, srv.URL, "verifyQueuedMessage", map[string]any{
+		"projectId": "p1", "threadId": "t1", "itemId": "h1",
+	}); verify["ok"] != true || verify["delivery"] != "queued" {
+		t.Fatalf("verify response = %+v", verify)
+	}
 	if discard := mustOK(t, srv.URL, "discardQueuedMessage", map[string]any{
 		"projectId": "p1", "threadId": "t1", "itemId": "h1",
-	}); discard["ok"] != true {
+	}); discard["ok"] != true || discard["delivery"] != "discarded" {
 		t.Fatalf("discard response = %+v", discard)
+	}
+	if verify := mustOK(t, srv.URL, "verifyQueuedMessage", map[string]any{
+		"projectId": "p1", "threadId": "t1", "itemId": "h1",
+	}); verify["ok"] != true || verify["delivery"] != "discarded" {
+		t.Fatalf("verify after discard = %+v", verify)
+	}
+	if unknown := mustOK(t, srv.URL, "verifyQueuedMessage", map[string]any{
+		"projectId": "p1", "threadId": "t1", "itemId": "never-seen",
+	}); unknown["ok"] != true || unknown["delivery"] != "unknown" {
+		t.Fatalf("verify unknown = %+v", unknown)
+	}
+}
+
+func TestSendQueueRPCBridgeMainStartDedup(t *testing.T) {
+	var started bool
+	projectNoMain := realProjectJSON("p1", "Empty", 1, "")
+	projectWithMain := realProjectJSON("p1", "Empty", 1,
+		`,"PrimaryID":"lead1","ProjectThreads":[{"ID":"lead1","Agent":"pi","Pane":"pane-lead","CreatedAt":1700000000000,"N":0,"Led":true}]`)
+	srv, seen := rawRPCDaemon(t, func(q rpc.Request) string {
+		switch q.Op {
+		case "snapshot":
+			if started {
+				return realSnapshotJSON("p1", projectWithMain, `{"lead1":{"Thread":"lead1","State":"starting"}}`)
+			}
+			return realSnapshotJSON("p1", projectNoMain, `{}`)
+		case "start":
+			if q.Item != "m-main" || q.RequestID != "m-main" || q.Agent != "pi" {
+				return `{"Error":"bad start request"}`
+			}
+			started = true
+			return `{"ID":"lead1"}`
+		case "enqueue":
+			if q.Thread != "lead1" || q.Item != "m-main" || q.Text != "首条" {
+				return `{"Error":"bad enqueue request"}`
+			}
+			return `{"ID":"m-main","Delivery":"waiting"}`
+		}
+		return `{"Error":"unexpected op: ` + q.Op + `"}`
+	})
+	bridge, err := NewRPCBridge(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	ctx := context.Background()
+	if res, err := bridge.EnqueueMessage(ctx, QueueMessageParams{ProjectID: "p1", Text: "首条", ItemID: "m-main", RequestID: "r1", Agent: "pi"}); err != nil || !res.Ok || res.ID != "m-main" {
+		t.Fatalf("first enqueue = %+v err=%v", res, err)
+	}
+	if res, err := bridge.EnqueueMessage(ctx, QueueMessageParams{ProjectID: "p1", Text: "首条", ItemID: "m-main", RequestID: "r2", Agent: "pi"}); err != nil || !res.Ok || res.ID != "m-main" {
+		t.Fatalf("retry enqueue = %+v err=%v", res, err)
+	}
+	starts, enqueues := 0, 0
+	for _, q := range seen() {
+		switch q.Op {
+		case "start":
+			starts++
+		case "enqueue":
+			enqueues++
+		}
+	}
+	if starts != 1 || enqueues != 2 {
+		t.Fatalf("start/enqueue counts = %d/%d, ops=%+v", starts, enqueues, seen())
+	}
+}
+
+func TestSendQueueMockReceiptsOwnershipAndSteerModes(t *testing.T) {
+	m := NewMockBridge()
+	ctx := context.Background()
+	// t1 is seeded working as claude (native steer).
+	res, err := m.EnqueueMessage(ctx, QueueMessageParams{ProjectID: "p1", ThreadID: "t1", Text: "第一条", ItemID: "m1", RequestID: "r1"})
+	if err != nil || res.Delivery != "waiting" {
+		t.Fatalf("enqueue m1 = %+v err=%v", res, err)
+	}
+	if out, err := m.SteerMessage(ctx, QueueMessageParams{ProjectID: "p1", ThreadID: "t1", Text: "插话", ItemID: "u1", RequestID: "ru"}); err != nil || out.Delivery != "waiting" {
+		t.Fatalf("native mock steer = %+v err=%v", out, err)
+	}
+	// Native steer must not stop the current mock stream.
+	boot, _ := m.GetBootstrap(ctx)
+	var t1 *WorkerThread
+	for i := range boot.Threads {
+		if boot.Threads[i].ID == "t1" {
+			t1 = &boot.Threads[i]
+		}
+	}
+	if t1 == nil || t1.Status != "working" || len(t1.Queue) != 2 || t1.Queue[0].ID != "u1" || t1.Queue[1].ID != "m1" || !t1.NativeSteer {
+		t.Fatalf("native steer mock state = %+v", t1)
+	}
+	if st, err := m.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "m1"}); err != nil || st.Delivery != "queued" {
+		t.Fatalf("verify pending = %+v err=%v", st, err)
+	}
+	// Discard m1 -> terminal tombstone; retries do not resurrect.
+	if out, err := m.DiscardQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "m1"}); err != nil || out.Delivery != "discarded" || out.At == 0 {
+		t.Fatalf("discard m1 = %+v err=%v", out, err)
+	}
+	if out, err := m.EnqueueMessage(ctx, QueueMessageParams{ProjectID: "p1", ThreadID: "t1", Text: "第一条", ItemID: "m1"}); err != nil || out.Delivery != "discarded" {
+		t.Fatalf("retry discarded = %+v err=%v", out, err)
+	}
+	if out, err := m.ResendQueuedMessage(ctx, QueueEditParams{ProjectID: "p1", ThreadID: "t1", ItemID: "m1"}); err != nil || out.Delivery != "discarded" {
+		t.Fatalf("resend discarded = %+v err=%v", out, err)
+	}
+	if st, err := m.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "m1"}); err != nil || st.Delivery != "discarded" {
+		t.Fatalf("verify discarded = %+v err=%v", st, err)
+	}
+	// Cross-project reuse of the ID is rejected before side effects.
+	if out, err := m.EnqueueMessage(ctx, QueueMessageParams{ProjectID: "p2", Text: "x", ItemID: "m1"}); err == nil || !strings.Contains(err.Error(), "其他项目") {
+		t.Fatalf("cross-project mock enqueue = %+v err=%v", out, err)
+	}
+	// Same text with a different ID is independent.
+	if out, err := m.EnqueueMessage(ctx, QueueMessageParams{ProjectID: "p1", ThreadID: "t1", Text: "第一条", ItemID: "m2"}); err != nil || out.Delivery != "waiting" {
+		t.Fatalf("same text new id = %+v err=%v", out, err)
+	}
+	// Unknown status is explicit, not guessed from queue absence.
+	if st, err := m.VerifyQueuedMessage(ctx, QueueItemParams{ProjectID: "p1", ThreadID: "t1", ItemID: "never"}); err != nil || st.Delivery != "unknown" {
+		t.Fatalf("verify unknown = %+v err=%v", st, err)
 	}
 }
 

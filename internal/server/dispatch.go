@@ -31,6 +31,46 @@ func (s *Server) start(p projects.Project, q rpc.Request) (string, error) {
 	if p.Home && (q.Feature != "" || q.Title != "") {
 		return "", errors.New("SuperIU 助手不能开任务，请用 lead tell 转交给项目")
 	}
+	// A queued first message carries its logical item ID into start, so a
+	// retry after a lost response cannot start a second main chat. Check
+	// ownership before any launch side effect.
+	if q.Item != "" {
+		id, err := queueItemIDOf(q.Item)
+		if err != nil {
+			return "", err
+		}
+		q.Item = id
+		state := s.store.Snapshot()
+		owner := findQueueOwner(state, id)
+		if owner.found() {
+			if owner.projectID != p.ID || owner.threadID != "" && owner.threadID != p.PrimaryID {
+				return "", errors.New("消息属于其他项目或线程")
+			}
+			if owner.threadID != "" {
+				return owner.threadID, nil
+			}
+		}
+		var found, foreign string
+		for i := range state.Projects {
+			proj := &state.Projects[i]
+			proj.EachThread(func(t *projects.Thread) {
+				if t.Request != id {
+					return
+				}
+				if proj.ID != p.ID {
+					foreign = proj.ID
+				} else if found == "" {
+					found = t.ID
+				}
+			})
+		}
+		if foreign != "" {
+			return "", errors.New("消息属于其他项目或线程")
+		}
+		if found != "" {
+			return found, nil
+		}
+	}
 	n := projects.NewThread{Feature: q.Feature, Title: q.Title, Notes: q.Notes, Thread: projects.Thread{
 		Agent: q.Agent, Model: q.Model, Effort: q.Effort, ReadOnly: q.ReadOnly, Task: q.Text, Request: q.RequestID,
 	}}

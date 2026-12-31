@@ -483,18 +483,28 @@ func (s *Server) setQueued(thread, item, state string) error {
 }
 
 func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
-	if a := p.Ask(t.Queue[0].ID); a != nil {
+	m := t.Queue[0]
+	if a := p.Ask(m.ID); a != nil {
 		// A busy CLI may defer the relay until after its current reply.
 		// Wait here so BusyAt belongs to the turn that answers the relay.
 		return !a.Done && (resting(state) || state == "error") && p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID
 	}
-	if p.Report(t.Queue[0].ID) != nil {
+	if p.Report(m.ID) != nil {
 		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)
 	}
 	if t.QueuePaused {
 		return false
 	}
-	return p.Held != "user" || t.ID == p.PrimaryID
+	allowed := p.Held != "user" || t.ID == p.PrimaryID
+	switch m.Mode {
+	case "user", "steer":
+		// User-queued messages stay on disk (editable/withdrawable) until the
+		// current turn is no longer working. An explicit steer placed at the
+		// head delivers once the interrupted turn has settled.
+		return allowed && (resting(state) || state == "error")
+	default:
+		return allowed
+	}
 }
 
 // deliver types the first queued message once. Only a refusal before typing
@@ -547,11 +557,7 @@ func (s *Server) deliver(project string, t projects.Thread) {
 		// survive a restart together.
 		s.store.ChangeThread(t.ID, func(t *projects.Thread) error {
 			recordDelivery(t, began, s.live.ackTurn(t.ID, *t))
-			err := editQueue(t, m.ID, "")
-			if err == nil && len(t.Queue) == 0 {
-				t.QueuePaused = false
-			}
-			return err
+			return finishQueueItem(t, m.ID, "delivered", time.Now().UnixMilli())
 		})
 	case errors.Is(err, harness.ErrNotSent):
 		s.live.refused(t.ID, s.thread(t.ID).Turn)
@@ -666,66 +672,6 @@ func (s *Server) thread(id string) projects.Thread {
 		}
 	}
 	return projects.Thread{}
-}
-
-// queued edits a message that could not be confirmed.
-func (s *Server) queued(t projects.Thread, q rpc.Request) error {
-	lock := s.live.thread(t.ID)
-	lock.Lock()
-	defer lock.Unlock()
-	state := "queued"
-	if q.Op == "discard" {
-		state = ""
-	}
-	editText := strings.TrimSpace(q.Text)
-	if q.Op == "resend" && editText != "" && strings.ContainsAny(editText, "\x00\x1b") {
-		return errors.New("invalid prompt")
-	}
-	err := s.store.Change(q.Project, func(p *projects.Project) error {
-		if a := p.Ask(q.Item); a != nil {
-			if state == "" {
-				// Discarding an uncertain relay cancels the expected reply.
-				a.Done = true
-			} else if a.Done {
-				return errors.New("relay already closed")
-			}
-		}
-		var err error
-		if e := p.ChangeThread(t.ID, func(t *projects.Thread) {
-			if q.Op == "resend" && editText != "" {
-				found := false
-				for i := range t.Queue {
-					if t.Queue[i].ID != q.Item {
-						continue
-					}
-					if t.Queue[i].State == "sending" {
-						err = errors.New("message is being delivered")
-						return
-					}
-					t.Queue[i].Text = editText
-					found = true
-					break
-				}
-				if !found {
-					err = errors.New("unknown queued message")
-					return
-				}
-			}
-			err = editQueue(t, q.Item, state)
-			if err == nil && q.Op == "resend" {
-				t.QueuePaused = false
-			}
-			if err == nil && len(t.Queue) == 0 {
-				t.QueuePaused = false
-			}
-		}); e != nil {
-			return e
-		}
-		return err
-	})
-	s.live.bump()
-	s.live.poke()
-	return err
 }
 
 // watch waits for a change after q.Cursor and returns the whole view. The

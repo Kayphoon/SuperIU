@@ -20,7 +20,7 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 5
+const stateVersion = 6
 
 // ContextFile is a reference relative to the project's root.
 type ContextFile struct {
@@ -237,6 +237,10 @@ type Thread struct {
 	Seen        int64      `json:",omitempty"`
 	Queue       []Outgoing `json:",omitempty"`
 	QueuePaused bool       `json:",omitempty"`
+	// Receipts are bounded terminal outcomes for sent-queue item IDs. They
+	// keep no message body: the body exists only in Queue until it is typed or
+	// discarded. Older receipts fall out once the bounded history is full.
+	Receipts []QueueReceipt `json:",omitempty"`
 }
 
 // Outgoing is a message on its way into a thread's terminal. Its state is on
@@ -244,6 +248,16 @@ type Thread struct {
 type Outgoing struct {
 	ID, Text string
 	State    string // queued, sending, uncertain
+	// Mode is empty for internal relays/reports, "user" for the Composer's
+	// durable queue and "steer" for an explicit interjection.
+	Mode string `json:",omitempty"`
+}
+
+// QueueReceipt is the terminal outcome of one sent-queue item ID. It stores no
+// text, so receipts do not duplicate queued bodies.
+type QueueReceipt struct {
+	ID, State string // delivered, discarded
+	At        int64  `json:",omitempty"`
 }
 
 type Store struct {
@@ -309,6 +323,7 @@ func cloneThreads(threads []Thread) []Thread {
 	threads = slices.Clone(threads)
 	for i := range threads {
 		threads[i].Queue = slices.Clone(threads[i].Queue)
+		threads[i].Receipts = slices.Clone(threads[i].Receipts)
 		threads[i].Briefs = slices.Clone(threads[i].Briefs)
 		threads[i].Said = slices.Clone(threads[i].Said)
 		if progress := threads[i].Progress; progress != nil {

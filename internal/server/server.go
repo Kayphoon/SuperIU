@@ -53,6 +53,7 @@ type Server struct {
 	run        Runner
 	live       liveState
 	calls      calls
+	queueIDs   sync.Mutex // serializes sent-queue ID ownership/dedup across targets
 	background sync.WaitGroup
 	tidier     tidyState
 }
@@ -162,6 +163,7 @@ func (s *Server) snapshot() rpc.Response {
 			}
 			// These stay on this machine, or travel in the live view.
 			t.Pane, t.Queue, t.Seen, t.Record, t.Request, t.ACPToken, t.Said, t.Busy, t.BusyAt = t.ID, nil, 0, "", "", "", nil, false, 0
+			t.Receipts = nil
 			t.Turn, t.TurnMessage, t.PriorMessage, t.Progress = "", "", "", nil
 			t.FollowUp, t.FollowUpEnd = false, 0
 		})
@@ -327,7 +329,7 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		err = s.store.Change(p.ID, func(p *projects.Project) error { return p.Forget(q.Item) })
 	case "task":
 		return s.task(p, q)
-	case "setPrimary", "revive", "output", "screen", "messages", "seen", "send", "key", "answer", "stop", "resend", "discard", "enqueue", "steer", "editQueued", "resumeQueue":
+	case "setPrimary", "revive", "output", "screen", "messages", "seen", "send", "key", "answer", "stop", "resend", "discard", "enqueue", "steer", "editQueued", "resumeQueue", "queueStatus":
 		t, ok := p.Thread(q.Thread)
 		if !ok || q.Feature != "" && !inFeature(p, q.Feature, t.ID) {
 			return s.changed("", errors.New("unknown thread in project"))
@@ -374,8 +376,12 @@ func (s *Server) execute(p projects.Project, t projects.Thread, q rpc.Request) r
 		now := time.Now().UnixMilli()
 		err = s.store.ChangeThread(t.ID, func(t *projects.Thread) error { t.Seen = now; return nil })
 		s.live.poke()
-	case "resend", "discard":
-		err = s.queued(t, q)
+	case "queueStatus":
+		return s.queueStatus(p, t, q)
+	case "resend":
+		return s.resendQueuedMessage(p, t, q)
+	case "discard":
+		return s.discardQueuedMessage(p, t, q)
 	case "enqueue":
 		return s.enqueueMessage(p, t, q)
 	case "steer":
