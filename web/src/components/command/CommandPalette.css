@@ -1,0 +1,994 @@
+/* SuperIU Command Palette + Shortcuts Modal
+ * All visual tokens are prefixed with --siu-* and exposed with a double fallback:
+ *   var(--siu-*, var(--app-token, fallback))
+ * Defaults are provided for both light (:root) and dark ([data-theme="dark"]).
+ */
+
+:root {
+  --siu-bg: #ffffff;
+  --siu-panel-bg: rgba(255, 255, 255, 0.98);
+  --siu-surface: #f4f5f8;
+  --siu-surface-hover: #eef0f4;
+  --siu-border: rgba(15, 23, 42, 0.12);
+  --siu-border-soft: rgba(15, 23, 42, 0.07);
+  --siu-border-strong: rgba(15, 23, 42, 0.18);
+  --siu-text: #141821;
+  --siu-text-secondary: #4b5565;
+  --siu-text-muted: #8892a4;
+  --siu-accent: #3b6ef6;
+  --siu-accent-soft: rgba(59, 110, 246, 0.1);
+  --siu-accent-ring: rgba(59, 110, 246, 0.24);
+  --siu-mark-bg: rgba(59, 110, 246, 0.15);
+  --siu-mark-text: #2456d8;
+  --siu-overlay: rgba(15, 23, 42, 0.34);
+  --siu-shadow: 0 24px 64px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --siu-kbd-bg: #f2f4f7;
+  --siu-kbd-border: rgba(15, 23, 42, 0.14);
+  --siu-chip-bg: #eef1f5;
+  --siu-danger: #d64545;
+  --siu-success: #1f9d61;
+  --siu-warning: #c77a12;
+  --siu-info: #2f6fed;
+  --siu-violet: #7c5cf5;
+  --siu-radius: 12px;
+  --siu-preview-bg: #f3f4f7;
+  --siu-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --siu-font-mono: "SF Mono", "JetBrains Mono", "Menlo", "Consolas", monospace;
+}
+
+[data-theme="dark"] {
+  --siu-bg: #17181c;
+  --siu-panel-bg: rgba(23, 24, 28, 0.98);
+  --siu-surface: #202227;
+  --siu-surface-hover: #282b32;
+  --siu-border: rgba(255, 255, 255, 0.1);
+  --siu-border-soft: rgba(255, 255, 255, 0.06);
+  --siu-border-strong: rgba(255, 255, 255, 0.16);
+  --siu-text: #f1f3f7;
+  --siu-text-secondary: #b3bac7;
+  --siu-text-muted: #7d8595;
+  --siu-accent: #7aa2ff;
+  --siu-accent-soft: rgba(122, 162, 255, 0.14);
+  --siu-accent-ring: rgba(122, 162, 255, 0.3);
+  --siu-mark-bg: rgba(122, 162, 255, 0.2);
+  --siu-mark-text: #b9ceff;
+  --siu-overlay: rgba(0, 0, 0, 0.55);
+  --siu-shadow: 0 28px 80px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
+  --siu-kbd-bg: #24262c;
+  --siu-kbd-border: rgba(255, 255, 255, 0.14);
+  --siu-chip-bg: #25282f;
+  --siu-danger: #ff7b7b;
+  --siu-success: #4ade80;
+  --siu-warning: #fbbf24;
+  --siu-info: #7aa2ff;
+  --siu-violet: #b49bff;
+  --siu-preview-bg: #0e0f12;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Overlay + panels                                                           */
+/* -------------------------------------------------------------------------- */
+
+.siu-cmd-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: clamp(48px, 12vh, 132px) 16px 24px;
+  background: var(--siu-overlay, var(--background, rgba(15, 23, 42, 0.34)));
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
+  animation: siu-fade-in 140ms ease-out both;
+}
+
+.siu-cmd-panel {
+  width: min(640px, 100%);
+  max-height: min(72vh, 580px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--siu-text, var(--foreground, #141821));
+  background: var(--siu-panel-bg, var(--background, rgba(255, 255, 255, 0.94)));
+  border: 1px solid var(--siu-border, var(--border, rgba(15, 23, 42, 0.12)));
+  border-radius: var(--siu-radius, var(--radius, 12px));
+  box-shadow: var(--siu-shadow, var(--shadow, 0 24px 64px rgba(15, 23, 42, 0.18)));
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+  font-family: var(--siu-font-sans, var(--font-sans, -apple-system, BlinkMacSystemFont, sans-serif));
+  animation: siu-pop-in 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  outline: none;
+}
+
+.siu-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.siu-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 20px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
+  background: var(--siu-kbd-bg, var(--muted, #f2f4f7));
+  border: 1px solid var(--siu-kbd-border, var(--border, rgba(15, 23, 42, 0.14)));
+  border-radius: 5px;
+  font-family: var(--siu-font-sans, var(--font-sans, -apple-system, sans-serif));
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Search header                                                              */
+/* -------------------------------------------------------------------------- */
+
+.siu-cmd-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+}
+
+.siu-cmd-search-icon {
+  display: inline-flex;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+}
+
+.siu-cmd-search-icon .siu-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.siu-cmd-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+}
+
+.siu-cmd-input::placeholder {
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+}
+
+.siu-cmd-search-hint {
+  flex-shrink: 0;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
+.siu-cmd-search-status {
+  flex-shrink: 0;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11px;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Results list                                                               */
+/* -------------------------------------------------------------------------- */
+
+.siu-cmd-list {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--siu-border-strong, rgba(15, 23, 42, 0.18)) transparent;
+}
+
+.siu-cmd-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.siu-cmd-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.siu-cmd-list::-webkit-scrollbar-thumb {
+  background: var(--siu-border-strong, rgba(15, 23, 42, 0.18));
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+
+.siu-cmd-group + .siu-cmd-group {
+  margin-top: 6px;
+}
+
+.siu-cmd-group-label {
+  padding: 8px 10px 4px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  user-select: none;
+}
+
+.siu-cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  color: inherit;
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 90ms ease, box-shadow 90ms ease;
+}
+
+.siu-cmd-item[data-active="true"] {
+  background: var(--siu-accent-soft, var(--accent, rgba(59, 110, 246, 0.1)));
+  box-shadow: inset 0 0 0 1px var(--siu-accent-ring, rgba(59, 110, 246, 0.24));
+}
+
+.siu-cmd-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+}
+
+.siu-cmd-item[data-active="true"] .siu-cmd-item-icon {
+  color: var(--siu-accent, var(--primary, #3b6ef6));
+}
+
+.siu-cmd-item-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.siu-cmd-item-title {
+  overflow: hidden;
+  color: var(--siu-text, var(--foreground, #141821));
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-cmd-item-subtitle {
+  overflow: hidden;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-cmd-mark {
+  padding: 0 1px;
+  color: var(--siu-mark-text, var(--primary, #2456d8));
+  background: var(--siu-mark-bg, rgba(59, 110, 246, 0.15));
+  border-radius: 3px;
+  font-weight: 650;
+}
+
+.siu-cmd-item-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.siu-cmd-machine {
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+  padding: 2px 6px;
+  overflow: hidden;
+  color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
+  background: var(--siu-chip-bg, var(--muted, #eef1f5));
+  border: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+  border-radius: 6px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-cmd-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
+  background: var(--siu-chip-bg, var(--muted, #eef1f5));
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.siu-cmd-badge--working {
+  color: var(--siu-info, var(--primary, #2f6fed));
+  background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
+  border-color: var(--siu-accent-ring, rgba(59, 110, 246, 0.2));
+}
+
+.siu-cmd-badge--idle {
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  background: var(--siu-chip-bg, var(--muted, #eef1f5));
+}
+
+.siu-cmd-badge--done {
+  color: var(--siu-success, #1f9d61);
+  background: color-mix(in srgb, var(--siu-success, #1f9d61) 12%, transparent);
+}
+
+.siu-cmd-badge--error {
+  color: var(--siu-danger, #d64545);
+  background: color-mix(in srgb, var(--siu-danger, #d64545) 12%, transparent);
+}
+
+.siu-cmd-badge--needs_input {
+  color: var(--siu-warning, #c77a12);
+  background: color-mix(in srgb, var(--siu-warning, #c77a12) 14%, transparent);
+}
+
+.siu-cmd-agent-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--siu-text-muted, #8892a4);
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.siu-cmd-agent-dot.siu-agent--claude {
+  background: #d97757;
+  color: #d97757;
+}
+
+.siu-cmd-agent-dot.siu-agent--codex {
+  background: #10a37f;
+  color: #10a37f;
+}
+
+.siu-cmd-agent-dot.siu-agent--pi {
+  background: #7c5cf5;
+  color: #7c5cf5;
+}
+
+.siu-cmd-agent-dot.siu-agent--agy {
+  background: #3b82f6;
+  color: #3b82f6;
+}
+
+.siu-cmd-agent-dot.siu-agent--default {
+  background: #8892a4;
+  color: #8892a4;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Empty state                                                                */
+/* -------------------------------------------------------------------------- */
+
+.siu-cmd-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 42px 20px 46px;
+  text-align: center;
+}
+
+.siu-cmd-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 4px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  background: var(--siu-surface, var(--muted, #f4f5f8));
+  border: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+  border-radius: 10px;
+}
+
+.siu-cmd-empty-title {
+  color: var(--siu-text, var(--foreground, #141821));
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.siu-cmd-empty-hint {
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 12px;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Inline composer for "新建需求"                                              */
+/* -------------------------------------------------------------------------- */
+
+.siu-cmd-composer {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--siu-surface, var(--muted, #f4f5f8));
+  border-bottom: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+}
+
+.siu-cmd-composer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.siu-cmd-composer-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: var(--siu-accent, var(--primary, #3b6ef6));
+  background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
+  border-radius: 8px;
+}
+
+.siu-cmd-composer-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  color: var(--siu-text, var(--foreground, #141821));
+  background: var(--siu-bg, var(--background, #ffffff));
+  border: 1px solid var(--siu-accent-ring, rgba(59, 110, 246, 0.24));
+  border-radius: 8px;
+  outline: none;
+  font: inherit;
+  font-size: 13.5px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.siu-cmd-composer-input:focus {
+  border-color: var(--siu-accent, var(--primary, #3b6ef6));
+  box-shadow: 0 0 0 3px var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
+}
+
+.siu-cmd-composer-input::placeholder {
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+}
+
+.siu-cmd-composer-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-left: 36px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.siu-cmd-composer-error {
+  color: var(--siu-danger, #d64545);
+}
+
+.siu-cmd-composer-body {
+  flex: 1;
+  min-height: 140px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  box-sizing: border-box;
+}
+
+.siu-cmd-composer-tip {
+  max-width: 360px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.siu-cmd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  border: 1px solid var(--siu-border, var(--border, rgba(15, 23, 42, 0.12)));
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.siu-cmd-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.siu-cmd-btn--primary {
+  color: #ffffff;
+  background: var(--siu-accent, var(--primary, #3b6ef6));
+  border-color: transparent;
+}
+
+.siu-cmd-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.siu-cmd-btn--ghost {
+  color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
+  background: var(--siu-bg, var(--background, #ffffff));
+}
+
+.siu-cmd-btn--ghost:hover:not(:disabled) {
+  background: var(--siu-surface-hover, var(--muted, #eef0f4));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Footer                                                                     */
+/* -------------------------------------------------------------------------- */
+
+.siu-cmd-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+  background: color-mix(in srgb, var(--siu-surface, #f4f5f8) 55%, transparent);
+}
+
+.siu-cmd-footer-hints {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.siu-cmd-footer-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.siu-cmd-footer-brand {
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Shortcuts modal                                                            */
+/* -------------------------------------------------------------------------- */
+
+.siu-shortcuts-overlay {
+  z-index: 1100;
+  align-items: center;
+  padding: 24px 16px;
+}
+
+.siu-shortcuts-panel {
+  width: min(560px, 100%);
+  max-height: min(84vh, 700px);
+}
+
+.siu-shortcuts-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+}
+
+.siu-shortcuts-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  color: var(--siu-accent, var(--primary, #3b6ef6));
+  background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
+  border: 1px solid var(--siu-accent-ring, rgba(59, 110, 246, 0.2));
+  border-radius: 10px;
+}
+
+.siu-shortcuts-icon .siu-icon {
+  width: 19px;
+  height: 19px;
+}
+
+.siu-shortcuts-title-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.siu-shortcuts-title {
+  margin: 0;
+  color: var(--siu-text, var(--foreground, #141821));
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.siu-shortcuts-subtitle {
+  margin: 3px 0 0;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.siu-shortcuts-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.siu-shortcuts-close:hover,
+.siu-shortcuts-close:focus-visible {
+  color: var(--siu-text, var(--foreground, #141821));
+  background: var(--siu-surface-hover, var(--muted, #eef0f4));
+  border-color: var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+}
+
+.siu-shortcuts-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 20px 14px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--siu-border-strong, rgba(15, 23, 42, 0.18)) transparent;
+}
+
+.siu-shortcuts-group + .siu-shortcuts-group {
+  margin-top: 12px;
+}
+
+.siu-shortcuts-group-title {
+  margin: 0 0 6px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.siu-shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.siu-shortcuts-row:hover {
+  background: var(--siu-surface, var(--muted, #f4f5f8));
+}
+
+.siu-shortcuts-label-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.siu-shortcuts-label {
+  color: var(--siu-text, var(--foreground, #141821));
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.siu-shortcuts-note {
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.siu-shortcuts-keys {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.siu-shortcut-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.siu-shortcut-plus {
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 10px;
+}
+
+.siu-shortcut-or {
+  margin: 0 1px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 10.5px;
+}
+
+.siu-shortcuts-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 10px 20px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  border-top: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+  font-size: 11px;
+}
+
+.siu-shortcuts-brand {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  opacity: 0.75;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Standalone preview page                                                    */
+/* -------------------------------------------------------------------------- */
+
+.siu-preview {
+  min-height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  color: var(--siu-text, var(--foreground, #141821));
+  background-color: var(--siu-preview-bg, var(--background, #f3f4f7));
+  background-image: radial-gradient(
+    60% 55% at 50% 0%,
+    var(--siu-accent-soft, rgba(59, 110, 246, 0.1)),
+    transparent 70%
+  );
+  font-family: var(--siu-font-sans, var(--font-sans, -apple-system, BlinkMacSystemFont, sans-serif));
+}
+
+.siu-preview-card {
+  width: min(640px, 100%);
+  box-sizing: border-box;
+  padding: 32px;
+  background: var(--siu-panel-bg, var(--background, rgba(255, 255, 255, 0.94)));
+  border: 1px solid var(--siu-border, var(--border, rgba(15, 23, 42, 0.12)));
+  border-radius: 16px;
+  box-shadow: var(--siu-shadow, var(--shadow, 0 24px 64px rgba(15, 23, 42, 0.18)));
+  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+  backdrop-filter: blur(20px) saturate(1.15);
+}
+
+.siu-preview-eyebrow {
+  margin-bottom: 8px;
+  color: var(--siu-accent, var(--primary, #3b6ef6));
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.siu-preview-title {
+  margin: 0;
+  color: var(--siu-text, var(--foreground, #141821));
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.siu-preview-desc {
+  margin: 10px 0 0;
+  color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.siu-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.siu-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px;
+  color: var(--siu-text, var(--foreground, #141821));
+  background: var(--siu-bg, var(--background, #ffffff));
+  border: 1px solid var(--siu-border, var(--border, rgba(15, 23, 42, 0.12)));
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.siu-preview-btn:hover {
+  background: var(--siu-surface-hover, var(--muted, #eef0f4));
+}
+
+.siu-preview-btn:active {
+  transform: translateY(1px);
+}
+
+.siu-preview-btn--primary {
+  color: #ffffff;
+  background: var(--siu-accent, var(--primary, #3b6ef6));
+  border-color: transparent;
+}
+
+.siu-preview-btn--primary:hover {
+  background: var(--siu-accent, var(--primary, #3b6ef6));
+  filter: brightness(1.06);
+}
+
+.siu-preview-btn--primary .siu-kbd {
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.siu-preview-btn--ghost {
+  background: transparent;
+}
+
+.siu-preview-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 18px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 11.5px;
+}
+
+.siu-preview-meta code {
+  padding: 2px 6px;
+  color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
+  background: var(--siu-chip-bg, var(--muted, #eef1f5));
+  border-radius: 5px;
+  font-family: var(--siu-font-mono, monospace);
+  font-size: 11px;
+}
+
+.siu-preview-log {
+  margin-top: 20px;
+  padding: 12px 14px;
+  background: var(--siu-surface, var(--muted, #f4f5f8));
+  border: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
+  border-radius: 10px;
+}
+
+.siu-preview-log-title {
+  margin-bottom: 6px;
+  color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.siu-preview-log-line {
+  padding: 2px 0;
+  color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
+  font-family: var(--siu-font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Animations                                                                 */
+/* -------------------------------------------------------------------------- */
+
+@keyframes siu-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes siu-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siu-cmd-overlay,
+  .siu-cmd-panel {
+    animation: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .siu-cmd-overlay {
+    padding: 24px 10px 16px;
+  }
+
+  .siu-shortcuts-overlay {
+    align-items: flex-start;
+    padding: 24px 10px 16px;
+  }
+
+  .siu-preview-card {
+    padding: 22px;
+  }
+
+  .siu-preview-title {
+    font-size: 22px;
+  }
+
+  .siu-cmd-footer-brand,
+  .siu-shortcuts-brand {
+    display: none;
+  }
+}
