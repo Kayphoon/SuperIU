@@ -29,6 +29,20 @@ type ReadFileResult struct {
 	TotalLines int    `json:"totalLines"`
 }
 
+// ProjectFileEntry is one direct child returned by listProjectFiles.
+type ProjectFileEntry struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Size int64  `json:"size,omitempty"`
+}
+
+// ListProjectFilesResult is one directory listing for the WebUI file tree.
+type ListProjectFilesResult struct {
+	Files     []ProjectFileEntry `json:"files"`
+	Truncated bool               `json:"truncated"`
+}
+
 // EditMemory edits one project memory note from the WebUI and returns the
 // updated snapshot, exactly like the remember RPC. An empty id selects the
 // unique text in oldText; oldText is still checked when id is set.
@@ -78,4 +92,24 @@ func (c *Client) ReadFile(project, path, thread string) (ReadFileResult, error) 
 		return ReadFileResult{}, errors.New("invalid readFile response")
 	}
 	return *resp.ReadFileResult, nil
+}
+
+// ListProjectFiles lists the direct children of one directory inside a
+// project root or thread worktree. maxEntries <= 0 uses the default 500.
+func (c *Client) ListProjectFiles(project, path, thread string, maxEntries int) (ListProjectFilesResult, error) {
+	resp, err := c.Call(Request{Op: "listProjectFiles", Project: project, Path: path, Thread: thread, MaxEntries: maxEntries})
+	if err != nil {
+		return ListProjectFilesResult{}, err
+	}
+	if resp.Error != "" {
+		return ListProjectFilesResult{}, errors.New(resp.Error)
+	}
+	if resp.ListProjectFilesResult == nil {
+		return ListProjectFilesResult{}, errors.New("invalid listProjectFiles response")
+	}
+	out := *resp.ListProjectFilesResult
+	if out.Files == nil {
+		out.Files = []ProjectFileEntry{}
+	}
+	return out, nil
 }

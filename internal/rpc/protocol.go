@@ -3,6 +3,8 @@
 package rpc
 
 import (
+	"encoding/json"
+
 	"github.com/Kayphoon/SuperIU/internal/harness"
 	"github.com/Kayphoon/SuperIU/internal/projects"
 )
@@ -60,12 +62,16 @@ type Request struct {
 	// Path names one changed file for output or one context reference.
 	Path  string `json:",omitempty"`
 	Limit int    `json:",omitempty"`
+
+	// SubPath and MaxEntries belong to listProjectFiles.
+	SubPath    string `json:",omitempty"`
+	MaxEntries int    `json:",omitempty"`
 }
 
 // Reads tells which operations change nothing and can be repeated freely.
 func (q Request) Reads() bool {
 	switch q.Op {
-	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "mcpInfo", "mcpRead":
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "listProjectFiles", "mcpInfo", "mcpRead":
 		return true
 	}
 	return false
@@ -134,8 +140,93 @@ type Response struct {
 	MemoryNotes []string `json:",omitempty"`
 	DigestLines []string `json:",omitempty"`
 
-	// GitStatus is promoted to the top level for projectDiff only.
-	*GitStatus `json:",omitempty"`
-	// ReadFileResult is promoted to the top level for readFile only.
-	*ReadFileResult `json:",omitempty"`
+	// GitStatus, ReadFileResult and ListProjectFilesResult are flattened to
+	// the top level by MarshalJSON for their respective WebUI RPCs.
+	GitStatus              *GitStatus              `json:"-"`
+	ReadFileResult         *ReadFileResult         `json:"-"`
+	ListProjectFilesResult *ListProjectFilesResult `json:"-"`
+}
+
+// MarshalJSON flattens the optional WebUI result structs into the top level
+// without letting their JSON names collide inside the Response struct.
+func (r Response) MarshalJSON() ([]byte, error) {
+	type alias Response
+	base, err := json.Marshal(alias(r))
+	if err != nil {
+		return nil, err
+	}
+	if r.GitStatus == nil && r.ReadFileResult == nil && r.ListProjectFilesResult == nil {
+		return base, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(base, &fields); err != nil {
+		return nil, err
+	}
+	merge := func(v any) error {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		var extra map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &extra); err != nil {
+			return err
+		}
+		for k, value := range extra {
+			fields[k] = value
+		}
+		return nil
+	}
+	if r.GitStatus != nil {
+		if err := merge(r.GitStatus); err != nil {
+			return nil, err
+		}
+	}
+	if r.ReadFileResult != nil {
+		if err := merge(r.ReadFileResult); err != nil {
+			return nil, err
+		}
+	}
+	if r.ListProjectFilesResult != nil {
+		if err := merge(r.ListProjectFilesResult); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(fields)
+}
+
+// UnmarshalJSON restores the flattened WebUI result fields into their typed
+// pointers.
+func (r *Response) UnmarshalJSON(data []byte) error {
+	type alias Response
+	var base alias
+	if err := json.Unmarshal(data, &base); err != nil {
+		return err
+	}
+	*r = Response(base)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	has := func(k string) bool { _, ok := raw[k]; return ok }
+	switch {
+	case has("filePath") || has("content") || has("binary") || has("totalLines"):
+		var v ReadFileResult
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		r.ReadFileResult = &v
+	case has("branch") || has("ahead") || has("behind"):
+		var v GitStatus
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		r.GitStatus = &v
+	case has("files") && has("truncated"):
+		var v ListProjectFilesResult
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		r.ListProjectFilesResult = &v
+	}
+	return nil
 }
