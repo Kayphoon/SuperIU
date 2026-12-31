@@ -3446,3 +3446,18 @@ html[lang="zh-CN"] .siu-app *,
   outline: 2px solid var(--siu-focus-ring-soft);
   outline-offset: 1px;
 }
+
+
+/* ---- Composer focus: deepen the tinted block, never draw a box outline */
+.siu-composer.is-focused,
+.siu-composer-wrap.is-focused .siu-composer {
+  outline: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+.siu-app .siu-composer-input:focus,
+.siu-app .siu-composer-input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}

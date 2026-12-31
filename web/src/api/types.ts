@@ -222,6 +222,7 @@ export interface SendMessageParams {
   projectId: string;
   threadId?: string;
   text: string;
+  agent?: string;
   model?: string;
 }
 

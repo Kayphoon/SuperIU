@@ -867,10 +867,26 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 			}
 		}
 	}
-	if model == "" {
+	// Explicit request agent/model override the project/thread defaults so the
+	// WebUI can switch engines per message. An explicit agent without a model
+	// means "use that agent's default model", so don't inherit another engine's
+	// remembered model slug.
+	if a := strings.TrimSpace(p.Agent); a != "" {
+		agent = a
+		if strings.TrimSpace(p.Model) == "" {
+			model = ""
+		}
+	}
+	if m := strings.TrimSpace(p.Model); m != "" {
+		model = m
+	}
+	if model == "" && agent != "pi" {
 		model = "claude-opus-4-6"
 	}
 	replyText := fmt.Sprintf("已收到你的消息（%s）。\n\n> %s\n\n当前为 Mock 模式，已把消息追加到内存会话；接入真实 superiud 后会由对应 Agent 处理。", projectName, p.Text)
+	if p.Agent != "" || p.Model != "" {
+		replyText = fmt.Sprintf("已收到你的消息（%s，Agent: %s，Model: %s）。\n\n> %s\n\n当前为 Mock 模式，已把消息追加到内存会话；接入真实 superiud 后会由对应 Agent 处理。", projectName, agent, modelLabelOrDefault(model), p.Text)
+	}
 	if p.ThreadID != "" {
 		replyText = fmt.Sprintf("已收到线程 `%s` 的新消息。\n\n> %s\n\nMock 模式已记录并更新线程状态。", p.ThreadID, p.Text)
 	}
@@ -901,6 +917,13 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 	// ApiBridge contract; the assistant reply is delivered via the messages
 	// event and the in-memory transcript.
 	return SendMessageResult{Ok: true, Message: &userCopy}, nil
+}
+
+func modelLabelOrDefault(model string) string {
+	if strings.TrimSpace(model) == "" {
+		return "默认模型"
+	}
+	return model
 }
 
 func splitRunes(text string, n int) []string {

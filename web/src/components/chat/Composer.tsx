@@ -1,6 +1,6 @@
 import * as React from 'react';
-import type { AgentKind, ModelOption } from '../../api/types';
-import { AgentIcon, agentDisplayName } from './AgentIcon';
+import type { AgentKind, ApiBridge, ModelOption } from '../../api/types';
+import { AgentIcon } from './AgentIcon';
 
 /* ------------------------------------------------------------------ */
 /* Draft cache (per conversation)                                      */
@@ -23,6 +23,75 @@ export function setDraft(key: string, text: string): void {
 
 export function clearDraft(key: string): void {
   draftCache.delete(key);
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent options + per-agent models                                    */
+/* ------------------------------------------------------------------ */
+
+export interface ComposerAgentOption {
+  id: string;
+  label: string;
+}
+
+export const COMPOSER_AGENTS: ComposerAgentOption[] = [
+  { id: 'pi', label: 'Pi' },
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'agy', label: 'Agy' },
+];
+
+const COMPOSER_AGENT_STORAGE_KEY = 'siu_composer_agent';
+
+export function getStoredComposerAgent(): string {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 'pi';
+    const saved = window.localStorage.getItem(COMPOSER_AGENT_STORAGE_KEY);
+    if (saved && COMPOSER_AGENTS.some((a) => a.id === saved)) return saved;
+  } catch {
+    /* storage unavailable: fall back to pi */
+  }
+  return 'pi';
+}
+
+export function storeComposerAgent(agentId: string): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(COMPOSER_AGENT_STORAGE_KEY, agentId);
+    }
+  } catch {
+    /* ignore storage failures */
+  }
+}
+
+export function composerAgentLabel(agentId: string): string {
+  return COMPOSER_AGENTS.find((a) => a.id === agentId)?.label ?? agentId;
+}
+
+/**
+ * Curated per-agent models. The empty-id entry is always the default model
+ * (sent as an omitted `model` field so the daemon/CLI uses its configured
+ * default, which is the safest and least error-prone choice).
+ */
+export function modelsForAgent(agentId: string): ModelOption[] {
+  switch (agentId) {
+    case 'claude':
+      return [
+        { id: '', label: 'Claude · 默认模型', group: 'Anthropic' },
+        { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', group: 'Anthropic' },
+        { id: 'claude-opus-4-1', label: 'Claude Opus 4.1', group: 'Anthropic' },
+      ];
+    case 'codex':
+      return [
+        { id: '', label: 'Codex · 默认模型', group: 'OpenAI' },
+        { id: 'gpt-5-codex', label: 'GPT-5 Codex', group: 'OpenAI' },
+      ];
+    case 'agy':
+      return [{ id: '', label: 'Agy · 默认模型', group: 'Gemini' }];
+    case 'pi':
+    default:
+      return [{ id: '', label: 'Pi · 默认模型', group: 'Pi' }];
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -142,6 +211,13 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!open) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setOpen(true);
+      }
+      return;
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (flat.length === 0) return;
@@ -167,7 +243,7 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
   let runningIndex = -1;
 
   return (
-    <div className="siu-model-select" ref={rootRef}>
+    <div className="siu-model-select" ref={rootRef} onKeyDown={onKeyDown}>
       <button
         type="button"
         ref={buttonRef}
@@ -175,7 +251,8 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        title="Choose model"
+        aria-label={`选择模型，当前 ${selected?.label ?? '默认模型'}`}
+        title="选择模型"
       >
         <span className="siu-model-btn-dot" aria-hidden="true" />
         <span className="siu-model-btn-label">{selected?.label ?? 'Model'}</span>
@@ -185,7 +262,7 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
       </button>
 
       {open && (
-        <div className="siu-model-pop" role="listbox" onKeyDown={onKeyDown}>
+        <div className="siu-model-pop" role="listbox">
           <div className="siu-model-search">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true">
               <circle cx="10.5" cy="10.5" r="5.8" stroke="currentColor" strokeWidth="1.7" />
@@ -195,10 +272,10 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
               ref={inputRef}
               type="text"
               className="siu-model-search-input"
-              placeholder="Search models…"
+              placeholder="搜索模型…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              aria-label="Search models"
+              aria-label="搜索模型"
               autoComplete="off"
               spellCheck={false}
             />
@@ -210,7 +287,7 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
                   setQuery('');
                   inputRef.current?.focus();
                 }}
-                aria-label="Clear search"
+                aria-label="清空搜索"
               >
                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none">
                   <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -220,7 +297,7 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
           </div>
 
           <div className="siu-model-list siu-scroll" ref={listRef}>
-            {flat.length === 0 && <div className="siu-model-empty">No matching models</div>}
+            {flat.length === 0 && <div className="siu-model-empty">没有匹配的模型</div>}
             {groups.map(({ group, items }) => (
               <div key={group} className="siu-model-group">
                 <div className="siu-model-group-title">{group}</div>
@@ -231,7 +308,7 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
                   const isActive = idx === activeIndex;
                   return (
                     <button
-                      key={m.id}
+                      key={m.id || '__default__'}
                       type="button"
                       role="option"
                       aria-selected={isSelected}
@@ -240,12 +317,10 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => choose(m)}
                     >
+                      <span className="siu-model-option-check" aria-hidden="true">
+                        {isSelected ? '✓' : ''}
+                      </span>
                       <span className="siu-model-option-label">{m.label}</span>
-                      {isSelected && (
-                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true">
-                          <path d="M5 12.5l4.2 4.2L19 7" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      )}
                     </button>
                   );
                 })}
@@ -256,6 +331,142 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
       )}
     </div>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* Slash commands                                                      */
+/* ------------------------------------------------------------------ */
+
+interface SlashCommand {
+  id: string;
+  label: string;
+  description: string;
+  text: string;
+}
+
+const SLASH_COMMANDS: SlashCommand[] = [
+  {
+    id: 'plan',
+    label: '/plan',
+    description: '先给我出一个实施计划，不要直接改代码',
+    text: '/plan 先给我出一个实施计划，不要直接改代码',
+  },
+  {
+    id: 'review',
+    label: '/review',
+    description: '帮我审查当前未提交的改动，列出问题和风险',
+    text: '/review 帮我审查当前未提交的改动，列出问题和风险',
+  },
+  {
+    id: 'test',
+    label: '/test',
+    description: '帮我运行测试并修复失败项',
+    text: '/test 帮我运行测试并修复失败项',
+  },
+  {
+    id: 'merge',
+    label: '/merge',
+    description: '把这个任务已完成的改动整理好，准备合并',
+    text: '/merge 把这个任务已完成的改动整理好，准备合并',
+  },
+];
+
+/* ------------------------------------------------------------------ */
+/* Project file listing (for @ references)                             */
+/* ------------------------------------------------------------------ */
+
+interface ProjectFileEntry {
+  path?: string;
+  name?: string;
+  type?: string;
+}
+
+function apiBase(): string {
+  if (typeof window === 'undefined') return '';
+  const w = window as Window & { __SUPERIU_API_BASE__?: string };
+  if (w.__SUPERIU_API_BASE__) return w.__SUPERIU_API_BASE__;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('api') || params.get('superiuApi') || '';
+}
+
+async function loadProjectFiles(
+  projectId: string,
+  threadId: string | undefined,
+  bridge: ApiBridge | undefined,
+): Promise<string[]> {
+  const files: string[] = [];
+  const seen = new Set<string>();
+  const seenDirs = new Set<string>();
+  const base = apiBase();
+
+  const listDir = async (dir: string): Promise<ProjectFileEntry[]> => {
+    const res = await fetch(`${base}/api/listProjectFiles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId,
+        threadId: threadId || undefined,
+        path: dir,
+        subPath: dir,
+        maxEntries: 200,
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as { files?: ProjectFileEntry[] };
+    return Array.isArray(data.files) ? data.files : [];
+  };
+
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (files.length >= 200 || depth > 2) return;
+    let entries: ProjectFileEntry[] = [];
+    try {
+      entries = await listDir(dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (files.length >= 200) break;
+      const entryPath = (entry.path || entry.name || '').replace(/^\.?\//, '');
+      if (!entryPath) continue;
+      if (entry.type === 'file' || (!entry.type && !entryPath.endsWith('/'))) {
+        if (!seen.has(entryPath)) {
+          seen.add(entryPath);
+          files.push(entryPath);
+        }
+      } else if (entry.type === 'dir' && depth < 2 && !seenDirs.has(entryPath)) {
+        seenDirs.add(entryPath);
+        const before = files.length;
+        await walk(entryPath, depth + 1);
+        // Preserve a directory name as a selectable path only if it yielded
+        // nothing; otherwise show the actual files underneath.
+        if (files.length === before) {
+          // keep dirs out of the file list
+        }
+      }
+    }
+  };
+
+  try {
+    await walk('', 0);
+  } catch {
+    /* fall through to context fallback */
+  }
+
+  if (files.length === 0 && bridge) {
+    try {
+      const ctx = await bridge.getContext({ projectId });
+      for (const f of ctx.files ?? []) {
+        const p = (f.path || '').replace(/^\.?\//, '');
+        if (p && !seen.has(p)) {
+          seen.add(p);
+          files.push(p);
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return files;
 }
 
 /* ------------------------------------------------------------------ */
@@ -271,10 +482,15 @@ export interface ComposerHandle {
 export interface ComposerProps {
   projectId: string;
   threadId?: string;
+  bridge?: ApiBridge;
   models?: ModelOption[];
   model?: string;
   onModelChange?: (modelId: string) => void;
+  /** Currently active lead/thread agent (informational). */
   agent?: AgentKind;
+  /** Selected agent for outgoing messages; defaults to localStorage / pi. */
+  composerAgent?: string;
+  onComposerAgentChange?: (agentId: string) => void;
   working?: boolean;
   contextPercent?: number;
   placeholder?: string;
@@ -290,10 +506,12 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
   {
     projectId,
     threadId,
-    models,
+    bridge,
     model,
     onModelChange,
     agent,
+    composerAgent,
+    onComposerAgentChange,
     working = false,
     contextPercent,
     placeholder = '输入消息，描述你想推进的事情…',
@@ -307,8 +525,25 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
   const key = draftKeyOf(projectId, threadId);
   const [text, setTextState] = React.useState<string>(() => getDraft(key));
   const [focused, setFocused] = React.useState(false);
+  const [internalAgent, setInternalAgent] = React.useState<string>(getStoredComposerAgent);
+  const [agentOpen, setAgentOpen] = React.useState(false);
+  const [agentActiveIndex, setAgentActiveIndex] = React.useState(0);
+  const [referenced, setReferenced] = React.useState<string[]>([]);
+  const [files, setFiles] = React.useState<string[]>([]);
+  const [filesLoading, setFilesLoading] = React.useState(false);
+  const [fileMenu, setFileMenu] = React.useState<{ query: string; start: number; end: number } | null>(null);
+  const [fileActive, setFileActive] = React.useState(0);
+  const [slashActive, setSlashActive] = React.useState(0);
+  const [slashDismissed, setSlashDismissed] = React.useState(false);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const keyRef = React.useRef(key);
+  const wrapRef = React.useRef<HTMLDivElement | null>(null);
+  const agentButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const agentOptionRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const filesProjectRef = React.useRef<string | null>(null);
+
+  const activeAgent = composerAgent ?? internalAgent;
+  const agentModels = React.useMemo(() => modelsForAgent(activeAgent), [activeAgent]);
 
   const resize = React.useCallback(() => {
     const ta = textareaRef.current;
@@ -334,12 +569,91 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
     keyRef.current = key;
     setTextState(getDraft(key));
     onDraftChange?.(getDraft(key));
+    setReferenced([]);
+    setFileMenu(null);
+    setSlashDismissed(false);
   }, [key, onDraftChange]);
 
   // Auto-resize whenever text changes.
   React.useEffect(() => {
     resize();
   }, [text, resize]);
+
+  // Keep menus inside the composer: click outside closes everything.
+  React.useEffect(() => {
+    if (!agentOpen && !fileMenu) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setAgentOpen(false);
+        setFileMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [agentOpen, fileMenu]);
+
+  // Focus the active agent option when the menu opens.
+  React.useEffect(() => {
+    if (!agentOpen) return;
+    const idx = COMPOSER_AGENTS.findIndex((a) => a.id === activeAgent);
+    const next = idx >= 0 ? idx : 0;
+    setAgentActiveIndex(next);
+    const t = window.setTimeout(() => agentOptionRefs.current[next]?.focus(), 0);
+    return () => window.clearTimeout(t);
+  }, [agentOpen, activeAgent]);
+
+  const fileMenuOpen = fileMenu !== null;
+
+  // Lazily load project files the first time the @ menu opens for a project.
+  React.useEffect(() => {
+    if (!fileMenuOpen) return;
+    if (filesProjectRef.current === projectId) return;
+    filesProjectRef.current = projectId;
+    let cancelled = false;
+    setFilesLoading(true);
+    loadProjectFiles(projectId, threadId, bridge)
+      .then((list) => {
+        if (cancelled) return;
+        setFiles(list);
+      })
+      .catch(() => {
+        if (!cancelled) setFiles([]);
+      })
+      .finally(() => {
+        if (!cancelled) setFilesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fileMenuOpen, projectId, threadId, bridge]);
+
+  const fileQuery = fileMenu?.query ?? '';
+  const filteredFiles = React.useMemo(() => {
+    if (!fileMenu) return [];
+    const q = fileQuery.trim().toLowerCase();
+    const list = q
+      ? files.filter((p) => p.toLowerCase().includes(q))
+      : files;
+    return list.slice(0, 50);
+  }, [fileMenu, fileQuery, files]);
+
+  const slashQuery =
+    !slashDismissed && text.startsWith('/') && !/\s/.test(text) ? text.slice(1).toLowerCase() : null;
+  const slashItems = React.useMemo(() => {
+    if (slashQuery === null) return [];
+    return SLASH_COMMANDS.filter(
+      (c) => c.id.startsWith(slashQuery) || c.label.toLowerCase().startsWith(`/${slashQuery}`),
+    );
+  }, [slashQuery]);
+  const slashMenuOpen = slashQuery !== null && slashItems.length > 0;
+
+  React.useEffect(() => {
+    setSlashActive(0);
+  }, [slashQuery]);
+
+  React.useEffect(() => {
+    setFileActive(0);
+  }, [fileQuery]);
 
   React.useImperativeHandle(
     ref,
@@ -362,17 +676,195 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
     [text, updateText],
   );
 
+  const changeAgent = (agentId: string) => {
+    storeComposerAgent(agentId);
+    setInternalAgent(agentId);
+    setAgentOpen(false);
+    onComposerAgentChange?.(agentId);
+    onModelChange?.('');
+    agentButtonRef.current?.focus();
+  };
+
+  const onAgentButtonKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (!agentOpen) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setAgentOpen(true);
+      }
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const dir = e.key === 'ArrowDown' ? 1 : -1;
+      const next = (agentActiveIndex + dir + COMPOSER_AGENTS.length) % COMPOSER_AGENTS.length;
+      setAgentActiveIndex(next);
+      agentOptionRefs.current[next]?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setAgentOpen(false);
+    }
+  };
+
+  const onAgentOptionKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const dir = e.key === 'ArrowDown' ? 1 : -1;
+      const next = (index + dir + COMPOSER_AGENTS.length) % COMPOSER_AGENTS.length;
+      setAgentActiveIndex(next);
+      agentOptionRefs.current[next]?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setAgentOpen(false);
+      agentButtonRef.current?.focus();
+    } else if (e.key === 'Tab') {
+      setAgentOpen(false);
+    }
+  };
+
+  const removeReference = (path: string) => {
+    setReferenced((prev) => prev.filter((p) => p !== path));
+  };
+
+  const detectFileMenu = (value: string, cursor: number) => {
+    const upto = value.slice(0, cursor);
+    const at = upto.lastIndexOf('@');
+    if (at < 0) {
+      setFileMenu(null);
+      return;
+    }
+    const between = value.slice(at + 1, cursor);
+    if (/\s/.test(between)) {
+      setFileMenu(null);
+      return;
+    }
+    const prevChar = at > 0 ? value[at - 1] : '';
+    if (prevChar && !/\s/.test(prevChar)) {
+      setFileMenu(null);
+      return;
+    }
+    setFileMenu({ query: between, start: at, end: cursor });
+  };
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value;
+    const cursor = e.target.selectionStart ?? value.length;
+    updateText(value);
+    setSlashDismissed(false);
+    // Slash commands only compete at the very start of the input.
+    if (value.startsWith('/') && !/\s/.test(value)) {
+      setFileMenu(null);
+      return;
+    }
+    detectFileMenu(value, cursor);
+  };
+
+  const chooseFile = (path: string) => {
+    if (!fileMenu) return;
+    const before = text.slice(0, fileMenu.start);
+    const after = text.slice(fileMenu.end);
+    const inserted = `@${path} `;
+    const next = `${before}${inserted}${after}`;
+    updateText(next);
+    setReferenced((prev) => (prev.includes(path) ? prev : [...prev, path]));
+    setFileMenu(null);
+    const nextCursor = before.length + inserted.length;
+    window.setTimeout(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = nextCursor;
+    }, 0);
+  };
+
+  const chooseSlash = (cmd: SlashCommand) => {
+    updateText(cmd.text);
+    setSlashDismissed(true);
+    setFileMenu(null);
+    window.setTimeout(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = ta.value.length;
+    }, 0);
+  };
+
   const submit = () => {
     const value = text.trim();
     if (!value || disabled || working) return;
+    const finalText =
+      referenced.length > 0
+        ? `${value}\n\n（参考文件：${referenced.join('、')}）`
+        : value;
     updateText('');
-    onSend(value);
+    setReferenced([]);
+    setFileMenu(null);
+    setSlashDismissed(false);
+    onSend(finalText);
     window.setTimeout(() => textareaRef.current?.focus(), 0);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+
+    if (fileMenu) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (filteredFiles.length > 0) setFileActive((i) => (i + 1) % filteredFiles.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (filteredFiles.length > 0) setFileActive((i) => (i - 1 + filteredFiles.length) % filteredFiles.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const picked = filteredFiles[fileActive] ?? filteredFiles[0];
+        if (picked) chooseFile(picked);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFileMenu(null);
+        return;
+      }
+    }
+
+    if (slashMenuOpen) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashActive((i) => (i + 1) % slashItems.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashActive((i) => (i - 1 + slashItems.length) % slashItems.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const picked = slashItems[slashActive] ?? slashItems[0];
+        if (picked) chooseSlash(picked);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSlashDismissed(true);
+        return;
+      }
+    }
+
+    if (e.key === 'Backspace' && text === '' && referenced.length > 0 && !fileMenu) {
+      e.preventDefault();
+      setReferenced((prev) => prev.slice(0, -1));
+      return;
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
-      if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       submit();
     }
@@ -388,15 +880,104 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
   const ctxHigh = pctValue !== undefined && pctValue > 80;
 
   return (
-    <div className={`siu-composer-wrap ${focused ? 'is-focused' : ''}`}>
+    <div className={`siu-composer-wrap ${focused ? 'is-focused' : ''}`} ref={wrapRef}>
       <div className={`siu-composer ${focused ? 'is-focused' : ''} ${working ? 'is-working' : ''}`}>
+        {fileMenu && (
+          <div className="siu-composer-pop siu-file-pop" role="listbox" aria-label="引用项目文件">
+            <div className="siu-pop-head">
+              <span>引用项目文件</span>
+              <span className="siu-pop-hint">
+                {fileQuery ? `筛选：${fileQuery}` : '↑↓ 选择 · Enter 确认 · Esc 关闭'}
+              </span>
+            </div>
+            <div className="siu-pop-list siu-scroll">
+              {filesLoading && files.length === 0 && (
+                <div className="siu-pop-empty">正在加载项目文件…</div>
+              )}
+              {!filesLoading && filteredFiles.length === 0 && (
+                <div className="siu-pop-empty">
+                  {files.length === 0 ? '未找到项目文件' : '没有匹配的文件'}
+                </div>
+              )}
+              {filteredFiles.map((path, idx) => (
+                <button
+                  key={path}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === fileActive}
+                  className={`siu-pop-item ${idx === fileActive ? 'is-active' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setFileActive(idx)}
+                  onClick={() => chooseFile(path)}
+                >
+                  <span className="siu-pop-item-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
+                      <path d="M7 3.8h7.2L18.5 8v12.2H7z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+                      <path d="M14 4v4.3h4.3" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span className="siu-pop-item-label">{path}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {slashMenuOpen && !fileMenu && (
+          <div className="siu-composer-pop siu-slash-pop" role="listbox" aria-label="斜杠命令">
+            <div className="siu-pop-head">
+              <span>快捷指令</span>
+              <span className="siu-pop-hint">↑↓ 选择 · Enter 填入 · Esc 关闭</span>
+            </div>
+            <div className="siu-pop-list">
+              {slashItems.map((cmd, idx) => (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === slashActive}
+                  className={`siu-pop-item ${idx === slashActive ? 'is-active' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setSlashActive(idx)}
+                  onClick={() => chooseSlash(cmd)}
+                >
+                  <span className="siu-slash-label">{cmd.label}</span>
+                  <span className="siu-slash-desc">{cmd.description}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {referenced.length > 0 && (
+          <div className="siu-composer-refs" aria-label="已引用文件">
+            {referenced.map((path) => (
+              <span className="siu-composer-ref" key={path}>
+                <span className="siu-composer-ref-path" title={path}>
+                  {path}
+                </span>
+                <button
+                  type="button"
+                  className="siu-composer-ref-remove"
+                  aria-label={`移除引用 ${path}`}
+                  onClick={() => removeReference(path)}
+                >
+                  <svg viewBox="0 0 24 24" width="11" height="11" fill="none" aria-hidden="true">
+                    <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           className="siu-composer-input siu-scroll"
           value={text}
           rows={1}
           placeholder={placeholder}
-          onChange={(e) => updateText(e.target.value)}
+          onChange={handleTextChange}
           onKeyDown={onKeyDown}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
@@ -407,13 +988,58 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
 
         <div className="siu-composer-bar">
           <div className="siu-composer-left">
-            <ModelSelect models={models} value={model} onChange={onModelChange} />
-            {agent && (
-              <span className="siu-composer-agent" title={`Lead agent: ${agentDisplayName(agent)}`}>
-                <AgentIcon agent={agent} size={14} bare />
-                <span>{agentDisplayName(agent)}</span>
-              </span>
-            )}
+            <div className="siu-agent-select">
+              <button
+                type="button"
+                ref={agentButtonRef}
+                className={`siu-agent-btn ${agentOpen ? 'is-open' : ''}`}
+                onClick={() => setAgentOpen((v) => !v)}
+                onKeyDown={onAgentButtonKeyDown}
+                aria-haspopup="menu"
+                aria-expanded={agentOpen}
+                aria-label={`切换 Agent，当前 ${composerAgentLabel(activeAgent)}`}
+                title={`当前 Agent：${composerAgentLabel(activeAgent)}`}
+              >
+                <AgentIcon agent={activeAgent} size={14} bare />
+                <span className="siu-agent-btn-label">{composerAgentLabel(activeAgent)}</span>
+                <svg className="siu-agent-btn-chevron" viewBox="0 0 24 24" width="11" height="11" fill="none" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              {agentOpen && (
+                <div className="siu-agent-menu" role="menu" aria-label="选择 Agent">
+                  {COMPOSER_AGENTS.map((option, idx) => {
+                    const selected = option.id === activeAgent;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        ref={(el) => {
+                          agentOptionRefs.current[idx] = el;
+                        }}
+                        className={`siu-composer-agent-option ${selected ? 'is-selected' : ''} ${
+                          idx === agentActiveIndex ? 'is-active' : ''
+                        }`}
+                        onMouseEnter={() => setAgentActiveIndex(idx)}
+                        onFocus={() => setAgentActiveIndex(idx)}
+                        onKeyDown={(e) => onAgentOptionKeyDown(e, idx)}
+                        onClick={() => changeAgent(option.id)}
+                      >
+                        <span className="siu-composer-agent-option-check" aria-hidden="true">
+                          {selected ? '✓' : ''}
+                        </span>
+                        <AgentIcon agent={option.id} size={15} bare />
+                        <span className="siu-composer-agent-option-label">{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <ModelSelect models={agentModels} value={model} onChange={onModelChange} />
           </div>
 
           <div className="siu-composer-right">
@@ -472,7 +1098,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
       </div>
       <div className="siu-composer-hint">
         <span>
-          <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 换行
+          <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 换行 · <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 指令
         </span>
       </div>
     </div>

@@ -10,7 +10,14 @@ import type {
 } from '../../api/types';
 import { AgentIcon } from './AgentIcon';
 import { MessageList } from './MessageList';
-import { Composer, type ComposerHandle } from './Composer';
+import {
+  Composer,
+  composerAgentLabel,
+  getStoredComposerAgent,
+  modelsForAgent,
+  type ComposerHandle,
+} from './Composer';
+import { InlineApprovalBar } from './InlineApprovalBar';
 import { EmptyState } from './EmptyState';
 import { WorkingStrip } from './WorkingStrip';
 import { matchesConversationEvent, mergeChatMessages } from './messageMerge';
@@ -26,6 +33,7 @@ export interface ChatViewProps {
   onOpenTask?: (id: string) => void;
   onOpenThread?: (id: string) => void;
   onOpenPanel?: (tab: 'tasks' | 'context' | 'diff') => void;
+  onOpenInbox?: () => void;
 }
 
 function getBridge(explicit?: ApiBridge): ApiBridge | undefined {
@@ -53,6 +61,7 @@ export function ChatView({
   onOpenTask,
   onOpenThread,
   onOpenPanel,
+  onOpenInbox,
 }: ChatViewProps) {
   const bridge = getBridge(bridgeProp);
   const currentThreadId = normalizeThread(threadId);
@@ -63,7 +72,8 @@ export function ChatView({
   const [loading, setLoading] = React.useState<boolean>(true);
   const [error, setError] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState(false);
-  const [selectedModel, setSelectedModel] = React.useState<string | undefined>(undefined);
+  const [composerAgent, setComposerAgent] = React.useState<string>(() => getStoredComposerAgent());
+  const [selectedModel, setSelectedModel] = React.useState<string>('');
   const [scrolled, setScrolled] = React.useState(false);
   const [atBottom, setAtBottom] = React.useState(true);
 
@@ -75,7 +85,6 @@ export function ChatView({
   const mountedRef = React.useRef(true);
   const bootstrapRef = React.useRef<BootstrapData | null>(null);
   const errorSourceRef = React.useRef<'messages' | 'bootstrap' | null>(null);
-  const selectedModelProjectRef = React.useRef<string | null>(null);
   const atBottomRef = React.useRef(true);
   const forceScrollRef = React.useRef(true);
   const scrolledRef = React.useRef(false);
@@ -178,16 +187,6 @@ export function ChatView({
         setBootstrap(data);
         bootstrapRef.current = data;
         setScopedError('bootstrap', null);
-        const models = data.models ?? [];
-        const project = (data.projects ?? []).find((p) => p.id === projectId);
-        const sameProject = selectedModelProjectRef.current === projectId;
-        selectedModelProjectRef.current = projectId;
-        setSelectedModel((prev) => {
-          if (sameProject && prev) return prev;
-          if (project?.leadModel) return project.leadModel;
-          if (models.length > 0) return models[0].id;
-          return undefined;
-        });
       } catch (e) {
         if (!silent && mountedRef.current && req === bootReqRef.current) {
           setScopedError('bootstrap', '无法加载项目信息，请检查连接后重试');
@@ -200,8 +199,7 @@ export function ChatView({
   // Reset the selected model whenever the project changes so a previous
   // project's model id is never sent to the new project.
   React.useEffect(() => {
-    selectedModelProjectRef.current = null;
-    setSelectedModel(undefined);
+    setSelectedModel('');
   }, [projectId]);
 
   // Initial load + reload when conversation changes.
@@ -239,6 +237,8 @@ export function ChatView({
         setMessages((prev) => mergeChatMessages(prev, ev.messages ?? []));
         setScopedError('messages', null);
         setLoading(false);
+      } else if (ev.type === 'inbox') {
+        setBootstrap((prev) => (prev ? { ...prev, inbox: ev.items } : prev));
       } else if (ev.type === 'threads' || ev.type === 'snapshot') {
         void loadBootstrap(true);
         void loadMessages({ silent: true });
@@ -291,10 +291,23 @@ export function ChatView({
   const headerTitle = title || fetchedTitle || project?.name || 'Conversation';
 
   const selectedModelLabel = React.useMemo(() => {
-    if (!selectedModel) return project?.leadModel || 'Model';
-    const found = models.find((m) => m.id === selectedModel);
-    return found ? found.label : selectedModel;
-  }, [selectedModel, models, project]);
+    const options = modelsForAgent(composerAgent);
+    const found = options.find((m) => m.id === selectedModel);
+    if (found) return found.label;
+    if (selectedModel) return `${composerAgentLabel(composerAgent)} · ${selectedModel}`;
+    const defaultOpt = options[0];
+    return defaultOpt ? defaultOpt.label : `${composerAgentLabel(composerAgent)} · 默认模型`;
+  }, [selectedModel, composerAgent]);
+
+  const inlineInboxItems = React.useMemo(
+    () =>
+      (bootstrap?.inbox ?? []).filter(
+        (item) =>
+          item.projectId === projectId &&
+          (item.kind === 'approval' || item.kind === 'permission' || item.kind === 'question'),
+      ),
+    [bootstrap, projectId],
+  );
 
   /* ---------------------------- actions --------------------------- */
 
@@ -324,7 +337,8 @@ export function ChatView({
           projectId,
           threadId: currentThreadId,
           text: trimmed,
-          model: selectedModel,
+          agent: composerAgent,
+          model: selectedModel || undefined,
         });
         if (res && res.ok === false) {
           throw new Error('Failed to send message');
@@ -346,7 +360,7 @@ export function ChatView({
         setSending(false);
       }
     },
-    [bridge, projectId, currentThreadId, selectedModel, setScopedError],
+    [bridge, projectId, currentThreadId, selectedModel, composerAgent, setScopedError],
   );
 
   const handleStop = React.useCallback(async () => {
@@ -358,13 +372,14 @@ export function ChatView({
     }
   }, [bridge, projectId, currentThreadId, setScopedError]);
 
-  const handleModelChange = React.useCallback(
-    (modelId: string) => {
-      selectedModelProjectRef.current = projectId;
-      setSelectedModel(modelId);
-    },
-    [projectId],
-  );
+  const handleModelChange = React.useCallback((modelId: string) => {
+    setSelectedModel(modelId);
+  }, []);
+
+  const handleComposerAgentChange = React.useCallback((agentId: string) => {
+    setComposerAgent(agentId);
+    setSelectedModel('');
+  }, []);
 
   const handlePickSuggestion = React.useCallback((prompt: string) => {
     composerRef.current?.setText(prompt);
@@ -435,7 +450,7 @@ export function ChatView({
           <h1 className="siu-chat-title" title={headerTitle}>
             {headerTitle}
           </h1>
-          <span className="siu-chat-model-pill" title={selectedModel || selectedModelLabel}>
+          <span className="siu-chat-model-pill" title={selectedModelLabel}>
             {selectedModelLabel}
           </span>
         </div>
@@ -543,14 +558,25 @@ export function ChatView({
       <div className="siu-chat-footer">
         <div className="siu-chat-footer-inner">
           <WorkingStrip workers={workingWorkers} onOpenThread={onOpenThread} />
+          <InlineApprovalBar
+            items={inlineInboxItems}
+            bridge={bridge}
+            onAnswered={() => {
+              void loadBootstrap(true);
+            }}
+            onOpenInbox={onOpenInbox}
+          />
           <Composer
             ref={composerRef}
             projectId={projectId}
             threadId={currentThreadId}
+            bridge={bridge}
             models={models}
             model={selectedModel}
             onModelChange={handleModelChange}
             agent={currentAgent}
+            composerAgent={composerAgent}
+            onComposerAgentChange={handleComposerAgentChange}
             working={working}
             contextPercent={contextPercent}
             disabled={!bridge}

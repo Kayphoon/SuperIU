@@ -251,6 +251,7 @@ type SendMessageParams struct {
 	ProjectID string `json:"projectId"`
 	ThreadID  string `json:"threadId,omitempty"`
 	Text      string `json:"text"`
+	Agent     string `json:"agent,omitempty"`
 	Model     string `json:"model,omitempty"`
 }
 
