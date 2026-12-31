@@ -345,6 +345,19 @@ func (x *settled) newWork() harness.Observation {
 	return next
 }
 
+// done returns a completion observation for the follow-up turn that cannot
+// predate the working observation of that turn. finished() reads the wall
+// clock, while newWork() is one millisecond after the previous end, so when
+// the follow-up starts in the same millisecond the wall clock can still be
+// behind the fake working observation.
+func (x *settled) done(reply string) harness.Observation {
+	o := finished(reply)
+	if at := x.newWork().Turn.At; o.Turn.At < at {
+		o.Turn.At = at
+	}
+	return o
+}
+
 // check runs after the input was acknowledged and the next work was seen.
 func (x *settled) check(t *testing.T) {
 	t.Helper()
@@ -375,7 +388,7 @@ func (x *settled) check(t *testing.T) {
 		t.Fatalf("lost note: turn=%q want %q progress=%+v done error=%q", got.Turn, x.second, p, r.Error)
 	}
 	// The result of the second turn is reported once, and only once.
-	d.show(x.pane, finished("第二轮结果"))
+	d.show(x.pane, x.done("第二轮结果"))
 	if reports := d.state().Reports; len(reports) != 1 || len(reports[0].Items) != 1 {
 		t.Fatalf("missing or repeated result: %+v", reports)
 	}
