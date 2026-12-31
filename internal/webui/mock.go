@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -666,6 +667,13 @@ func (m *MockBridge) GetMessages(ctx context.Context, p GetMessagesParams) (GetM
 	}
 	msgs := cloneMessages(m.messages[key])
 	hasMore := false
+	if p.Before != "" {
+		if idx := indexMessageID(msgs, p.Before); idx >= 0 {
+			msgs = msgs[:idx]
+		} else if n, err := strconv.Atoi(p.Before); err == nil && n >= 0 && n <= len(msgs) {
+			msgs = msgs[:n]
+		}
+	}
 	if p.Limit > 0 && len(msgs) > p.Limit {
 		msgs = msgs[len(msgs)-p.Limit:]
 		hasMore = true
@@ -806,12 +814,15 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 		Parts:   []ContentPart{textPart(replyText)},
 	}
 	m.messages[key] = append(m.messages[key], userMsg, reply)
-	replyCopy := cloneMessage(reply)
+	userCopy := cloneMessage(userMsg)
 	msgs := cloneMessages([]ChatMessage{userMsg, reply})
 	m.mu.Unlock()
 
 	m.hub.Publish(PushEvent{Type: "messages", ProjectID: p.ProjectID, ThreadID: p.ThreadID, Messages: msgs})
-	return SendMessageResult{Ok: true, Message: &replyCopy}, nil
+	// SendMessageResult.Message is the user's just-sent message per the
+	// ApiBridge contract; the assistant reply is delivered via the messages
+	// event and the in-memory transcript.
+	return SendMessageResult{Ok: true, Message: &userCopy}, nil
 }
 
 func (m *MockBridge) Interrupt(ctx context.Context, p InterruptParams) (OKResult, error) {
@@ -1084,6 +1095,15 @@ func (m *MockBridge) contextForLocked(projectID string) *ContextData {
 		m.contexts[projectID] = cd
 	}
 	return cd
+}
+
+func indexMessageID(msgs []ChatMessage, id string) int {
+	for i := range msgs {
+		if msgs[i].ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 // --- cloning helpers (all slices are copied so JSON encoding never races
