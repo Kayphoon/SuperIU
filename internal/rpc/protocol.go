@@ -26,6 +26,8 @@ type Request struct {
 	After string `json:",omitempty"`
 	// Item names one queued message for resend and discard.
 	Item string `json:",omitempty"`
+	// ID names one memory note for the WebUI editMemory operation.
+	ID string `json:",omitempty"`
 	// Session and Event come from a CLI hook on the same machine.
 	Session string `json:",omitempty"`
 	Event   string `json:",omitempty"`
@@ -63,7 +65,7 @@ type Request struct {
 // Reads tells which operations change nothing and can be repeated freely.
 func (q Request) Reads() bool {
 	switch q.Op {
-	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "mcpInfo", "mcpRead":
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "mcpInfo", "mcpRead":
 		return true
 	}
 	return false
@@ -131,4 +133,9 @@ type Response struct {
 	Handwritten []string `json:",omitempty"`
 	MemoryNotes []string `json:",omitempty"`
 	DigestLines []string `json:",omitempty"`
+
+	// GitStatus is promoted to the top level for projectDiff only.
+	*GitStatus `json:",omitempty"`
+	// ReadFileResult is promoted to the top level for readFile only.
+	*ReadFileResult `json:",omitempty"`
 }
