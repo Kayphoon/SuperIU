@@ -448,3 +448,25 @@
   font-size: 11.5px;
   color: var(--siu-usage-text-muted);
 }
+
+/* Topbar mount: align with 28px topbar buttons, 8px total gap to the next
+ * action (topbar-actions has 4px gap, so add 4px margin-right). */
+.siu-topbar-usage {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  margin-right: 4px;
+}
+
+.siu-topbar-usage:empty {
+  display: none;
+}
+
+.siu-topbar-usage .siu-usage {
+  height: 28px;
+}
+
+.siu-topbar-usage .siu-usage-badge {
+  height: 28px;
+  padding: 0 8px 0 5px;
+}

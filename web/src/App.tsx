@@ -14,6 +14,7 @@ import { SearchView } from './components/search';
 import { ThreadTabs, useOpenTabs, tabKeyOf, type OpenTab } from './components/tabs';
 import { ProjectFileTree } from './components/filetree';
 import { useInboxNotifier } from './components/notify';
+import { UsageBadge } from './components/usage';
 
 type MainView = 'chat' | 'inbox' | 'board' | 'search';
 type Theme = 'light' | 'dark';
@@ -479,6 +480,16 @@ export function App() {
               </span>
             </div>
             <div className="siu-topbar-actions">
+              {activeProjectId && (
+                <span className="siu-topbar-usage">
+                  <UsageBadge
+                    projectId={activeProjectId}
+                    threadId={threadId || undefined}
+                    bridge={bridge}
+                    compact
+                  />
+                </span>
+              )}
               <button
                 type="button"
                 className="siu-topbar-btn"

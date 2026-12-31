@@ -1,35 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { ApiBridge } from '../../api/types';
+import type { ApiBridge, UsageSessionStats, UsageStats } from '../../api/types';
+export type { UsageSessionStats, UsageStats };
 import './usage.css';
-
-export interface UsageSessionStats {
-  threadId: string;
-  title?: string;
-  agent?: string;
-  model?: string;
-  totalTokens: number;
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens?: number;
-  costUSD: number;
-  contextWindow?: number;
-  lastContextTokens?: number;
-}
-
-export interface UsageStats {
-  ok: boolean;
-  totalTokens: number;
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens?: number;
-  costUSD: number;
-  contextWindow: number;
-  lastContextTokens: number;
-  sessions: UsageSessionStats[];
-  updatedAt?: string;
-}
 
 export interface UsageBadgeProps {
   projectId: string;
