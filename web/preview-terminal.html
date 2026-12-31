@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuperIU · TerminalDrawer Preview</title>
+    <style>
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: #0b0b0d;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <!--
+      Build (writes web/terminal-preview.js + web/terminal-preview.css, not committed):
+        npx --yes esbuild web/src/components/terminal/preview.tsx \
+          --bundle --outfile=web/terminal-preview.js --loader:.css=css
+
+      URL parameters:
+        ?placement=bottom|right   switch drawer placement
+    -->
+    <script src="./terminal-preview.js"></script>
+  </body>
+</html>
