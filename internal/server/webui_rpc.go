@@ -66,36 +66,46 @@ func (s *Server) editMemory(q rpc.Request) rpc.Response {
 		if current.Home || current.Archived || current.Root != p.Root {
 			return errors.New("project context unavailable")
 		}
-		if q.Rev != 0 && current.Rev != q.Rev {
-			return projects.ErrConflict
+		if current.RequestDone(q.RequestID) {
+			return nil
 		}
-		if q.ID != "" {
-			i := slices.IndexFunc(current.Notes, func(n projects.Note) bool { return n.ID == q.ID })
-			if i < 0 {
-				return fmt.Errorf("unknown note: %w", projects.ErrConflict)
+		apply := func() error {
+			if q.Rev != 0 && current.Rev != q.Rev {
+				return projects.ErrConflict
 			}
-			n := current.Notes[i]
-			if q.Old != "" && q.Old != n.Text {
-				return fmt.Errorf("记忆原文不匹配: %w", projects.ErrConflict)
-			}
-			if n.Digest {
-				_, err := current.MemoryEdit(n.Text, q.New)
+			if q.ID != "" {
+				i := slices.IndexFunc(current.Notes, func(n projects.Note) bool { return n.ID == q.ID })
+				if i < 0 {
+					return fmt.Errorf("unknown note: %w", projects.ErrConflict)
+				}
+				n := current.Notes[i]
+				if q.Old != "" && q.Old != n.Text {
+					return fmt.Errorf("记忆原文不匹配: %w", projects.ErrConflict)
+				}
+				if n.Digest {
+					_, err := current.MemoryEdit(n.Text, q.New)
+					return err
+				}
+				if at := strings.Index(current.Memory, n.Text); at < 0 || at != strings.LastIndex(current.Memory, n.Text) {
+					return fmt.Errorf("记忆原文不存在或有多处匹配: %w", projects.ErrConflict)
+				}
+				_, err := current.EditMemory("", n.Text, q.New)
 				return err
 			}
-			if at := strings.Index(current.Memory, n.Text); at < 0 || at != strings.LastIndex(current.Memory, n.Text) {
+			if strings.TrimSpace(q.Old) == "" {
+				return errors.New("请提供要修改的原文或记忆 ID")
+			}
+			if at := strings.Index(current.Memory, q.Old); at < 0 || at != strings.LastIndex(current.Memory, q.Old) {
 				return fmt.Errorf("记忆原文不存在或有多处匹配: %w", projects.ErrConflict)
 			}
-			_, err := current.EditMemory("", n.Text, q.New)
+			_, err := current.EditMemory("", q.Old, q.New)
 			return err
 		}
-		if strings.TrimSpace(q.Old) == "" {
-			return errors.New("请提供要修改的原文或记忆 ID")
+		if err := apply(); err != nil {
+			return err
 		}
-		if at := strings.Index(current.Memory, q.Old); at < 0 || at != strings.LastIndex(current.Memory, q.Old) {
-			return fmt.Errorf("记忆原文不存在或有多处匹配: %w", projects.ErrConflict)
-		}
-		_, err := current.EditMemory("", q.Old, q.New)
-		return err
+		current.MarkRequest(q.RequestID)
+		return nil
 	})
 	return s.changed("", err)
 }

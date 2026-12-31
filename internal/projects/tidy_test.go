@@ -15,7 +15,7 @@ func TestTidyUpgradeAndEvents(t *testing.T) {
 	const old = `{"Version":3,"Active":"p","Projects":[{"ID":"p","Name":"A","Memory":"手写"}]}`
 	check(t, os.WriteFile(path, []byte(old), 0600))
 	s := openStore(t, path)
-	if s.Snapshot().Version != 4 {
+	if s.Snapshot().Version != stateVersion {
 		t.Fatal(s.Snapshot())
 	}
 	b, err := os.ReadFile(path + ".v3.bak")

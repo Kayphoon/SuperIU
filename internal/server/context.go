@@ -25,21 +25,48 @@ func (s *Server) contextCommand(project projects.Project, caller projects.Thread
 		if p.Home && (t.ID != p.PrimaryID || q.Event != "remember") {
 			return errors.New("助手只能用 remember 记录自己的记忆")
 		}
+		if p.RequestDone(q.RequestID) {
+			switch q.Event {
+			case "remember":
+				text = "记住了：" + strings.Join(strings.Fields(q.Text), " ")
+				return nil
+			case "edit_memory":
+				text = "已更新项目记忆。"
+				return nil
+			case "add_files":
+				n := 0
+				if q.Paths != nil {
+					n = len(*q.Paths)
+				}
+				text = fmt.Sprintf("已添加 %d 个项目文件。", n)
+				return nil
+			}
+		}
 		switch q.Event {
 		case "remember":
 			note, err := p.RememberFrom(t.ID, q.Text)
-			text = "记住了：" + note.Text
+			if err == nil {
+				p.MarkRequest(q.RequestID)
+				text = "记住了：" + note.Text
+			}
 			return err
 		case "edit_memory":
 			_, err := p.EditMemory(t.ID, q.Old, q.New)
-			text = "已更新项目记忆。"
+			if err == nil {
+				p.MarkRequest(q.RequestID)
+				text = "已更新项目记忆。"
+			}
 			return err
 		case "add_files":
 			if q.Paths == nil || q.Pinned {
 				return errors.New("请提供项目文件路径，只有用户可以置顶")
 			}
+			if err := p.AddFiles(*q.Paths, false); err != nil {
+				return err
+			}
+			p.MarkRequest(q.RequestID)
 			text = fmt.Sprintf("已添加 %d 个项目文件。", len(*q.Paths))
-			return p.AddFiles(*q.Paths, false)
+			return nil
 		}
 		return errors.New("未知项目命令")
 	})
