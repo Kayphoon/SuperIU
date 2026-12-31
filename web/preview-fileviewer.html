@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuperIU · FileViewerModal Preview</title>
+    <script>
+      // Apply theme early to avoid a flash; preview.tsx also syncs from the URL.
+      (function () {
+        var p = new URLSearchParams(location.search);
+        var t = p.get('theme');
+        if (t !== 'dark' && t !== 'light') t = 'dark';
+        document.documentElement.dataset.theme = t;
+      })();
+    </script>
+    <link rel="stylesheet" href="./fileviewer-preview.css" />
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+        margin: 0;
+      }
+      body {
+        background: #0b0b0d;
+      }
+      html[data-theme='light'] body {
+        background: #f5f5f7;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <!--
+      Build (writes web/fileviewer-preview.js + web/fileviewer-preview.css, not committed):
+        npx --yes esbuild web/src/components/fileviewer/preview.tsx \
+          --bundle --outfile=web/fileviewer-preview.js --loader:.css=css
+
+      URL parameters:
+        ?theme=dark|light
+        ?file=src/components/chat/App.tsx
+    -->
+    <script src="./fileviewer-preview.js"></script>
+  </body>
+</html>
