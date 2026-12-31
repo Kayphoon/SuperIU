@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuperIU · Merge Train Preview</title>
+    <script>
+      // Apply theme early to avoid a flash; preview.tsx also syncs from the URL.
+      (function () {
+        var p = new URLSearchParams(location.search);
+        var t = p.get('theme');
+        if (t !== 'dark' && t !== 'light') t = 'dark';
+        document.documentElement.dataset.theme = t;
+      })();
+    </script>
+    <link rel="stylesheet" href="./mergetrain-preview.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <!--
+      Build (writes web/mergetrain-preview.js + web/mergetrain-preview.css, not committed):
+        npx --yes esbuild web/src/components/mergetrain/preview.tsx \
+          --bundle --outfile=web/mergetrain-preview.js --loader:.css=css
+
+      URL parameters:
+        ?theme=dark|light
+        ?compact=1
+    -->
+    <script src="./mergetrain-preview.js"></script>
+  </body>
+</html>
