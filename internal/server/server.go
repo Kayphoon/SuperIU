@@ -213,6 +213,10 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		return s.projectDiff(q)
 	case "readFile":
 		return s.readFile(q)
+	case "writeFile":
+		return s.writeFile(q)
+	case "searchMessages":
+		return s.searchMessages(q)
 	}
 	state := s.store.Snapshot()
 	var p projects.Project
