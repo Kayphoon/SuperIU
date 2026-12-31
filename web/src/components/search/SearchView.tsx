@@ -114,7 +114,7 @@ const iconProps = {
   strokeLinecap: 'round' as const,
   strokeLinejoin: 'round' as const,
   'aria-hidden': true,
-  className: 'siu-search-icon',
+  className: 'siu-searchview-icon',
 };
 
 function SearchIcon() {
@@ -144,7 +144,7 @@ function CloseIcon() {
 
 function ChevronIcon() {
   return (
-    <svg {...iconProps} className="siu-search-icon siu-search-chevron">
+    <svg {...iconProps} className="siu-searchview-icon siu-searchview-chevron">
       <path d="m6 9 6 6 6-6" />
     </svg>
   );
@@ -253,7 +253,7 @@ function renderSnippet(text: string, ranges: HighlightRange[]): ReactNode {
       nodes.push(<React.Fragment key={`text-${index}-${cursor}`}>{text.slice(cursor, range.start)}</React.Fragment>);
     }
     nodes.push(
-      <mark className="siu-search-mark" key={`mark-${index}-${range.start}`}>
+      <mark className="siu-searchview-mark" key={`mark-${index}-${range.start}`}>
         {text.slice(range.start, range.end)}
       </mark>,
     );
@@ -834,28 +834,28 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
   const sourceLabel = searchSource === 'server' ? '后端搜索' : searchSource === 'local' ? '本地回退搜索' : '';
 
   return (
-    <section className="siu-search" onKeyDown={handleKeyDown} aria-label="全局会话搜索">
-      <header className="siu-search-header">
-        <div className="siu-search-title-row">
+    <section className="siu-searchview" onKeyDown={handleKeyDown} aria-label="全局会话搜索">
+      <header className="siu-searchview-header">
+        <div className="siu-searchview-title-row">
           <div>
-            <div className="siu-search-eyebrow">Global Search</div>
-            <h1 className="siu-search-heading">全局会话搜索</h1>
-            <p className="siu-search-subheading">跨项目搜索历史消息内容，快速定位某次决策、bug 讨论或工具输出。</p>
+            <div className="siu-searchview-eyebrow">Global Search</div>
+            <h1 className="siu-searchview-heading">全局会话搜索</h1>
+            <p className="siu-searchview-subheading">跨项目搜索历史消息内容，快速定位某次决策、bug 讨论或工具输出。</p>
           </div>
           {onClose ? (
-            <button type="button" className="siu-search-close" onClick={onClose} aria-label="关闭搜索">
+            <button type="button" className="siu-searchview-close" onClick={onClose} aria-label="关闭搜索">
               <CloseIcon />
             </button>
           ) : null}
         </div>
 
-        <div className="siu-search-box">
-          <span className="siu-search-box-icon">
+        <div className="siu-searchview-box">
+          <span className="siu-searchview-box-icon">
             <SearchIcon />
           </span>
           <input
             ref={inputRef}
-            className="siu-search-input"
+            className="siu-searchview-input"
             value={inputValue}
             onChange={(event) => setInputValue(event.target.value)}
             onKeyDown={handleBoxKeyDown}
@@ -866,20 +866,20 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
             autoFocus={Boolean(initialQuery)}
           />
           {inputValue.length > 0 ? (
-            <button type="button" className="siu-search-clear" onClick={handleClear} aria-label="清空搜索">
+            <button type="button" className="siu-searchview-clear" onClick={handleClear} aria-label="清空搜索">
               <CloseIcon />
             </button>
           ) : null}
-          <kbd className="siu-search-kbd siu-search-box-hint" title="按 / 聚焦搜索框">
+          <kbd className="siu-searchview-kbd siu-searchview-box-hint" title="按 / 聚焦搜索框">
             /
           </kbd>
         </div>
 
-        <div className="siu-search-filters">
-          <label className="siu-search-select-wrap">
-            <span className="siu-search-select-label">项目</span>
+        <div className="siu-searchview-filters">
+          <label className="siu-searchview-select-wrap">
+            <span className="siu-searchview-select-label">项目</span>
             <select
-              className="siu-search-select"
+              className="siu-searchview-select"
               value={projectFilter}
               onChange={(event) => setProjectFilter(event.target.value)}
               aria-label="按项目筛选"
@@ -893,12 +893,12 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
             </select>
           </label>
 
-          <div className="siu-search-segmented" role="group" aria-label="会话范围筛选">
+          <div className="siu-searchview-segmented" role="group" aria-label="会话范围筛选">
             {SCOPE_OPTIONS.map((option) => (
               <button
                 key={option.value}
                 type="button"
-                className="siu-search-segment"
+                className="siu-searchview-segment"
                 data-active={scopeFilter === option.value}
                 aria-pressed={scopeFilter === option.value}
                 onClick={() => setScopeFilter(option.value)}
@@ -908,12 +908,12 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
             ))}
           </div>
 
-          <div className="siu-search-segmented" role="group" aria-label="角色筛选">
+          <div className="siu-searchview-segmented" role="group" aria-label="角色筛选">
             {ROLE_OPTIONS.map((option) => (
               <button
                 key={option.value}
                 type="button"
-                className="siu-search-segment"
+                className="siu-searchview-segment"
                 data-active={roleFilter === option.value}
                 aria-pressed={roleFilter === option.value}
                 onClick={() => setRoleFilter(option.value)}
@@ -925,8 +925,8 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
         </div>
       </header>
 
-      <div className="siu-search-meta">
-        <div className="siu-search-meta-left">
+      <div className="siu-searchview-meta">
+        <div className="siu-searchview-meta-left">
           {showIdle ? (
             <span>输入关键词开始搜索，按 / 可随时聚焦搜索框</span>
           ) : searching || isDebouncing ? (
@@ -934,38 +934,38 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
           ) : (
             <>
               <span>找到 {results.length} 条结果</span>
-              {sourceLabel ? <span className="siu-search-source-badge">{sourceLabel}</span> : null}
+              {sourceLabel ? <span className="siu-searchview-source-badge">{sourceLabel}</span> : null}
             </>
           )}
         </div>
         {!showIdle && !searching && !isDebouncing && results.length > 0 ? (
-          <span className="siu-search-meta-hint">按时间倒序 · ↑↓ 选择 · Enter 打开</span>
+          <span className="siu-searchview-meta-hint">按时间倒序 · ↑↓ 选择 · Enter 打开</span>
         ) : null}
       </div>
 
       {showIdle ? (
-        <div className="siu-search-idle">
+        <div className="siu-searchview-idle">
           <div>
-            <div className="siu-search-section-head">
-              <h2 className="siu-search-section-title">最近访问的对话</h2>
-              <span className="siu-search-section-hint">从 bootstrap threads 取前 6 个</span>
+            <div className="siu-searchview-section-head">
+              <h2 className="siu-searchview-section-title">最近访问的对话</h2>
+              <span className="siu-searchview-section-hint">从 bootstrap threads 取前 6 个</span>
             </div>
             {recentThreads.length > 0 ? (
-              <div className="siu-search-recent-grid">
+              <div className="siu-searchview-recent-grid">
                 {recentThreads.map((thread) => (
                   <button
                     key={thread.id}
                     type="button"
-                    className="siu-search-recent-card"
+                    className="siu-searchview-recent-card"
                     onClick={() => onOpenChat?.(thread.projectId, thread.id)}
                   >
-                    <span className="siu-search-recent-project">
+                    <span className="siu-searchview-recent-project">
                       <FolderIcon />
                       {projectNameById.get(thread.projectId) ?? thread.projectId}
                     </span>
-                    <span className="siu-search-recent-title">{thread.title}</span>
-                    <span className="siu-search-recent-meta">
-                      <span className={`siu-search-status siu-search-status--${thread.status}`}>
+                    <span className="siu-searchview-recent-title">{thread.title}</span>
+                    <span className="siu-searchview-recent-meta">
+                      <span className={`siu-searchview-status siu-searchview-status--${thread.status}`}>
                         {threadStatusLabel(thread.status)}
                       </span>
                       <span>{formatTimestamp(thread.updatedAt)}</span>
@@ -974,23 +974,23 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
                 ))}
               </div>
             ) : (
-              <div className="siu-search-idle-empty">
+              <div className="siu-searchview-idle-empty">
                 {bootstrap ? '暂无最近会话' : '正在加载会话列表…'}
               </div>
             )}
           </div>
 
           <div>
-            <div className="siu-search-section-head">
-              <h2 className="siu-search-section-title">热门建议搜索</h2>
-              <span className="siu-search-section-hint">点击直接搜索</span>
+            <div className="siu-searchview-section-head">
+              <h2 className="siu-searchview-section-title">热门建议搜索</h2>
+              <span className="siu-searchview-section-hint">点击直接搜索</span>
             </div>
-            <div className="siu-search-suggestions">
+            <div className="siu-searchview-suggestions">
               {SUGGESTED_QUERIES.map((term) => (
                 <button
                   key={term}
                   type="button"
-                  className="siu-search-suggestion"
+                  className="siu-searchview-suggestion"
                   onClick={() => applySuggestion(term)}
                 >
                   <SearchIcon />
@@ -1001,20 +1001,20 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
           </div>
         </div>
       ) : showLoading ? (
-        <div className="siu-search-loading">
-          <span className="siu-search-spinner" aria-hidden="true" />
+        <div className="siu-searchview-loading">
+          <span className="siu-searchview-spinner" aria-hidden="true" />
           <span>正在搜索历史消息…</span>
         </div>
       ) : results.length === 0 ? (
-        <div className="siu-search-empty">
-          <span className="siu-search-empty-icon">
+        <div className="siu-searchview-empty">
+          <span className="siu-searchview-empty-icon">
             <SearchIcon />
           </span>
-          <div className="siu-search-empty-title">没有找到包含 "{trimmedQuery || trimmedInput}" 的消息</div>
-          <div className="siu-search-empty-hint">试试更换关键词，或放宽项目 / 范围 / 角色筛选条件</div>
+          <div className="siu-searchview-empty-title">没有找到包含 "{trimmedQuery || trimmedInput}" 的消息</div>
+          <div className="siu-searchview-empty-hint">试试更换关键词，或放宽项目 / 范围 / 角色筛选条件</div>
         </div>
       ) : (
-        <div className="siu-search-list" ref={listRef} role="listbox" aria-label="搜索结果">
+        <div className="siu-searchview-list" ref={listRef} role="listbox" aria-label="搜索结果">
           {results.map((item, index) => {
             const isActive = index === activeIndexSafe;
             const isExpanded = expandedKey === item.key;
@@ -1026,21 +1026,21 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
                 key={item.key}
                 data-result-index={index}
                 data-active={isActive}
-                className="siu-search-result"
+                className="siu-searchview-result"
                 role="option"
                 aria-selected={isActive}
                 onMouseMove={() => setActiveIndex(index)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => openResult(item)}
               >
-                <div className="siu-search-result-head">
-                  <span className="siu-search-project-tag">
+                <div className="siu-searchview-result-head">
+                  <span className="siu-searchview-project-tag">
                     <FolderIcon />
                     {item.projectName}
                   </span>
                   <button
                     type="button"
-                    className="siu-search-result-title"
+                    className="siu-searchview-result-title"
                     onClick={(event) => {
                       event.stopPropagation();
                       openResult(item);
@@ -1048,28 +1048,28 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
                   >
                     {item.threadTitle}
                   </button>
-                  <span className="siu-search-result-spacer" />
-                  <span className={`siu-search-role siu-search-role--${roleModifier(item.role)}`}>
+                  <span className="siu-searchview-result-spacer" />
+                  <span className={`siu-searchview-role siu-searchview-role--${roleModifier(item.role)}`}>
                     {roleLabel(item.role)}
                   </span>
-                  <span className="siu-search-result-time">{formatTimestamp(item.timestamp)}</span>
+                  <span className="siu-searchview-result-time">{formatTimestamp(item.timestamp)}</span>
                 </div>
 
-                <div className="siu-search-snippet">
-                  {item.prefixEllipsis ? <span className="siu-search-ellipsis">…</span> : null}
+                <div className="siu-searchview-snippet">
+                  {item.prefixEllipsis ? <span className="siu-searchview-ellipsis">…</span> : null}
                   {renderSnippet(item.snippet, item.highlights)}
-                  {item.suffixEllipsis ? <span className="siu-search-ellipsis">…</span> : null}
+                  {item.suffixEllipsis ? <span className="siu-searchview-ellipsis">…</span> : null}
                 </div>
 
-                <div className="siu-search-result-foot">
-                  <span className="siu-search-result-meta">
-                    {item.agent ? <span className="siu-search-agent">{item.agent}</span> : null}
+                <div className="siu-searchview-result-foot">
+                  <span className="siu-searchview-result-meta">
+                    {item.agent ? <span className="siu-searchview-agent">{item.agent}</span> : null}
                     {item.authorLabel && item.role !== 'user' ? <span>{item.authorLabel}</span> : null}
                     {item.matchCount > 1 ? <span>{item.matchCount} 处命中</span> : null}
                   </span>
                   <button
                     type="button"
-                    className="siu-search-expand-btn"
+                    className="siu-searchview-expand-btn"
                     aria-expanded={isExpanded}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -1083,32 +1083,32 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
 
                 {isExpanded ? (
                   <div
-                    className="siu-search-context"
+                    className="siu-searchview-context"
                     onClick={(event) => event.stopPropagation()}
                     onMouseDown={(event) => event.stopPropagation()}
                   >
-                    <div className="siu-search-context-header">
+                    <div className="siu-searchview-context-header">
                       完整上下文预览 <span>当前消息前后各 3 条</span>
                     </div>
                     {isLoadingContext ? (
-                      <div className="siu-search-context-loading">正在加载上下文…</div>
+                      <div className="siu-searchview-context-loading">正在加载上下文…</div>
                     ) : (
-                      <div className="siu-search-context-list">
+                      <div className="siu-searchview-context-list">
                         {(context ?? fallbackContext(item)).map((message) => (
                           <div
                             key={message.id}
-                            className={`siu-search-context-item${message.isCurrent ? ' siu-search-context-item--current' : ''}`}
+                            className={`siu-searchview-context-item${message.isCurrent ? ' siu-searchview-context-item--current' : ''}`}
                           >
-                            <div className="siu-search-context-meta">
-                              <span className={`siu-search-role siu-search-role--${roleModifier(message.role)}`}>
+                            <div className="siu-searchview-context-meta">
+                              <span className={`siu-searchview-role siu-searchview-role--${roleModifier(message.role)}`}>
                                 {roleLabel(message.role)}
                               </span>
                               {message.authorLabel && message.role !== 'user' ? (
-                                <span className="siu-search-context-author">{message.authorLabel}</span>
+                                <span className="siu-searchview-context-author">{message.authorLabel}</span>
                               ) : null}
-                              <span className="siu-search-context-time">{formatTimestamp(message.timestamp)}</span>
+                              <span className="siu-searchview-context-time">{formatTimestamp(message.timestamp)}</span>
                             </div>
-                            <div className="siu-search-context-text">{message.text}</div>
+                            <div className="siu-searchview-context-text">{message.text}</div>
                           </div>
                         ))}
                       </div>

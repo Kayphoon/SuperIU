@@ -9,9 +9,11 @@ import './shell.css';
 export interface SidebarProps {
   activeProjectId?: string;
   activeThreadId?: string;
-  view: 'chat' | 'inbox' | 'board';
+  view: 'chat' | 'inbox' | 'board' | 'search';
   onSelectChat: (projectId: string, threadId?: string) => void;
   onSelectView: (view: 'inbox' | 'board') => void;
+  onOpenSearch?: () => void;
+  onOpenSettings?: () => void;
   bridge?: ApiBridge;
 }
 
@@ -113,6 +115,8 @@ export function Sidebar({
   view,
   onSelectChat,
   onSelectView,
+  onOpenSearch,
+  onOpenSettings,
   bridge,
 }: SidebarProps) {
   const [data, setData] = useState<BootstrapData | null>(null);
@@ -185,18 +189,6 @@ export function Sidebar({
       window.clearInterval(timer);
     };
   }, [bridge, load]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   const projects = data?.projects ?? [];
   const threads = data?.threads ?? [];
@@ -331,9 +323,24 @@ export function Sidebar({
           aria-label="搜索项目、线程"
           spellCheck={false}
         />
-        <span className="siu-kbd" title="按 ⌘K 或 Ctrl+K 聚焦搜索">
-          ⌘K
-        </span>
+        <button
+          type="button"
+          className="siu-search-global"
+          title="打开全局会话搜索"
+          aria-label="打开全局会话搜索"
+          onClick={() => (onOpenSearch ? onOpenSearch() : searchRef.current?.focus())}
+        >
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+            <path
+              d="M6.4 3.4h6.2v6.2M12.6 3.4L7.1 8.9M12 9.6v2.2c0 .4-.3.8-.8.8H4.2c-.5 0-.8-.4-.8-.8V4.8c0-.5.3-.8.8-.8h2.2"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
       </div>
 
       <nav className="siu-nav" aria-label="固定入口">
@@ -565,10 +572,35 @@ export function Sidebar({
             </button>
           </form>
         ) : (
-          <button type="button" className="siu-new-project-btn" onClick={openNewProject}>
-            <span className="siu-plus">+</span>
-            <span>新建项目</span>
-          </button>
+          <div className="siu-sidebar-foot-row">
+            <button type="button" className="siu-new-project-btn" onClick={openNewProject}>
+              <span className="siu-plus">+</span>
+              <span>新建项目</span>
+            </button>
+            <button
+              type="button"
+              className="siu-icon-btn siu-sidebar-settings"
+              title="设置"
+              aria-label="设置"
+              onClick={() => onOpenSettings?.()}
+            >
+              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                <path
+                  d="M8 10.1a2.1 2.1 0 1 0 0-4.2 2.1 2.1 0 0 0 0 4.2z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                />
+                <path
+                  d="M13.2 8c0-.3 0-.6-.1-.9l1.1-.8-1-1.7-1.3.5a4.9 4.9 0 0 0-1.5-.9L10.1 2.8H8.1l-.3 1.4c-.6.2-1.1.5-1.5.9l-1.3-.5-1 1.7 1.1.8a4.6 4.6 0 0 0 0 1.8l-1.1.8 1 1.7 1.3-.5c.4.4.9.7 1.5.9l.3 1.4h2l.3-1.4c.6-.2 1.1-.5 1.5-.9l1.3.5 1-1.7-1.1-.8c.1-.3.1-.6.1-.9z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.15"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          </div>
         )}
       </footer>
     </aside>

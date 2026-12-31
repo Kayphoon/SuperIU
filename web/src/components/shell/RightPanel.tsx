@@ -37,6 +37,9 @@ export interface RightPanelProps {
   tab?: RightPanelTab;
   onTabChange?: (tab: RightPanelTab) => void;
   onOpenThread?: (threadId: string) => void;
+  onOpenFile?: (path: string) => void;
+  onOpenOutputs?: (taskId?: string) => void;
+  onClose?: () => void;
   bridge?: ApiBridge;
 }
 
@@ -219,6 +222,9 @@ export function RightPanel({
   tab,
   onTabChange,
   onOpenThread,
+  onOpenFile,
+  onOpenOutputs,
+  onClose,
   bridge,
 }: RightPanelProps) {
   const [internalTab, setInternalTab] = useState<RightPanelTab>('tasks');
@@ -943,7 +949,14 @@ export function RightPanel({
                     <FileIcon />
                   </span>
                   <div className="siu-file-info">
-                    <div className="siu-file-name">{basename(file.path)}</div>
+                    <button
+                      type="button"
+                      className="siu-file-name siu-file-open"
+                      title={`打开 ${file.path}`}
+                      onClick={() => onOpenFile?.(file.path)}
+                    >
+                      {basename(file.path)}
+                    </button>
                     {file.path !== basename(file.path) && (
                       <div className="siu-file-path" title={file.path}>
                         {file.path}
@@ -1015,14 +1028,17 @@ export function RightPanel({
                     <span className="siu-file-icon">
                       <FileIcon />
                     </span>
-                    <span className="siu-file-row-info">
+                    <button
+                      type="button"
+                      className="siu-file-row-info siu-file-open"
+                      title={`打开 ${file.path}`}
+                      onClick={() => onOpenFile?.(file.path)}
+                    >
                       <span className="siu-file-row-name">{basename(file.path)}</span>
                       {dirname(file.path) && (
-                        <span className="siu-file-row-path" title={file.path}>
-                          {dirname(file.path)}/
-                        </span>
+                        <span className="siu-file-row-path">{dirname(file.path)}/</span>
                       )}
-                    </span>
+                    </button>
                     <div className="siu-file-actions">
                       <button
                         type="button"
@@ -1205,6 +1221,17 @@ export function RightPanel({
                     </span>
                     <ChevronIcon open={open} />
                   </button>
+                  <div className="siu-diff-file-actions">
+                    <button
+                      type="button"
+                      className="siu-icon-btn siu-icon-btn-sm"
+                      title={`查看 ${file.path}`}
+                      aria-label={`查看 ${file.path}`}
+                      onClick={() => onOpenFile?.(file.path)}
+                    >
+                      <FileIcon />
+                    </button>
+                  </div>
                   {open && <DiffBody text={file.diff} />}
                 </div>
               );
@@ -1231,6 +1258,46 @@ export function RightPanel({
               {t.label}
             </button>
           ))}
+        </div>
+        <div className="siu-rp-head-actions">
+          <button
+            type="button"
+            className="siu-icon-btn siu-icon-btn-sm"
+            title="全屏审查 Diff"
+            aria-label="全屏审查 Diff"
+            onClick={() => onOpenOutputs?.(detailTaskId ?? undefined)}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path
+                d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10M10 13.5h3.5V10M2.5 2.5l4 4M13.5 2.5l-4 4M2.5 13.5l4-4M13.5 13.5l-4-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              className="siu-icon-btn siu-icon-btn-sm"
+              title="收起右侧面板"
+              aria-label="收起右侧面板"
+              onClick={onClose}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path
+                  d="M6 3.5L10.5 8 6 12.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
         </div>
       </header>
       <div className="siu-rp-body">

@@ -1,0 +1,637 @@
+/*
+ * SuperIU WebUI — Phase 2 integration layer.
+ *
+ * Imported LAST (see main.tsx) so it wins over the per-component :root token
+ * blocks in shell.css / CommandPalette.css / SearchView.css / settings.css /
+ * outputs.css / FileViewerModal.css. Every token is mapped onto the Alma
+ * Magpie tokens from alma-theme.css (--background / --card / --border / ...),
+ * which switch with [data-theme="dark"], so all panels, modals and drawers
+ * follow the light/dark switch together instead of drifting apart.
+ */
+
+:root {
+  /* ---- shell tokens → Alma palette ---- */
+  --siu-bg: var(--card);
+  --siu-bg-subtle: var(--muted);
+  --siu-bg-elevated: var(--card);
+  --siu-bg-muted: var(--muted);
+  --siu-sidebar-bg: var(--background);
+  --siu-card: var(--card);
+  --siu-card-2: var(--code-bg);
+  --siu-panel-bg: var(--card);
+  --siu-surface: var(--muted);
+  --siu-surface-2: var(--muted);
+  --siu-surface-3: var(--accent);
+  --siu-surface-hover: var(--accent);
+  --siu-text: var(--foreground);
+  --siu-text-secondary: var(--secondary-foreground);
+  --siu-text-muted: var(--muted-foreground);
+  --siu-text-faint: var(--muted-foreground);
+  --siu-muted: var(--muted-foreground);
+  --siu-faint: var(--muted-foreground);
+  --siu-border: var(--border);
+  --siu-border-soft: var(--border);
+  --siu-border-strong: var(--border-strong, var(--border));
+  --siu-line-2: var(--code-border);
+  --siu-primary: var(--primary);
+  --siu-primary-fg: var(--primary-foreground);
+  --siu-primary-text: var(--primary-foreground);
+  --siu-hover: var(--accent);
+  --siu-active: var(--accent);
+  --siu-accent: var(--primary);
+  --siu-accent-fg: var(--primary-foreground);
+  --siu-accent-bg: var(--accent);
+  --siu-accent-text: var(--foreground);
+  --siu-accent-border: var(--border);
+  --siu-accent-soft: color-mix(in srgb, var(--primary) 8%, transparent);
+  --siu-accent-ring: color-mix(in srgb, var(--primary) 20%, transparent);
+  --siu-mark-bg: color-mix(in srgb, var(--warning) 32%, transparent);
+  --siu-mark-text: var(--foreground);
+  --siu-kbd-bg: var(--muted);
+  --siu-kbd-border: var(--border);
+  --siu-chip-bg: var(--muted);
+  --siu-preview-bg: var(--code-bg);
+  --siu-green: var(--success);
+  --siu-green-bg: color-mix(in srgb, var(--success) 14%, transparent);
+  --siu-amber: var(--warning);
+  --siu-amber-bg: color-mix(in srgb, var(--warning) 14%, transparent);
+  --siu-red: var(--destructive);
+  --siu-red-bg: color-mix(in srgb, var(--destructive) 12%, transparent);
+  --siu-blue: var(--info);
+  --siu-blue-bg: color-mix(in srgb, var(--info) 12%, transparent);
+  --siu-purple: var(--syn-keyword);
+  --siu-purple-bg: color-mix(in srgb, var(--syn-keyword) 12%, transparent);
+  --siu-danger: var(--destructive);
+  --siu-success: var(--success);
+  --siu-warning: var(--warning);
+  --siu-info: var(--info);
+  --siu-violet: var(--syn-keyword);
+  --siu-diff-add-bg: color-mix(in srgb, var(--success) 14%, transparent);
+  --siu-diff-add-text: var(--success);
+  --siu-diff-del-bg: color-mix(in srgb, var(--destructive) 12%, transparent);
+  --siu-diff-del-text: var(--destructive);
+  --siu-diff-hunk-bg: color-mix(in srgb, var(--info) 12%, transparent);
+  --siu-diff-hunk-text: var(--info);
+  --siu-overlay: color-mix(in srgb, var(--foreground) 32%, transparent);
+  --siu-shadow-sm: var(--shadow-xs);
+  --siu-shadow-md: var(--shadow-sm);
+  --siu-shadow-lg: var(--shadow-pop);
+  --siu-shadow: var(--shadow-pop);
+  --siu-shadow-hover: var(--shadow-sm);
+  --siu-focus-ring: var(--ring);
+  --siu-blue-ring: color-mix(in srgb, var(--info) 20%, transparent);
+  --siu-ring: var(--ring);
+  --siu-focus-border: var(--focus-border);
+  --siu-selection: var(--selection);
+  --siu-scrollbar: var(--scrollbar-thumb);
+  --siu-radius: var(--radius);
+  --siu-radius-sm: var(--radius-sm);
+  --siu-radius-md: var(--radius-md);
+  --siu-radius-lg: var(--radius-lg);
+  --siu-radius-xl: var(--radius-xl);
+  --siu-radius-full: var(--radius-full);
+  --siu-font: var(--font-sans);
+  --siu-mono: var(--font-mono);
+  --siu-font-sans: var(--font-sans);
+  --siu-font-mono: var(--font-mono);
+  --siu-agent-claude: var(--agent-claude);
+  --siu-agent-claude-bg: color-mix(in srgb, var(--agent-claude) 16%, transparent);
+  --siu-agent-codex: var(--agent-codex);
+  --siu-agent-codex-bg: color-mix(in srgb, var(--agent-codex) 16%, transparent);
+  --siu-agent-agy: var(--agent-agy);
+  --siu-agent-agy-bg: color-mix(in srgb, var(--agent-agy) 16%, transparent);
+  --siu-agent-pi: var(--agent-pi);
+  --siu-agent-pi-bg: color-mix(in srgb, var(--agent-pi) 16%, transparent);
+  --siu-sidebar-width: 256px;
+  --siu-right-width: 360px;
+
+  /* ---- outputs (TaskOutputs / DiffBlock) ---- */
+  --outputs-bg: var(--background);
+  --outputs-surface: var(--card);
+  --outputs-surface-2: var(--muted);
+  --outputs-surface-3: var(--accent);
+  --outputs-fg: var(--foreground);
+  --outputs-fg-secondary: var(--secondary-foreground);
+  --outputs-muted: var(--muted-foreground);
+  --outputs-faint: var(--muted-foreground);
+  --outputs-border: var(--border);
+  --outputs-border-subtle: var(--code-border);
+  --outputs-border-strong: var(--border-strong, var(--border));
+  --outputs-accent: var(--primary);
+  --outputs-accent-hover: var(--primary);
+  --outputs-accent-fg: var(--primary-foreground);
+  --outputs-hover: var(--accent);
+  --outputs-selection: var(--selection);
+  --outputs-ring: var(--ring);
+  --outputs-shadow: var(--shadow-xs);
+  --outputs-scrollbar: var(--scrollbar-thumb);
+  --outputs-code-bg: var(--code-bg);
+  --outputs-code-fg: var(--foreground);
+  --outputs-ln-fg: var(--muted-foreground);
+  --outputs-ln-bg: var(--code-bg);
+  --outputs-hunk-bg: color-mix(in srgb, var(--info) 12%, transparent);
+  --outputs-hunk-fg: var(--info);
+  --outputs-hunk-border: color-mix(in srgb, var(--info) 22%, transparent);
+  --outputs-add-bg: color-mix(in srgb, var(--success) 13%, transparent);
+  --outputs-add-ln-bg: color-mix(in srgb, var(--success) 20%, transparent);
+  --outputs-add-fg: var(--success);
+  --outputs-del-bg: color-mix(in srgb, var(--destructive) 12%, transparent);
+  --outputs-del-ln-bg: color-mix(in srgb, var(--destructive) 20%, transparent);
+  --outputs-del-fg: var(--destructive);
+  --outputs-empty-bg: var(--muted);
+  --outputs-note-bg: var(--muted);
+  --outputs-note-fg: var(--secondary-foreground);
+  --outputs-badge-m-bg: color-mix(in srgb, var(--warning) 16%, transparent);
+  --outputs-badge-m-fg: var(--warning);
+  --outputs-badge-a-bg: color-mix(in srgb, var(--success) 16%, transparent);
+  --outputs-badge-a-fg: var(--success);
+  --outputs-badge-d-bg: color-mix(in srgb, var(--destructive) 16%, transparent);
+  --outputs-badge-d-fg: var(--destructive);
+  --outputs-badge-r-bg: color-mix(in srgb, var(--info) 16%, transparent);
+  --outputs-badge-r-fg: var(--info);
+  --outputs-syn-keyword: var(--syn-keyword);
+  --outputs-syn-string: var(--syn-string);
+  --outputs-syn-comment: var(--syn-comment);
+  --outputs-syn-number: var(--syn-number);
+  --outputs-status-working: var(--info);
+  --outputs-status-idle: var(--muted-foreground);
+  --outputs-status-done: var(--success);
+  --outputs-status-error: var(--destructive);
+  --outputs-status-needs-input: var(--warning);
+  --outputs-skeleton-base: var(--muted);
+  --outputs-skeleton-highlight: var(--accent);
+  --outputs-font-sans: var(--font-sans);
+  --outputs-font-mono: var(--font-mono);
+  --outputs-radius: var(--radius);
+
+  /* ---- file viewer ---- */
+  --fv-bg: var(--card);
+  --fv-header-bg: var(--muted);
+  --fv-code-bg: var(--code-bg);
+  --fv-border: var(--border);
+  --fv-border-soft: var(--code-border);
+  --fv-text: var(--foreground);
+  --fv-text-soft: var(--secondary-foreground);
+  --fv-muted: var(--muted-foreground);
+  --fv-hover: var(--accent);
+  --fv-btn-bg: var(--card);
+  --fv-btn-active-bg: var(--accent);
+  --fv-btn-active-border: var(--border-strong, var(--border));
+  --fv-gutter-bg: var(--muted);
+  --fv-lineno: var(--muted-foreground);
+  --fv-accent: var(--primary);
+  --fv-accent-hover: var(--primary);
+  --fv-accent-text: var(--primary-foreground);
+  --fv-danger: var(--destructive);
+  --fv-danger-hover: var(--destructive);
+  --fv-warn-bg: color-mix(in srgb, var(--warning) 14%, transparent);
+  --fv-warn-border: color-mix(in srgb, var(--warning) 34%, transparent);
+  --fv-warn-text: var(--warning);
+  --fv-ok-bg: color-mix(in srgb, var(--success) 14%, transparent);
+  --fv-ok-border: color-mix(in srgb, var(--success) 34%, transparent);
+  --fv-ok-text: var(--success);
+  --fv-err-bg: color-mix(in srgb, var(--destructive) 12%, transparent);
+  --fv-err-border: color-mix(in srgb, var(--destructive) 34%, transparent);
+  --fv-err-text: var(--destructive);
+  --fv-info-bg: color-mix(in srgb, var(--info) 12%, transparent);
+  --fv-info-border: color-mix(in srgb, var(--info) 34%, transparent);
+  --fv-info-text: var(--info);
+  --fv-shadow: var(--shadow-pop);
+  --fv-tok-keyword: var(--syn-keyword);
+  --fv-tok-string: var(--syn-string);
+  --fv-tok-comment: var(--syn-comment);
+  --fv-tok-number: var(--syn-number);
+  --fv-tok-function: var(--syn-fn);
+  --fv-tok-type: var(--syn-keyword);
+  --fv-tok-constant: var(--syn-number);
+  --fv-tok-property: var(--syn-fn);
+  --fv-tok-variable: var(--foreground);
+  --fv-tok-operator: var(--syn-punct);
+  --fv-tok-punctuation: var(--syn-punct);
+  --fv-tok-tag: var(--syn-keyword);
+  --fv-tok-attribute: var(--syn-number);
+}
+
+/* FileViewer sets its own dark palette on .fv-overlay; keep it on the same
+   Alma dark tokens so the modal matches the rest of the app. */
+html[data-theme='dark'] .fv-overlay {
+  --fv-bg: var(--card);
+  --fv-header-bg: var(--muted);
+  --fv-code-bg: var(--code-bg);
+  --fv-border: var(--border);
+  --fv-border-soft: var(--code-border);
+  --fv-text: var(--foreground);
+  --fv-text-soft: var(--secondary-foreground);
+  --fv-muted: var(--muted-foreground);
+  --fv-hover: var(--accent);
+  --fv-btn-bg: var(--card);
+  --fv-btn-active-bg: var(--accent);
+  --fv-btn-active-border: var(--border-strong, var(--border));
+  --fv-gutter-bg: var(--muted);
+  --fv-lineno: var(--muted-foreground);
+  --fv-accent: var(--primary);
+  --fv-accent-hover: var(--primary);
+  --fv-accent-text: var(--primary-foreground);
+  --fv-danger: var(--destructive);
+  --fv-danger-hover: var(--destructive);
+  --fv-warn-bg: color-mix(in srgb, var(--warning) 14%, transparent);
+  --fv-warn-border: color-mix(in srgb, var(--warning) 34%, transparent);
+  --fv-warn-text: var(--warning);
+  --fv-ok-bg: color-mix(in srgb, var(--success) 14%, transparent);
+  --fv-ok-border: color-mix(in srgb, var(--success) 34%, transparent);
+  --fv-ok-text: var(--success);
+  --fv-err-bg: color-mix(in srgb, var(--destructive) 12%, transparent);
+  --fv-err-border: color-mix(in srgb, var(--destructive) 34%, transparent);
+  --fv-err-text: var(--destructive);
+  --fv-info-bg: color-mix(in srgb, var(--info) 12%, transparent);
+  --fv-info-border: color-mix(in srgb, var(--info) 34%, transparent);
+  --fv-info-text: var(--info);
+  --fv-shadow: var(--shadow-pop);
+  --fv-tok-keyword: var(--syn-keyword);
+  --fv-tok-string: var(--syn-string);
+  --fv-tok-comment: var(--syn-comment);
+  --fv-tok-number: var(--syn-number);
+  --fv-tok-function: var(--syn-fn);
+  --fv-tok-type: var(--syn-keyword);
+  --fv-tok-constant: var(--syn-number);
+  --fv-tok-property: var(--syn-fn);
+  --fv-tok-variable: var(--foreground);
+  --fv-tok-operator: var(--syn-punct);
+  --fv-tok-punctuation: var(--syn-punct);
+  --fv-tok-tag: var(--syn-keyword);
+  --fv-tok-attribute: var(--syn-number);
+  background: color-mix(in srgb, #000 58%, transparent);
+}
+
+/* ------------------------------------------------------------------ */
+/* Class-name collisions between shell.css and settings.css            */
+/* (settings.css ships its own .siu-sidebar-head / .siu-nav-item /      */
+/*  .siu-memory-* and loads after shell.css, so re-scope the shell      */
+/*  versions to their own containers.)                                  */
+/* ------------------------------------------------------------------ */
+
+.siu-sidebar .siu-sidebar-head {
+  flex: 0 0 auto;
+  height: 46px;
+  padding: 0 10px 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.siu-sidebar .siu-nav-item {
+  gap: 8px;
+  height: 30px;
+  min-height: 0;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.siu-sidebar .siu-nav-item.is-active {
+  font-weight: 600;
+}
+
+.siu-sidebar .siu-nav-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.siu-rp .siu-memory-list {
+  gap: 5px;
+}
+
+.siu-rp .siu-memory-text {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: initial;
+  color: var(--siu-text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.siu-rp .siu-memory-meta {
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+/* ------------------------------------------------------------------ */
+/* App shell layout                                                    */
+/* ------------------------------------------------------------------ */
+
+.siu-app--int2 .siu-sidebar {
+  flex: 0 0 auto;
+  width: var(--siu-sidebar-width, 256px);
+}
+
+.siu-app--int2 .siu-app-main {
+  position: relative;
+}
+
+.siu-app-right {
+  flex: 0 0 var(--siu-right-width, 360px);
+  width: var(--siu-right-width, 360px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  border-left: 1px solid var(--border);
+}
+
+.siu-app-right .siu-rp {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border-left: none;
+}
+
+/* Right panel / inbox / board render on the page background with card
+   children, matching Alma's surfaces. */
+.siu-rp,
+.siu-inbox,
+.siu-board {
+  background: var(--background);
+}
+
+/* ------------------------------------------------------------------ */
+/* Top bar                                                             */
+/* ------------------------------------------------------------------ */
+
+.siu-topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 44px;
+  padding: 0 10px 0 14px;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+}
+
+.siu-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.siu-topbar-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.siu-topbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.siu-topbar-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.siu-topbar-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.siu-icon-btn.is-active {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+/* ------------------------------------------------------------------ */
+/* Full-screen overlays (TaskOutputs)                                  */
+/* ------------------------------------------------------------------ */
+
+.siu-overlay-full {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+}
+
+.siu-overlay-full .outputs-root {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0;
+}
+
+.siu-view-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--background);
+}
+
+/* ------------------------------------------------------------------ */
+/* Small additions for integrated entry points                         */
+/* ------------------------------------------------------------------ */
+
+.siu-sidebar-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.siu-sidebar-foot-row .siu-new-project-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.siu-sidebar-settings {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+}
+
+.siu-sidebar-settings:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-search {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: none;
+  height: 30px;
+  margin: 0 10px 8px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--siu-bg);
+  border: 1px solid var(--siu-border);
+  border-radius: var(--siu-radius);
+}
+
+.siu-sidebar .siu-search-icon {
+  display: inline-flex;
+  width: auto;
+  height: auto;
+}
+
+.siu-search-global {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.siu-search-global:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.siu-file-open {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.siu-file-open:hover {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.siu-rp-head {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.siu-rp-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.siu-rp-link-btn {
+  margin-left: auto;
+  padding: 0 6px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--secondary-foreground);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.siu-rp-link-btn:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.siu-diff-file {
+  position: relative;
+}
+
+.siu-diff-file-head {
+  padding-right: 52px;
+}
+
+.siu-diff-file-actions {
+  position: absolute;
+  top: 5px;
+  right: 24px;
+  display: flex;
+  align-items: center;
+}
+
+/* Scrollbar polish for the new panels */
+.siu-rp-body,
+.siu-sidebar-scroll,
+.siu-inbox-body,
+.siu-board-col-body,
+.siu-view-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.siu-rp-body::-webkit-scrollbar,
+.siu-sidebar-scroll::-webkit-scrollbar,
+.siu-inbox-body::-webkit-scrollbar,
+.siu-board-col-body::-webkit-scrollbar,
+.siu-view-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.siu-rp-body::-webkit-scrollbar-thumb,
+.siu-sidebar-scroll::-webkit-scrollbar-thumb,
+.siu-inbox-body::-webkit-scrollbar-thumb,
+.siu-board-col-body::-webkit-scrollbar-thumb,
+.siu-view-scroll::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+@media (max-width: 1180px) {
+  :root {
+    --siu-sidebar-width: 224px;
+    --siu-right-width: 320px;
+  }
+}
+
+@media (max-width: 1024px) {
+  :root {
+    --siu-sidebar-width: 200px;
+    --siu-right-width: 290px;
+  }
+
+  .siu-topbar-btn span {
+    display: none;
+  }
+}

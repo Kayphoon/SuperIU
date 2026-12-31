@@ -754,19 +754,19 @@ function PreviewApp() {
   }, [theme]);
 
   return (
-    <div className="siu-search-preview">
-      <div className="siu-search-preview-toolbar">
-        <div className="siu-search-preview-brand">
-          <span className="siu-search-preview-dot" />
+    <div className="siu-searchview-preview">
+      <div className="siu-searchview-preview-toolbar">
+        <div className="siu-searchview-preview-brand">
+          <span className="siu-searchview-preview-dot" />
           SuperIU WebUI · 全局会话搜索预览
         </div>
-        <div className="siu-search-preview-actions">
-          <span className="siu-search-preview-callback" data-testid="search-callback">
+        <div className="siu-searchview-preview-actions">
+          <span className="siu-searchview-preview-callback" data-testid="search-callback">
             {lastCallback}
           </span>
           <button
             type="button"
-            className="siu-search-preview-theme"
+            className="siu-searchview-preview-theme"
             onClick={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
           >
             主题：{theme === 'dark' ? '深色' : '浅色'}

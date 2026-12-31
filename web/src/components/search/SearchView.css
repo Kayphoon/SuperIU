@@ -66,13 +66,13 @@
   --siu-preview-bg: #0e0f12;
 }
 
-.siu-search,
-.siu-search-preview {
+.siu-searchview,
+.siu-searchview-preview {
   box-sizing: border-box;
   font-family: var(--siu-font-sans, var(--font-sans, -apple-system, BlinkMacSystemFont, sans-serif));
 }
 
-.siu-search {
+.siu-searchview {
   width: 100%;
   max-width: 980px;
   margin: 0 auto;
@@ -80,20 +80,20 @@
   color: var(--siu-text, var(--foreground, #141821));
 }
 
-.siu-search *,
-.siu-search *::before,
-.siu-search *::after {
+.siu-searchview *,
+.siu-searchview *::before,
+.siu-searchview *::after {
   box-sizing: border-box;
 }
 
-.siu-search-icon {
+.siu-searchview-icon {
   display: block;
   width: 16px;
   height: 16px;
   flex-shrink: 0;
 }
 
-.siu-search-kbd {
+.siu-searchview-kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -115,20 +115,20 @@
 /* Header + search box                                                        */
 /* -------------------------------------------------------------------------- */
 
-.siu-search-header {
+.siu-searchview-header {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.siu-search-title-row {
+.siu-searchview-title-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
 }
 
-.siu-search-eyebrow {
+.siu-searchview-eyebrow {
   margin-bottom: 5px;
   color: var(--siu-accent, var(--primary, #3b6ef6));
   font-size: 11px;
@@ -137,7 +137,7 @@
   text-transform: uppercase;
 }
 
-.siu-search-heading {
+.siu-searchview-heading {
   margin: 0;
   color: var(--siu-text, var(--foreground, #141821));
   font-size: 24px;
@@ -146,14 +146,14 @@
   line-height: 1.25;
 }
 
-.siu-search-subheading {
+.siu-searchview-subheading {
   margin: 6px 0 0;
   color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
   font-size: 13px;
   line-height: 1.55;
 }
 
-.siu-search-close {
+.siu-searchview-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -170,14 +170,14 @@
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.siu-search-close:hover,
-.siu-search-close:focus-visible {
+.siu-searchview-close:hover,
+.siu-searchview-close:focus-visible {
   color: var(--siu-text, var(--foreground, #141821));
   background: var(--siu-surface-hover, var(--muted, #eef0f4));
   border-color: var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
 }
 
-.siu-search-box {
+.siu-searchview-box {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -190,27 +190,27 @@
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.siu-search-box:focus-within {
+.siu-searchview-box:focus-within {
   border-color: var(--siu-accent, var(--primary, #3b6ef6));
   box-shadow: 0 0 0 4px var(--siu-accent-soft, rgba(59, 110, 246, 0.1)),
     var(--siu-shadow, 0 18px 48px rgba(15, 23, 42, 0.12));
 }
 
-.siu-search-box-icon {
+.siu-searchview-box-icon {
   display: inline-flex;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
 }
 
-.siu-search-box:focus-within .siu-search-box-icon {
+.siu-searchview-box:focus-within .siu-searchview-box-icon {
   color: var(--siu-accent, var(--primary, #3b6ef6));
 }
 
-.siu-search-box-icon .siu-search-icon {
+.siu-searchview-box-icon .siu-searchview-icon {
   width: 20px;
   height: 20px;
 }
 
-.siu-search-input {
+.siu-searchview-input {
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -224,11 +224,11 @@
   letter-spacing: -0.01em;
 }
 
-.siu-search-input::placeholder {
+.siu-searchview-input::placeholder {
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
 }
 
-.siu-search-clear {
+.siu-searchview-clear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -245,13 +245,13 @@
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.siu-search-clear:hover,
-.siu-search-clear:focus-visible {
+.siu-searchview-clear:hover,
+.siu-searchview-clear:focus-visible {
   color: var(--siu-text, var(--foreground, #141821));
   background: var(--siu-surface-hover, var(--muted, #eef0f4));
 }
 
-.siu-search-box-hint {
+.siu-searchview-box-hint {
   flex-shrink: 0;
   margin-left: 2px;
 }
@@ -260,14 +260,14 @@
 /* Filters                                                                    */
 /* -------------------------------------------------------------------------- */
 
-.siu-search-filters {
+.siu-searchview-filters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
 }
 
-.siu-search-select-wrap {
+.siu-searchview-select-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -281,14 +281,14 @@
   font-size: 12px;
 }
 
-.siu-search-select-label {
+.siu-searchview-select-label {
   flex-shrink: 0;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
 }
 
-.siu-search-select {
+.siu-searchview-select {
   max-width: 190px;
   height: 100%;
   padding: 0 18px 0 0;
@@ -308,12 +308,12 @@
   background-repeat: no-repeat;
 }
 
-.siu-search-select option {
+.siu-searchview-select option {
   color: var(--siu-text, #141821);
   background: var(--siu-bg, #ffffff);
 }
 
-.siu-search-segmented {
+.siu-searchview-segmented {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -323,7 +323,7 @@
   border-radius: 9px;
 }
 
-.siu-search-segment {
+.siu-searchview-segment {
   height: 26px;
   padding: 0 9px;
   color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
@@ -339,11 +339,11 @@
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
-.siu-search-segment:hover {
+.siu-searchview-segment:hover {
   color: var(--siu-text, var(--foreground, #141821));
 }
 
-.siu-search-segment[data-active="true"] {
+.siu-searchview-segment[data-active="true"] {
   color: var(--siu-text, var(--foreground, #141821));
   background: var(--siu-panel-bg, var(--background, #ffffff));
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
@@ -354,7 +354,7 @@
 /* Result meta                                                                */
 /* -------------------------------------------------------------------------- */
 
-.siu-search-meta {
+.siu-searchview-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -366,14 +366,14 @@
   font-size: 11.5px;
 }
 
-.siu-search-meta-left {
+.siu-searchview-meta-left {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.siu-search-source-badge {
+.siu-searchview-source-badge {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
@@ -386,7 +386,7 @@
   white-space: nowrap;
 }
 
-.siu-search-meta-hint {
+.siu-searchview-meta-hint {
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
 }
 
@@ -394,13 +394,13 @@
 /* Result cards                                                               */
 /* -------------------------------------------------------------------------- */
 
-.siu-search-list {
+.siu-searchview-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.siu-search-result {
+.siu-searchview-result {
   padding: 14px 16px;
   background: var(--siu-panel-bg, var(--background, rgba(255, 255, 255, 0.98)));
   border: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
@@ -410,20 +410,20 @@
   transition: border-color 110ms ease, background-color 110ms ease, box-shadow 110ms ease;
 }
 
-.siu-search-result[data-active="true"] {
+.siu-searchview-result[data-active="true"] {
   background: color-mix(in srgb, var(--siu-accent-soft, rgba(59, 110, 246, 0.1)) 58%, var(--siu-panel-bg, #ffffff));
   border-color: var(--siu-accent-ring, rgba(59, 110, 246, 0.24));
   box-shadow: 0 0 0 1px var(--siu-accent-ring, rgba(59, 110, 246, 0.24));
 }
 
-.siu-search-result-head {
+.siu-searchview-result-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.siu-search-project-tag {
+.siu-searchview-project-tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -441,12 +441,12 @@
   white-space: nowrap;
 }
 
-.siu-search-project-tag .siu-search-icon {
+.siu-searchview-project-tag .siu-searchview-icon {
   width: 11px;
   height: 11px;
 }
 
-.siu-search-result-title {
+.siu-searchview-result-title {
   min-width: 0;
   padding: 0;
   overflow: hidden;
@@ -465,17 +465,17 @@
   white-space: nowrap;
 }
 
-.siu-search-result-title:hover,
-.siu-search-result-title:focus-visible {
+.siu-searchview-result-title:hover,
+.siu-searchview-result-title:focus-visible {
   color: var(--siu-accent, var(--primary, #3b6ef6));
 }
 
-.siu-search-result-spacer {
+.siu-searchview-result-spacer {
   flex: 1;
   min-width: 4px;
 }
 
-.siu-search-role {
+.siu-searchview-role {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
@@ -488,31 +488,31 @@
   white-space: nowrap;
 }
 
-.siu-search-role--user {
+.siu-searchview-role--user {
   color: var(--siu-info, var(--primary, #2f6fed));
   background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
   border-color: var(--siu-accent-ring, rgba(59, 110, 246, 0.2));
 }
 
-.siu-search-role--assistant {
+.siu-searchview-role--assistant {
   color: var(--siu-violet, #7c5cf5);
   background: color-mix(in srgb, var(--siu-violet, #7c5cf5) 12%, transparent);
   border-color: color-mix(in srgb, var(--siu-violet, #7c5cf5) 20%, transparent);
 }
 
-.siu-search-role--system {
+.siu-searchview-role--system {
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
   background: var(--siu-chip-bg, var(--muted, #eef1f5));
 }
 
-.siu-search-result-time {
+.siu-searchview-result-time {
   flex-shrink: 0;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
   font-size: 11px;
   white-space: nowrap;
 }
 
-.siu-search-snippet {
+.siu-searchview-snippet {
   margin-top: 9px;
   color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
   font-size: 13px;
@@ -521,7 +521,7 @@
   word-break: break-word;
 }
 
-.siu-search-mark {
+.siu-searchview-mark {
   padding: 0 2px;
   color: var(--siu-mark-text, #4a3200);
   background: var(--siu-mark-bg, #fde68a);
@@ -531,11 +531,11 @@
   -webkit-box-decoration-break: clone;
 }
 
-.siu-search-ellipsis {
+.siu-searchview-ellipsis {
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
 }
 
-.siu-search-result-foot {
+.siu-searchview-result-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -543,7 +543,7 @@
   margin-top: 10px;
 }
 
-.siu-search-result-meta {
+.siu-searchview-result-meta {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -552,7 +552,7 @@
   font-size: 10.5px;
 }
 
-.siu-search-agent {
+.siu-searchview-agent {
   padding: 1px 6px;
   background: var(--siu-chip-bg, var(--muted, #eef1f5));
   border-radius: 5px;
@@ -560,7 +560,7 @@
   font-size: 10px;
 }
 
-.siu-search-expand-btn {
+.siu-searchview-expand-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -578,20 +578,20 @@
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.siu-search-expand-btn:hover,
-.siu-search-expand-btn:focus-visible {
+.siu-searchview-expand-btn:hover,
+.siu-searchview-expand-btn:focus-visible {
   color: var(--siu-accent, var(--primary, #3b6ef6));
   background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
   border-color: var(--siu-accent-ring, rgba(59, 110, 246, 0.2));
 }
 
-.siu-search-chevron {
+.siu-searchview-chevron {
   width: 12px;
   height: 12px;
   transition: transform 140ms ease;
 }
 
-.siu-search-expand-btn[aria-expanded="true"] .siu-search-chevron {
+.siu-searchview-expand-btn[aria-expanded="true"] .siu-searchview-chevron {
   transform: rotate(180deg);
 }
 
@@ -599,14 +599,14 @@
 /* Expanded context preview                                                   */
 /* -------------------------------------------------------------------------- */
 
-.siu-search-context {
+.siu-searchview-context {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
   cursor: default;
 }
 
-.siu-search-context-header {
+.siu-searchview-context-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -617,12 +617,12 @@
   font-weight: 600;
 }
 
-.siu-search-context-header span {
+.siu-searchview-context-header span {
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
   font-weight: 400;
 }
 
-.siu-search-context-list {
+.siu-searchview-context-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -633,19 +633,19 @@
   scrollbar-color: var(--siu-border-strong, rgba(15, 23, 42, 0.18)) transparent;
 }
 
-.siu-search-context-item {
+.siu-searchview-context-item {
   padding: 8px 10px;
   background: var(--siu-surface, var(--muted, #f4f5f8));
   border: 1px solid transparent;
   border-radius: 8px;
 }
 
-.siu-search-context-item--current {
+.siu-searchview-context-item--current {
   background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
   border-color: var(--siu-accent-ring, rgba(59, 110, 246, 0.24));
 }
 
-.siu-search-context-meta {
+.siu-searchview-context-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -653,19 +653,19 @@
   margin-bottom: 4px;
 }
 
-.siu-search-context-author {
+.siu-searchview-context-author {
   color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
   font-size: 10.5px;
   font-weight: 500;
 }
 
-.siu-search-context-time {
+.siu-searchview-context-time {
   margin-left: auto;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
   font-size: 10px;
 }
 
-.siu-search-context-text {
+.siu-searchview-context-text {
   color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
   font-size: 12px;
   line-height: 1.6;
@@ -673,7 +673,7 @@
   word-break: break-word;
 }
 
-.siu-search-context-loading {
+.siu-searchview-context-loading {
   padding: 12px;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
   font-size: 12px;
@@ -684,14 +684,14 @@
 /* Idle / recent / suggestions                                                */
 /* -------------------------------------------------------------------------- */
 
-.siu-search-idle {
+.siu-searchview-idle {
   display: flex;
   flex-direction: column;
   gap: 26px;
   margin-top: 22px;
 }
 
-.siu-search-section-head {
+.siu-searchview-section-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -699,25 +699,25 @@
   margin-bottom: 10px;
 }
 
-.siu-search-section-title {
+.siu-searchview-section-title {
   margin: 0;
   color: var(--siu-text, var(--foreground, #141821));
   font-size: 13.5px;
   font-weight: 650;
 }
 
-.siu-search-section-hint {
+.siu-searchview-section-hint {
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
   font-size: 11px;
 }
 
-.siu-search-recent-grid {
+.siu-searchview-recent-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
-.siu-search-recent-card {
+.siu-searchview-recent-card {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -733,17 +733,17 @@
   transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
 }
 
-.siu-search-recent-card:hover,
-.siu-search-recent-card:focus-visible {
+.siu-searchview-recent-card:hover,
+.siu-searchview-recent-card:focus-visible {
   background: var(--siu-surface-hover, var(--muted, #eef0f4));
   border-color: var(--siu-accent-ring, rgba(59, 110, 246, 0.24));
 }
 
-.siu-search-recent-card:active {
+.siu-searchview-recent-card:active {
   transform: translateY(1px);
 }
 
-.siu-search-recent-project {
+.siu-searchview-recent-project {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -754,12 +754,12 @@
   white-space: nowrap;
 }
 
-.siu-search-recent-project .siu-search-icon {
+.siu-searchview-recent-project .siu-searchview-icon {
   width: 11px;
   height: 11px;
 }
 
-.siu-search-recent-title {
+.siu-searchview-recent-title {
   overflow: hidden;
   color: var(--siu-text, var(--foreground, #141821));
   font-size: 13px;
@@ -769,7 +769,7 @@
   white-space: nowrap;
 }
 
-.siu-search-recent-meta {
+.siu-searchview-recent-meta {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -777,7 +777,7 @@
   font-size: 10.5px;
 }
 
-.siu-search-status {
+.siu-searchview-status {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
@@ -786,32 +786,32 @@
   font-weight: 600;
 }
 
-.siu-search-status--working {
+.siu-searchview-status--working {
   color: var(--siu-info, #2f6fed);
   background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
 }
 
-.siu-search-status--idle {
+.siu-searchview-status--idle {
   color: var(--siu-text-muted, #8892a4);
   background: var(--siu-chip-bg, #eef1f5);
 }
 
-.siu-search-status--done {
+.siu-searchview-status--done {
   color: var(--siu-success, #1f9d61);
   background: color-mix(in srgb, var(--siu-success, #1f9d61) 12%, transparent);
 }
 
-.siu-search-status--error {
+.siu-searchview-status--error {
   color: var(--siu-danger, #d64545);
   background: color-mix(in srgb, var(--siu-danger, #d64545) 12%, transparent);
 }
 
-.siu-search-status--needs_input {
+.siu-searchview-status--needs_input {
   color: var(--siu-warning, #c77a12);
   background: color-mix(in srgb, var(--siu-warning, #c77a12) 14%, transparent);
 }
 
-.siu-search-idle-empty {
+.siu-searchview-idle-empty {
   padding: 16px;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
   background: var(--siu-surface, var(--muted, #f4f5f8));
@@ -821,13 +821,13 @@
   text-align: center;
 }
 
-.siu-search-suggestions {
+.siu-searchview-suggestions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.siu-search-suggestion {
+.siu-searchview-suggestion {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -845,14 +845,14 @@
   transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 
-.siu-search-suggestion .siu-search-icon {
+.siu-searchview-suggestion .siu-searchview-icon {
   width: 12px;
   height: 12px;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
 }
 
-.siu-search-suggestion:hover,
-.siu-search-suggestion:focus-visible {
+.siu-searchview-suggestion:hover,
+.siu-searchview-suggestion:focus-visible {
   color: var(--siu-accent, var(--primary, #3b6ef6));
   background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
   border-color: var(--siu-accent-ring, rgba(59, 110, 246, 0.24));
@@ -862,7 +862,7 @@
 /* Loading + empty                                                            */
 /* -------------------------------------------------------------------------- */
 
-.siu-search-loading {
+.siu-searchview-loading {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -873,16 +873,16 @@
   font-size: 12.5px;
 }
 
-.siu-search-spinner {
+.siu-searchview-spinner {
   width: 22px;
   height: 22px;
   border: 2px solid var(--siu-border, rgba(15, 23, 42, 0.12));
   border-top-color: var(--siu-accent, var(--primary, #3b6ef6));
   border-radius: 50%;
-  animation: siu-search-spin 720ms linear infinite;
+  animation: siu-searchview-spin 720ms linear infinite;
 }
 
-.siu-search-empty {
+.siu-searchview-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -892,7 +892,7 @@
   text-align: center;
 }
 
-.siu-search-empty-icon {
+.siu-searchview-empty-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -905,18 +905,18 @@
   border-radius: 12px;
 }
 
-.siu-search-empty-icon .siu-search-icon {
+.siu-searchview-empty-icon .siu-searchview-icon {
   width: 19px;
   height: 19px;
 }
 
-.siu-search-empty-title {
+.siu-searchview-empty-title {
   color: var(--siu-text, var(--foreground, #141821));
   font-size: 14px;
   font-weight: 650;
 }
 
-.siu-search-empty-hint {
+.siu-searchview-empty-hint {
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
   font-size: 12px;
 }
@@ -925,7 +925,7 @@
 /* Preview page                                                               */
 /* -------------------------------------------------------------------------- */
 
-.siu-search-preview {
+.siu-searchview-preview {
   min-height: 100vh;
   color: var(--siu-text, var(--foreground, #141821));
   background-color: var(--siu-preview-bg, var(--background, #f3f4f7));
@@ -936,7 +936,7 @@
   );
 }
 
-.siu-search-preview-toolbar {
+.siu-searchview-preview-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -948,7 +948,7 @@
   padding: 18px 24px 0;
 }
 
-.siu-search-preview-brand {
+.siu-searchview-preview-brand {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -958,7 +958,7 @@
   letter-spacing: 0.01em;
 }
 
-.siu-search-preview-dot {
+.siu-searchview-preview-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -966,14 +966,14 @@
   box-shadow: 0 0 0 3px var(--siu-accent-soft, rgba(59, 110, 246, 0.14));
 }
 
-.siu-search-preview-actions {
+.siu-searchview-preview-actions {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.siu-search-preview-callback {
+.siu-searchview-preview-callback {
   max-width: 440px;
   padding: 4px 8px;
   overflow: hidden;
@@ -986,7 +986,7 @@
   white-space: nowrap;
 }
 
-.siu-search-preview-theme {
+.siu-searchview-preview-theme {
   height: 28px;
   padding: 0 10px;
   color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
@@ -1000,63 +1000,63 @@
   font-weight: 500;
 }
 
-.siu-search-preview-theme:hover {
+.siu-searchview-preview-theme:hover {
   background: var(--siu-surface-hover, var(--muted, #eef0f4));
 }
 
-.siu-search-preview .siu-search {
+.siu-searchview-preview .siu-searchview {
   padding-top: 18px;
 }
 
-@keyframes siu-search-spin {
+@keyframes siu-searchview-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .siu-search-spinner {
+  .siu-searchview-spinner {
     animation: none;
   }
 
-  .siu-search-chevron,
-  .siu-search-recent-card {
+  .siu-searchview-chevron,
+  .siu-searchview-recent-card {
     transition: none;
   }
 }
 
 @media (max-width: 720px) {
-  .siu-search {
+  .siu-searchview {
     padding: 18px 14px 36px;
   }
 
-  .siu-search-preview-toolbar {
+  .siu-searchview-preview-toolbar {
     padding: 14px 14px 0;
   }
 
-  .siu-search-heading {
+  .siu-searchview-heading {
     font-size: 21px;
   }
 
-  .siu-search-recent-grid {
+  .siu-searchview-recent-grid {
     grid-template-columns: 1fr;
   }
 
-  .siu-search-result-head {
+  .siu-searchview-result-head {
     align-items: flex-start;
   }
 
-  .siu-search-result-spacer {
+  .siu-searchview-result-spacer {
     display: none;
   }
 
-  .siu-search-result-title {
+  .siu-searchview-result-title {
     flex-basis: 100%;
     order: 3;
     white-space: normal;
   }
 
-  .siu-search-select {
+  .siu-searchview-select {
     max-width: 150px;
   }
 }

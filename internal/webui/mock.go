@@ -26,6 +26,7 @@ type MockBridge struct {
 	diffs           map[string]GitStatus
 	models          []ModelOption
 	terminalInputs  map[string][]string
+	files           map[string]string
 
 	nextMsgID     int
 	nextNoteID    int
@@ -55,6 +56,7 @@ func NewMockBridgeWithLabel(label string) *MockBridge {
 		diffs:           map[string]GitStatus{},
 		models:          defaultModels(),
 		terminalInputs:  map[string][]string{},
+		files:           map[string]string{},
 		nextProjectID:   3,
 		nextTaskID:      6,
 		nextInboxID:     3,
