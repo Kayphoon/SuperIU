@@ -205,6 +205,10 @@ type RPCBridge struct {
 	// create RPC only stores name and root.
 	leadMu    sync.Mutex
 	leadPrefs map[string]CreateProjectParams
+
+	mergeTrainMu     sync.Mutex
+	mergeTrainQueue  map[string]bool
+	mergeTrainPaused bool
 }
 
 func NewRPCBridge(addr string) (*RPCBridge, error) {

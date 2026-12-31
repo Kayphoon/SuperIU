@@ -777,6 +777,9 @@ func (s *HTTPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "getUsageStats":
 		s.handleUsageAPI(w, r)
 		return
+	case "mergeTrainStatus", "mergeTrainAction":
+		s.handleMergeTrainAPI(w, r, method)
+		return
 	default:
 		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown bridge method: %s", method))
 		return
@@ -875,6 +878,7 @@ func BridgeScript() string {
 		"getScreen", "sendInput", "sendKey",
 		"readFile", "writeFile", "searchMessages", "listProjectFiles", "getFileDiff",
 		"getUsageStats",
+		"mergeTrainStatus", "mergeTrainAction",
 	}
 	var b strings.Builder
 	b.WriteString(`(function () {

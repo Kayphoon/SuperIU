@@ -24,9 +24,9 @@ function parseInitialQuery() {
   const viewParam = params.get('view') || '';
   const tabParam = params.get('tab') || params.get('rightTab') || '';
   const rightTab: RightPanelTab =
-    tabParam === 'tasks' || tabParam === 'context' || tabParam === 'diff'
+    tabParam === 'tasks' || tabParam === 'context' || tabParam === 'diff' || tabParam === 'mergetrain'
       ? tabParam
-      : viewParam === 'tasks' || viewParam === 'context' || viewParam === 'diff'
+      : viewParam === 'tasks' || viewParam === 'context' || viewParam === 'diff' || viewParam === 'mergetrain'
         ? viewParam
         : 'tasks';
   const view: MainView =
@@ -283,7 +283,7 @@ export function App() {
   );
 
   const handleOpenInboxThread = React.useCallback(
-    (projectId: string, tid: string) => {
+    (projectId: string, tid?: string) => {
       setActiveProjectId(projectId);
       setThreadId(tid || undefined);
       setView('chat');
@@ -699,6 +699,7 @@ export function App() {
             tab={rightTab}
             onTabChange={setRightTab}
             onOpenThread={handleOpenThread}
+            onOpenProjectThread={handleOpenInboxThread}
             onOpenFile={handleOpenFile}
             onOpenOutputs={handleOpenOutputs}
             onClose={() => setRightOpen(false)}

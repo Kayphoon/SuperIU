@@ -36,6 +36,7 @@ type MockBridge struct {
 	terminalInputs  map[string][]string
 	files           map[string]string
 	streamCancels   map[string]chan struct{}
+	mergeTrain      *mockMergeTrainState
 
 	nextMsgID     int
 	nextNoteID    int
@@ -76,6 +77,7 @@ func NewMockBridgeWithLabel(label string) *MockBridge {
 		rightPanelOpen:  true,
 	}
 	m.seed()
+	m.mergeTrain = newMockMergeTrainState()
 	return m
 }
 
