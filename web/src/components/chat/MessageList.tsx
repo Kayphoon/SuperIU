@@ -1,6 +1,8 @@
 import * as React from 'react';
 import type { ChatMessage } from '../../api/types';
 import { MessageBubble } from './MessageBubble';
+import { groupMessages } from './groupMessages';
+import { ToolGroupRow } from './ToolGroupRow';
 
 export interface MessageListProps {
   messages: ChatMessage[];
@@ -32,22 +34,32 @@ function dayLabel(iso?: string): string {
 }
 
 export function MessageList({ messages, onOpenThread, onOpenTask }: MessageListProps) {
+  const items = React.useMemo(() => groupMessages(messages), [messages]);
   let lastDay = '';
   return (
     <div className="siu-message-list" role="log" aria-live="polite" aria-relevant="additions text">
-      {messages.map((message, index) => {
-        const key = message.id || `msg-${index}`;
-        const day = dayKey(message.createdAt);
+      {items.map((item) => {
+        const createdAt =
+          item.type === 'tool-group' ? item.firstCreatedAt : item.message.createdAt;
+        const day = dayKey(createdAt);
         const showDivider = day !== '' && day !== lastDay;
         if (showDivider) lastDay = day;
         return (
-          <React.Fragment key={key}>
+          <React.Fragment key={item.key}>
             {showDivider && (
               <div className="siu-day-divider" role="separator">
-                <span>{dayLabel(message.createdAt)}</span>
+                <span>{dayLabel(createdAt)}</span>
               </div>
             )}
-            <MessageBubble message={message} onOpenThread={onOpenThread} onOpenTask={onOpenTask} />
+            {item.type === 'tool-group' ? (
+              <ToolGroupRow group={item} />
+            ) : (
+              <MessageBubble
+                message={item.message}
+                onOpenThread={onOpenThread}
+                onOpenTask={onOpenTask}
+              />
+            )}
           </React.Fragment>
         );
       })}

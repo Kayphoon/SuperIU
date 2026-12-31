@@ -3461,3 +3461,141 @@ html[lang="zh-CN"] .siu-app *,
   outline: none !important;
   box-shadow: none !important;
 }
+
+/* ================================================================== */
+/* Tool group folding                                                   */
+/* ================================================================== */
+
+.siu-tool-group {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+
+.siu-tool-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.siu-tool-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.siu-tool-group-toggle:hover {
+  background: var(--siu-surface-block-hover, var(--accent));
+}
+
+.siu-tool-group-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.siu-tool-group-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.siu-tool-group.is-running .siu-tool-group-icon {
+  color: var(--muted-foreground);
+}
+
+.siu-tool-group-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.siu-tool-group-chevron {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--muted-foreground);
+  transform: rotate(0deg);
+  transition: transform 150ms ease;
+}
+
+.siu-tool-group.is-open .siu-tool-group-chevron {
+  transform: rotate(90deg);
+}
+
+.siu-tool-group-collapse {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.siu-tool-group-collapse:hover {
+  background: var(--siu-surface-block-hover, var(--accent));
+  color: var(--foreground);
+}
+
+.siu-tool-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0 0 8px;
+  animation: siu-tool-group-reveal 180ms ease-out both;
+}
+
+@keyframes siu-tool-group-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siu-tool-group-toggle,
+  .siu-tool-group-collapse,
+  .siu-tool-group-chevron {
+    transition: none;
+  }
+
+  .siu-tool-group-body {
+    animation: none;
+  }
+}
