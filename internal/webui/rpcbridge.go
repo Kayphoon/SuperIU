@@ -1539,12 +1539,18 @@ func (b *RPCBridge) SendMessage(ctx context.Context, params SendMessageParams) (
 			// matching superiud's "start" RPC (the CLI starts before the text is
 			// delivered). Agent/model come from the create form when known.
 			pref, _ := b.leadPref(p.ID)
-			agent := pref.LeadAgent
+			// An explicit request agent/model wins over the remembered lead
+			// preference; when neither is set keep the historical claude default
+			// (the WebUI frontend sends its own default agent explicitly).
+			agent := strings.TrimSpace(params.Agent)
+			if agent == "" {
+				agent = pref.LeadAgent
+				if model == "" {
+					model = pref.LeadModel
+				}
+			}
 			if agent == "" {
 				agent = "claude"
-			}
-			if model == "" {
-				model = pref.LeadModel
 			}
 			startResp, serr := b.call(ctx, rpc.Request{
 				Op: "start", Project: p.ID, Agent: agent, Model: model, Text: params.Text,

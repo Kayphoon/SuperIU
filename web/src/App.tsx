@@ -690,6 +690,7 @@ export function App() {
             onOpenThread={handleOpenThread}
             onOpenPanel={handleOpenPanel}
             onOpenTask={handleOpenTask}
+            onOpenInbox={() => setView('inbox')}
           />
         )}
         {bootstrap && view === 'chat' && !activeProjectId && (

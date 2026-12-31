@@ -362,3 +362,68 @@ func TestMockBridgeProgressCardTracksInboxAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestRPCBridgeSendMessagePassesExplicitAgentAndModelToStart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		agent string
+		model string
+	}{
+		{name: "pi default model", agent: "pi", model: ""},
+		{name: "codex explicit model", agent: "codex", model: "gpt-5-codex"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu   sync.Mutex
+				seen []rpc.Request
+			)
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var q rpc.Request
+				_ = json.NewDecoder(r.Body).Decode(&q)
+				mu.Lock()
+				seen = append(seen, q)
+				mu.Unlock()
+				var resp rpc.Response
+				switch q.Op {
+				case "snapshot":
+					resp.State = &projects.State{Active: "p1", Projects: []projects.Project{{ID: "p1", Name: "SuperIU", Root: "/tmp/none"}}}
+				case "start":
+					resp.ID = "lead-new"
+					resp.State = &projects.State{Active: "p1", Projects: []projects.Project{{
+						ID: "p1", Name: "SuperIU", Root: "/tmp/none", PrimaryID: "lead-new",
+						ProjectThreads: []projects.Thread{{ID: "lead-new", Agent: tc.agent, Model: tc.model}},
+					}}}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(resp)
+			}))
+			defer daemon.Close()
+			bridge, err := NewRPCBridge(daemon.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bridge.Close()
+
+			res, err := bridge.SendMessage(context.Background(), SendMessageParams{
+				ProjectID: "p1", Text: "hello", Agent: tc.agent, Model: tc.model,
+			})
+			if err != nil || !res.Ok {
+				t.Fatalf("SendMessage = %+v, err=%v", res, err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, q := range seen {
+				if q.Op == "start" {
+					if q.Agent != tc.agent {
+						t.Fatalf("start Agent = %q, want %q", q.Agent, tc.agent)
+					}
+					if q.Model != tc.model {
+						t.Fatalf("start Model = %q, want %q", q.Model, tc.model)
+					}
+					return
+				}
+			}
+			t.Fatalf("start op not issued: %+v", seen)
+		})
+	}
+}

@@ -1672,6 +1672,7 @@
 }
 
 .siu-composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1843,7 +1844,8 @@
   color: var(--popover-foreground);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
-  animation: siu-pop-up 0.12s ease-out;
+  animation: siu-pop-up 0.18s ease-out;
+  border: 0;
 }
 
 .siu-model-search {
@@ -1908,16 +1910,16 @@
 .siu-model-option {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 6px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 7px 8px;
   border: none;
   border-radius: 7px;
   background: transparent;
   color: var(--foreground);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
@@ -1933,6 +1935,13 @@
 .siu-model-option svg {
   flex-shrink: 0;
   color: var(--foreground);
+}
+
+.siu-model-option-check {
+  flex-shrink: 0;
+  width: 14px;
+  font-size: 12px;
+  color: var(--siu-focus-outline, #c26d3d);
 }
 
 .siu-model-option-label {
@@ -1984,11 +1993,11 @@
   border: none;
   border-radius: 50%;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.1s ease;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
 }
 
 .siu-composer-btn:active {
-  transform: scale(0.94);
+  transform: scale(0.95);
 }
 
 .siu-composer-btn--send {
@@ -2118,5 +2127,541 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Composer: agent switcher, popovers, @ file refs, / commands         */
+/* ------------------------------------------------------------------ */
+
+.siu-agent-select {
+  position: relative;
+  min-width: 0;
+}
+
+.siu-agent-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.siu-agent-btn:hover,
+.siu-agent-btn.is-open {
+  background: var(--siu-surface-block-hover, var(--accent));
+  color: var(--foreground);
+}
+
+.siu-agent-btn:active {
+  transform: scale(0.97);
+}
+
+.siu-agent-btn-label {
+  line-height: 1;
+}
+
+.siu-agent-btn-chevron {
+  flex-shrink: 0;
+  opacity: 0.7;
+  transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-agent-btn.is-open .siu-agent-btn-chevron {
+  transform: rotate(180deg);
+}
+
+.siu-agent-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 196px;
+  padding: 5px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--siu-surface-card, var(--popover));
+  color: var(--foreground);
+  box-shadow: var(--shadow-pop, 0 12px 32px rgba(32, 26, 20, 0.14));
+  animation: siu-pop-up 0.18s ease-out;
+}
+
+.siu-composer-agent-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.siu-composer-agent-option:hover,
+.siu-composer-agent-option.is-active {
+  background: var(--siu-surface-block, var(--accent));
+}
+
+.siu-composer-agent-option.is-selected {
+  font-weight: 600;
+}
+
+.siu-composer-agent-option-check {
+  flex-shrink: 0;
+  width: 14px;
+  font-size: 12px;
+  color: var(--siu-focus-outline, #c26d3d);
+}
+
+.siu-composer-agent-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-composer-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.siu-composer-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--siu-surface-block, var(--accent));
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.siu-composer-ref-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-composer-ref-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.siu-composer-ref-remove:hover {
+  background: var(--siu-surface-block-hover, var(--accent));
+  color: var(--foreground);
+}
+
+/* @ file / slash command popovers */
+.siu-composer-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  max-width: min(360px, calc(100vw - 32px));
+  max-height: 260px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--siu-surface-card, var(--popover));
+  color: var(--foreground);
+  box-shadow: var(--shadow-pop, 0 12px 32px rgba(32, 26, 20, 0.14));
+  overflow: hidden;
+  animation: siu-pop-up 0.18s ease-out;
+}
+
+.siu-slash-pop {
+  width: 320px;
+}
+
+.siu-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.siu-pop-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.siu-pop-list {
+  flex: 1;
+  min-height: 0;
+  max-height: 220px;
+  padding: 2px 5px 6px;
+  overflow-y: auto;
+}
+
+.siu-pop-empty {
+  padding: 14px 10px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+.siu-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.siu-pop-item.is-active,
+.siu-pop-item:hover {
+  background: var(--siu-surface-block, var(--accent));
+}
+
+.siu-pop-item-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.siu-pop-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.siu-slash-label {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--siu-focus-outline, #c26d3d);
+}
+
+.siu-slash-desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+/* ------------------------------------------------------------------ */
+/* Inline approval bar (LeiBox bouncy-access inspired)                 */
+/* ------------------------------------------------------------------ */
+
+.siu-approval-bar {
+  margin-bottom: 8px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--siu-surface-block, #f0ece3);
+  color: var(--foreground);
+  overflow: hidden;
+}
+
+.siu-approval-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 0 8px 0 12px;
+  cursor: pointer;
+}
+
+.siu-approval-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.siu-approval-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--siu-surface-card, var(--card));
+  box-shadow: 0 0 0 1.5px var(--siu-surface-block, #f0ece3);
+}
+
+.siu-approval-avatar:first-child {
+  margin-left: 0;
+}
+
+.siu-approval-avatar-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--siu-warning, #b8862f);
+}
+
+.siu-approval-avatar.tone-clay .siu-approval-avatar-dot {
+  background: var(--siu-focus-outline, #c26d3d);
+}
+
+.siu-approval-avatar.tone-blue .siu-approval-avatar-dot {
+  background: var(--siu-info, #5b7f95);
+}
+
+.siu-approval-headline {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+
+.siu-approval-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.siu-approval-all-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+
+.siu-approval-all-btn:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover, var(--accent));
+}
+
+.siu-approval-all-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.siu-approval-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+}
+
+.siu-approval-expand-btn:hover {
+  background: var(--siu-surface-block-hover, var(--accent));
+  color: var(--foreground);
+}
+
+.siu-approval-expand-btn:active {
+  transform: scale(0.94);
+}
+
+.siu-approval-chevron {
+  transition: transform 0.28s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-approval-bar.is-expanded .siu-approval-chevron {
+  transform: rotate(180deg);
+}
+
+.siu-approval-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.28s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-approval-bar.is-expanded .siu-approval-expand {
+  grid-template-rows: 1fr;
+}
+
+.siu-approval-expand-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.siu-approval-bar:not(.is-expanded) .siu-approval-expand-inner {
+  visibility: hidden;
+}
+
+.siu-approval-list {
+  padding: 0 8px 2px;
+}
+
+.siu-approval-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 4px 0 8px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.2s ease-out, transform 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-approval-bar.is-expanded .siu-approval-item {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.siu-approval-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+
+.siu-approval-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.siu-approval-reject,
+.siu-approval-approve {
+  height: 30px;
+  min-width: 52px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
+}
+
+.siu-approval-reject {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.siu-approval-reject:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover, var(--accent));
+  color: var(--foreground);
+}
+
+.siu-approval-approve {
+  background: var(--siu-focus-outline, #c26d3d);
+  color: #ffffff;
+}
+
+.siu-approval-approve:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.siu-approval-reject:active:not(:disabled),
+.siu-approval-approve:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.siu-approval-reject:disabled,
+.siu-approval-approve:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.siu-approval-more {
+  display: inline-block;
+  margin: 2px 14px 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--siu-focus-outline, #c26d3d);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.siu-approval-error {
+  padding: 0 14px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--siu-danger, #b8533f);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siu-approval-expand,
+  .siu-approval-item,
+  .siu-approval-chevron,
+  .siu-agent-menu,
+  .siu-composer-pop,
+  .siu-model-pop {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }
