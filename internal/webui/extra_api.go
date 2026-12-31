@@ -69,6 +69,8 @@ type SearchResultItem struct {
 	Snippet     string `json:"snippet"`
 	Role        string `json:"role,omitempty"`
 	CreatedAt   string `json:"createdAt,omitempty"`
+	// Timestamp is the field SearchView's server-result adapter reads.
+	Timestamp string `json:"timestamp,omitempty"`
 }
 
 type SearchMessagesResponse []SearchResultItem
@@ -318,6 +320,7 @@ func (m *MockBridge) SearchMessages(ctx context.Context, p SearchMessagesParams)
 				Snippet:     mockSnippet(text, query, 120),
 				Role:        msg.Role,
 				CreatedAt:   msg.CreatedAt,
+				Timestamp:   msg.CreatedAt,
 			})
 			if len(out) >= limit {
 				return out, nil
@@ -496,6 +499,7 @@ func (b *RPCBridge) SearchMessages(ctx context.Context, p SearchMessagesParams) 
 			Snippet:     r.Snippet,
 			Role:        r.Role,
 			CreatedAt:   r.CreatedAt,
+			Timestamp:   r.CreatedAt,
 		})
 	}
 	return out, nil
