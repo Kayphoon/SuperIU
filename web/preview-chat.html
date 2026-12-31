@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SuperIU · Chat Preview</title>
+    <script>
+      // Apply theme early to avoid a flash; preview.tsx also syncs from the URL.
+      (function () {
+        var p = new URLSearchParams(location.search);
+        var t = p.get('theme');
+        if (t !== 'dark' && t !== 'light') {
+          t =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+        }
+        document.documentElement.dataset.theme = t;
+      })();
+    </script>
+    <style>
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: #fcfcfc;
+      }
+      [data-theme='dark'] body {
+        background: #111113;
+      }
+      #boot-fallback {
+        display: flex;
+        height: 100%;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font: 13px/1.6 ui-sans-serif, system-ui, -apple-system, sans-serif;
+        color: #71717a;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="boot-fallback">
+        正在加载预览… 请先打包 preview.tsx 为 ./chat-preview.js
+      </div>
+    </div>
+
+    <!-- Optional host bridge; preview.tsx ships its own MockBridge and does not require /bridge.js. -->
+    <!-- <script src="/bridge.js"></script> -->
+
+    <!--
+      Build (writes web/chat-preview.js + web/chat-preview.css, not committed):
+        npx --yes esbuild web/src/components/chat/preview.tsx \
+          --bundle --outfile=web/chat-preview.js --loader:.css=css
+
+      URL parameters:
+        ?theme=dark|light   switch document.documentElement.dataset.theme
+        ?empty=1            render the empty first-run state
+        ?worker=w1          mount activeWorkers + WorkingStrip
+    -->
+    <script src="./chat-preview.js"></script>
+  </body>
+</html>
