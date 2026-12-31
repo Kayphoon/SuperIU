@@ -1,0 +1,112 @@
+/* SuperIU WebUI — unified line-icon and status-dot styles. */
+
+.siu-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  overflow: visible;
+  color: inherit;
+}
+
+/* The loader glyph spins by default; pair with Icon name="loader". */
+.siu-icon[data-icon="loader"] {
+  animation: siu-icon-spin 0.9s linear infinite;
+  transform-origin: center;
+}
+
+@keyframes siu-icon-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.siu-agent-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  color: inherit;
+}
+
+/* Optional brand tints; callers can override --siu-agent-color locally. */
+.siu-agent-icon--claude {
+  color: var(--siu-agent-color, var(--agent-claude, #d97757));
+}
+.siu-agent-icon--codex {
+  color: var(--siu-agent-color, var(--agent-codex, #10a37f));
+}
+.siu-agent-icon--agy {
+  color: var(--siu-agent-color, var(--agent-agy, #6366f1));
+}
+.siu-agent-icon--pi {
+  color: var(--siu-agent-color, var(--agent-pi, #a855f7));
+}
+
+.siu-status-dot {
+  display: inline-block;
+  flex: none;
+  border-radius: 9999px;
+  vertical-align: middle;
+  background: var(--siu-status-color, var(--muted-foreground, #85858d));
+}
+
+/* working / running — blue, softly pulsing */
+.siu-status-dot[data-status="working"],
+.siu-status-dot[data-status="running"] {
+  --siu-status-color: var(--siu-status-working, var(--info, #2563eb));
+  animation: siu-status-pulse 1.6s ease-in-out infinite;
+}
+
+/* idle / todo / inbox — muted */
+.siu-status-dot[data-status="idle"],
+.siu-status-dot[data-status="todo"],
+.siu-status-dot[data-status="inbox"] {
+  --siu-status-color: var(
+    --siu-status-idle,
+    var(--muted-foreground, #85858d)
+  );
+}
+
+/* done — success green */
+.siu-status-dot[data-status="done"] {
+  --siu-status-color: var(--siu-status-done, var(--success, #16a34a));
+}
+
+/* error / failed — destructive red */
+.siu-status-dot[data-status="error"],
+.siu-status-dot[data-status="failed"] {
+  --siu-status-color: var(--siu-status-error, var(--destructive, #d64545));
+}
+
+/* needs_input / needs_you / pending_approval — warning amber */
+.siu-status-dot[data-status="needs_input"],
+.siu-status-dot[data-status="needs_you"],
+.siu-status-dot[data-status="pending_approval"] {
+  --siu-status-color: var(--siu-status-warning, var(--warning, #d97706));
+}
+
+/* archived — quiet outline-like dot */
+.siu-status-dot[data-status="archived"] {
+  --siu-status-color: var(
+    --siu-status-archived,
+    var(--border-strong, #b9b9c2)
+  );
+}
+
+@keyframes siu-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siu-icon[data-icon="loader"],
+  .siu-status-dot {
+    animation: none;
+  }
+}

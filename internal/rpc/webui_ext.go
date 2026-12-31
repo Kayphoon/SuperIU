@@ -1,0 +1,55 @@
+package rpc
+
+import "errors"
+
+// GitStatus is the read-only working-tree summary that the WebUI shows for a
+// project or one of its threads. Its JSON shape matches web/src/api/types.ts.
+type GitStatus struct {
+	Branch string     `json:"branch"`
+	Ahead  int        `json:"ahead"`
+	Behind int        `json:"behind"`
+	Files  []DiffFile `json:"files"`
+}
+
+// DiffFile is one changed path relative to the checked-out directory.
+type DiffFile struct {
+	Path      string `json:"path"`
+	Status    string `json:"status"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Diff      string `json:"diff"`
+}
+
+// EditMemory edits one project memory note from the WebUI and returns the
+// updated snapshot, exactly like the remember RPC. An empty id selects the
+// unique text in oldText; oldText is still checked when id is set.
+func (c *Client) EditMemory(project, id, oldText, newText string, rev int64) (Response, error) {
+	resp, err := c.Call(Request{Op: "editMemory", Project: project, ID: id, Old: oldText, New: newText, Rev: rev})
+	if err != nil {
+		return Response{}, err
+	}
+	if resp.Error != "" {
+		return resp, errors.New(resp.Error)
+	}
+	return resp, nil
+}
+
+// ProjectDiff reads the git status and working-tree diff for a project or a
+// thread's worktree. A non-git directory yields an empty status, not an error.
+func (c *Client) ProjectDiff(project, thread string) (GitStatus, error) {
+	resp, err := c.Call(Request{Op: "projectDiff", Project: project, Thread: thread})
+	if err != nil {
+		return GitStatus{}, err
+	}
+	if resp.Error != "" {
+		return GitStatus{}, errors.New(resp.Error)
+	}
+	if resp.GitStatus == nil {
+		return GitStatus{Files: []DiffFile{}}, nil
+	}
+	out := *resp.GitStatus
+	if out.Files == nil {
+		out.Files = []DiffFile{}
+	}
+	return out, nil
+}
