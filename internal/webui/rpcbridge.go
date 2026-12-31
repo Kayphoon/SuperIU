@@ -32,20 +32,53 @@ type rpcTransport interface {
 	Close() error
 }
 
-type sshTransport struct {
-	client *rpc.Client
-}
+// sshTransport runs `superiud rpc` over SSH for one request. Unlike
+// internal/rpc.Client.Call (which takes no context and starts ssh with
+// exec.Command), exec.CommandContext here kills the ssh child when the RPC
+// context times out or the caller cancels.
+type sshTransport struct{}
 
 func (s *sshTransport) Call(ctx context.Context, q rpc.Request) (rpc.Response, error) {
-	// rpc.Client.Call has no context parameter; RPCBridge.raw enforces the
-	// 15 s bound with a select and lets this call finish in the background.
-	return s.client.Call(q)
+	body, err := json.Marshal(q)
+	if err != nil {
+		return rpc.Response{}, err
+	}
+	sshPath := "/usr/bin/ssh"
+	if _, statErr := os.Stat(sshPath); statErr != nil {
+		sshPath = "ssh"
+	}
+	cmd := exec.CommandContext(ctx, sshPath, "-T",
+		"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+		"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+		"-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
+		"dev", `exec "$HOME/.local/bin/superiud" rpc`)
+	cmd.Stdin = bytes.NewReader(body)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return rpc.Response{}, ctx.Err()
+	}
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return rpc.Response{}, fmt.Errorf("ssh superiud rpc: %w: %s", err, shortenText(msg, 200))
+		}
+		return rpc.Response{}, fmt.Errorf("ssh superiud rpc: %w", err)
+	}
+	const max = 96 << 20
+	if stdout.Len() > max {
+		return rpc.Response{}, errors.New("oversized superiud response")
+	}
+	var out *rpc.Response
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || out == nil {
+		return rpc.Response{}, errors.New("invalid superiud response")
+	}
+	return *out, nil
 }
 
-func (s *sshTransport) Close() error {
-	s.client.Close()
-	return nil
-}
+func (s *sshTransport) Close() error { return nil }
 
 type httpTransport struct {
 	client *http.Client
@@ -89,7 +122,7 @@ func newHTTPTransport(addr string) (*httpTransport, error) {
 	if dial != nil {
 		tr.DialContext = dial
 	}
-	return &httpTransport{client: &http.Client{Transport: tr, Timeout: 20 * time.Second}, url: url}, nil
+	return &httpTransport{client: &http.Client{Transport: tr, Timeout: 15 * time.Second}, url: url}, nil
 }
 
 func (h *httpTransport) Call(ctx context.Context, q rpc.Request) (rpc.Response, error) {
@@ -159,6 +192,9 @@ type RPCBridge struct {
 	sigMu   sync.Mutex
 	lastSig string
 
+	msgMu      sync.Mutex
+	lastMsgSig map[string]string
+
 	panelMu         sync.Mutex
 	rightPanelWidth int
 	rightPanelOpen  bool
@@ -170,9 +206,9 @@ func NewRPCBridge(addr string) (*RPCBridge, error) {
 	label := "superiud"
 	serverName := "dev"
 	if addr == "" {
-		// Same transport as cmd/projects: internal/rpc.Client dials the dev
-		// SSH host and runs `superiud bridge`.
-		tr = &sshTransport{client: rpc.NewClient()}
+		// Same SSH dev endpoint as cmd/projects; each request runs
+		// `superiud rpc` through exec.CommandContext so timeouts kill it.
+		tr = &sshTransport{}
 		label = "superiud（SSH dev）"
 	} else {
 		ht, err := newHTTPTransport(addr)
@@ -190,6 +226,7 @@ func NewRPCBridge(addr string) (*RPCBridge, error) {
 		serverName:      serverName,
 		ctx:             ctx,
 		cancel:          cancel,
+		lastMsgSig:      map[string]string{},
 		rightPanelWidth: 380,
 		rightPanelOpen:  true,
 	}
@@ -208,30 +245,26 @@ func (b *RPCBridge) OnEvent(handler func(PushEvent)) (func(), error) {
 	return subscribeHelper(b.hub, handler)
 }
 
-// raw sends one RPC with a 15 second ceiling. The goroutine exists because
-// internal/rpc.Client.Call does not accept a context; for the HTTP transport
-// the context is also passed to net/http so the request is actually aborted.
+// raw sends one RPC with a 15 second ceiling. Both transports honor the
+// context (net/http request context and exec.CommandContext), so a timeout
+// cancels the request or kills the ssh child without leaking a goroutine.
 func (b *RPCBridge) raw(ctx context.Context, q rpc.Request) (rpc.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	type outcome struct {
-		resp rpc.Response
-		err  error
+	resp, err := b.transport.Call(ctx, q)
+	if err != nil {
+		if ctx.Err() != nil {
+			return rpc.Response{}, fmt.Errorf("superiud RPC timeout: %w", ctx.Err())
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return rpc.Response{}, fmt.Errorf("superiud RPC timeout: %w", err)
+		}
+		return rpc.Response{}, err
 	}
-	ch := make(chan outcome, 1)
-	go func() {
-		resp, err := b.transport.Call(ctx, q)
-		ch <- outcome{resp: resp, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return rpc.Response{}, fmt.Errorf("superiud RPC timeout: %w", ctx.Err())
-	case out := <-ch:
-		return out.resp, out.err
-	}
+	return resp, nil
 }
 
 func (b *RPCBridge) call(ctx context.Context, q rpc.Request) (rpc.Response, error) {
@@ -269,8 +302,171 @@ func (b *RPCBridge) pollLoop() {
 				b.hub.Publish(PushEvent{Type: "snapshot"})
 				b.hub.Publish(PushEvent{Type: "threads"})
 			}
+			b.pollMessages(b.ctx, resp)
 		}
 	}
+}
+
+type messageConv struct {
+	projectID     string
+	eventThreadID string
+	rpcThreadID   string
+	model         string
+}
+
+// collectMessageConvs chooses conversations to poll for transcript changes.
+// It always includes the active project's main chat and working threads. For
+// small projects (<= 30 threads total) it also includes recently active
+// non-idle threads; large projects only poll working threads to bound cost.
+func collectMessageConvs(resp rpc.Response) []messageConv {
+	if resp.State == nil {
+		return nil
+	}
+	totalThreads := 0
+	for i := range resp.State.Projects {
+		p := &resp.State.Projects[i]
+		totalThreads += len(p.ProjectThreads)
+		for fi := range p.Features {
+			totalThreads += len(p.Features[fi].Threads)
+		}
+	}
+	pollAllActive := totalThreads <= 30
+	seen := map[string]bool{}
+	out := make([]messageConv, 0, 8)
+	add := func(projectID, eventThreadID, rpcThreadID, model string) {
+		if rpcThreadID == "" || len(out) >= 30 {
+			return
+		}
+		key := msgEventKey(projectID, eventThreadID)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, messageConv{
+			projectID: projectID, eventThreadID: eventThreadID,
+			rpcThreadID: rpcThreadID, model: model,
+		})
+	}
+	activeID := resp.State.Active
+	for i := range resp.State.Projects {
+		p := &resp.State.Projects[i]
+		mainID := resolveMainThread(p)
+		if p.ID == activeID && mainID != "" {
+			model := ""
+			if t, ok := p.Thread(mainID); ok {
+				model = t.Model
+			}
+			add(p.ID, "", mainID, model)
+		}
+		consider := func(t *projects.Thread) {
+			live := resp.Live[t.ID]
+			status := mapLiveStatus(live.State)
+			if status != "working" {
+				if !pollAllActive {
+					return
+				}
+				recent := live.Since > 0 && time.Since(time.UnixMilli(live.Since)) < 5*time.Minute
+				if status == "idle" && !recent {
+					return
+				}
+			}
+			add(p.ID, normalizeEventThreadID(p, t.ID), t.ID, t.Model)
+		}
+		for j := range p.ProjectThreads {
+			consider(&p.ProjectThreads[j])
+		}
+		for fi := range p.Features {
+			for ti := range p.Features[fi].Threads {
+				consider(&p.Features[fi].Threads[ti])
+			}
+		}
+	}
+	return out
+}
+
+func (b *RPCBridge) pollMessages(parent context.Context, resp rpc.Response) {
+	for _, conv := range collectMessageConvs(resp) {
+		select {
+		case <-b.ctx.Done():
+			return
+		default:
+		}
+		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+		msgs, err := b.fetchMessages(ctx, conv.projectID, conv.rpcThreadID, conv.model)
+		cancel()
+		if err != nil {
+			continue
+		}
+		if b.messagesChanged(conv.projectID, conv.eventThreadID, msgs) {
+			b.hub.Publish(PushEvent{
+				Type: "messages", ProjectID: conv.projectID,
+				ThreadID: conv.eventThreadID, Messages: msgs,
+			})
+		}
+	}
+}
+
+func msgEventKey(projectID, eventThreadID string) string {
+	return projectID + "\x00" + eventThreadID
+}
+
+// normalizeEventThreadID uses "" for the project's main chat and the worker
+// thread ID for worker chats, matching ChatView's normalization.
+func normalizeEventThreadID(p *projects.Project, threadID string) string {
+	if threadID == "" {
+		return ""
+	}
+	if p != nil && threadID == resolveMainThread(p) {
+		return ""
+	}
+	return threadID
+}
+
+func messageSignature(msgs []ChatMessage) string {
+	if len(msgs) == 0 {
+		return "0||0"
+	}
+	last := msgs[len(msgs)-1]
+	textLen := 0
+	for _, part := range last.Parts {
+		textLen += len([]rune(part.Text))
+		textLen += len([]rune(part.Summary))
+		if part.Tool != nil {
+			textLen += len([]rune(part.Tool.Summary)) + len([]rune(part.Tool.Result))
+		}
+	}
+	return fmt.Sprintf("%d|%s|%d", len(msgs), last.ID, textLen)
+}
+
+func (b *RPCBridge) messagesChanged(projectID, eventThreadID string, msgs []ChatMessage) bool {
+	sig := messageSignature(msgs)
+	key := msgEventKey(projectID, eventThreadID)
+	b.msgMu.Lock()
+	defer b.msgMu.Unlock()
+	if old, ok := b.lastMsgSig[key]; ok && old == sig {
+		return false
+	}
+	b.lastMsgSig[key] = sig
+	return true
+}
+
+func (b *RPCBridge) setMessageSig(projectID, eventThreadID string, msgs []ChatMessage) {
+	key := msgEventKey(projectID, eventThreadID)
+	b.msgMu.Lock()
+	b.lastMsgSig[key] = messageSignature(msgs)
+	b.msgMu.Unlock()
+}
+
+func (b *RPCBridge) fetchMessages(ctx context.Context, projectID, rpcThreadID, model string) ([]ChatMessage, error) {
+	resp, err := b.call(ctx, rpc.Request{Op: "messages", Project: projectID, Thread: rpcThreadID})
+	if err != nil {
+		return []ChatMessage{}, err
+	}
+	msgs := convertMessages(resp.Messages, model)
+	if msgs == nil {
+		msgs = []ChatMessage{}
+	}
+	return msgs, nil
 }
 
 func snapshotSignature(resp rpc.Response) string {
@@ -640,7 +836,20 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 	}
 	p := findProject(snap, params.ProjectID)
 	if p == nil {
-		return GetMessagesResult{}, fmt.Errorf("unknown project: %s", params.ProjectID)
+		// The snapshot does not list the project (e.g. a minimal RPC daemon
+		// that only serves messages). Fall back to the plain messages RPC:
+		// tool call/result pairing still applies, project-scoped extras are
+		// skipped.
+		if threadID == "" {
+			return GetMessagesResult{}, fmt.Errorf("unknown project: %s", params.ProjectID)
+		}
+		msgResp, merr := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})
+		if merr != nil {
+			return GetMessagesResult{}, merr
+		}
+		msgs := convertMessages(msgResp.Messages, model)
+		msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
+		return GetMessagesResult{Messages: msgs, HasMore: msgResp.More || trimmed, Title: title}, nil
 	}
 	if threadID == "" {
 		threadID = resolveMainThread(p)
@@ -661,12 +870,8 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 	// machine: it carries structured thinking/tool/result data. Remote
 	// superiud deployments fall back to the RPC messages stream below.
 	if msgs, ok := b.transcriptMessages(snap, p, thread); ok {
-		hasMore := false
-		if params.Limit > 0 && len(msgs) > params.Limit {
-			msgs = msgs[len(msgs)-params.Limit:]
-			hasMore = true
-		}
-		return GetMessagesResult{Messages: msgs, HasMore: hasMore, Title: title}, nil
+		msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
+		return GetMessagesResult{Messages: msgs, HasMore: trimmed, Title: title}, nil
 	}
 
 	msgResp, err := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})
@@ -675,24 +880,71 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 	}
 	msgs := convertMessages(msgResp.Messages, model)
 	msgs = b.insertBatchCard(msgs, snap, p, thread)
-	if len(msgs) == 0 {
+	msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
+	// superiud's messages RPC only accepts an opaque After cursor (Response.Next)
+	// for incremental reads; Before is applied client-side as a message ID or
+	// numeric index. HasMore is true if either the RPC or our limit cut older
+	// messages.
+	return GetMessagesResult{Messages: msgs, HasMore: msgResp.More || trimmed, Title: title}, nil
+}
+
+func paginateMessages(msgs []ChatMessage, before string, limit int) ([]ChatMessage, bool) {
+	trimmed := false
+	if before != "" {
+		if idx := indexMessageID(msgs, before); idx >= 0 {
+			msgs = msgs[:idx]
+		} else if n, err := strconv.Atoi(before); err == nil && n >= 0 && n <= len(msgs) {
+			msgs = msgs[:n]
+		}
+	}
+	if limit > 0 && len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+		trimmed = true
+	}
+	if msgs == nil {
 		msgs = []ChatMessage{}
 	}
-	hasMore := msgResp.More
-	if params.Limit > 0 && len(msgs) > params.Limit {
-		msgs = msgs[len(msgs)-params.Limit:]
-		hasMore = true
-	}
-	return GetMessagesResult{Messages: msgs, HasMore: hasMore, Title: title}, nil
+	return msgs, trimmed
 }
 
 func convertMessages(in []harness.Message, model string) []ChatMessage {
 	out := make([]ChatMessage, 0, len(in))
+	// harness emits a tool call as Role:"tool", Kind:toolKind(name),
+	// Title:stepText, Text:raw input; its outcome is a separate message with
+	// Role:"tool", Kind:"result", Text:result, Failed:bool (see
+	// internal/harness/conversation.go). Remember the most recent running
+	// tool part and fill it in when its result arrives.
+	runningMsg, runningPart := -1, -1
 	for _, m := range in {
-		cm := ChatMessage{ID: m.ID, CreatedAt: msToISO(m.At), Model: model}
-		if cm.CreatedAt == "" {
-			cm.CreatedAt = nowISO()
+		createdAt := msToISO(m.At)
+		if createdAt == "" {
+			createdAt = nowISO()
 		}
+		if m.Role == "tool" && m.Kind == "result" {
+			status := "done"
+			if m.Failed {
+				status = "error"
+			}
+			if runningMsg >= 0 && runningMsg < len(out) && runningPart >= 0 && runningPart < len(out[runningMsg].Parts) {
+				part := &out[runningMsg].Parts[runningPart]
+				if part.Tool != nil && part.Tool.Status == "running" {
+					part.Tool.Result = m.Text
+					part.Tool.Status = status
+					runningMsg, runningPart = -1, -1
+					continue
+				}
+			}
+			// Orphan result (truncated history): keep a well-formed card with
+			// a non-empty name instead of an empty tool part.
+			out = append(out, ChatMessage{
+				ID: m.ID, Role: "assistant", AuthorLabel: "Agent", Model: model, CreatedAt: createdAt,
+				Parts: []ContentPart{toolPart(ToolPart{
+					ID: m.ID, Name: "Result", Summary: "工具返回结果", Result: m.Text, Status: status,
+				})},
+			})
+			continue
+		}
+		cm := ChatMessage{ID: m.ID, CreatedAt: createdAt, Model: model}
 		switch m.Role {
 		case "user":
 			cm.Role = "user"
@@ -714,18 +966,19 @@ func convertMessages(in []harness.Message, model string) []ChatMessage {
 		case "tool":
 			cm.Role = "assistant"
 			cm.AuthorLabel = "Agent"
-			status := "running"
-			result := ""
-			if m.Kind == "result" {
-				status = "done"
-				if m.Failed {
-					status = "error"
-				}
-				result = m.Text
+			name := strings.TrimSpace(m.Title)
+			if name == "" {
+				name = strings.TrimSpace(m.Kind)
+			}
+			if name == "" {
+				name = "Tool"
 			}
 			cm.Parts = []ContentPart{toolPart(ToolPart{
-				ID: m.ID, Name: m.Title, Summary: m.Text, Result: result, Status: status,
+				ID: m.ID, Name: name, Summary: m.Text, Status: "running",
 			})}
+			out = append(out, cm)
+			runningMsg, runningPart = len(out)-1, 0
+			continue
 		case "notice":
 			cm.Role = "system"
 			cm.Parts = []ContentPart{textPart(m.Text)}
@@ -1049,8 +1302,26 @@ func (b *RPCBridge) SendMessage(ctx context.Context, params SendMessageParams) (
 	}); err != nil {
 		return SendMessageResult{}, err
 	}
+	eventThreadID := normalizeEventThreadID(p, threadID)
+	model := ""
+	if t, ok := p.Thread(threadID); ok {
+		model = t.Model
+	}
+	// Pull the latest transcript after send so the frontend can merge it with
+	// its optimistic user message; if the transcript is not readable yet send
+	// an empty list (the frontend merges by id) and let the poller catch up.
+	mctx, mcancel := context.WithTimeout(ctx, 5*time.Second)
+	msgs, merr := b.fetchMessages(mctx, p.ID, threadID, model)
+	mcancel()
+	if merr != nil {
+		msgs = []ChatMessage{}
+	}
+	b.setMessageSig(p.ID, eventThreadID, msgs)
 	b.hub.Publish(PushEvent{Type: "snapshot"})
 	b.hub.Publish(PushEvent{Type: "threads"})
+	b.hub.Publish(PushEvent{
+		Type: "messages", ProjectID: p.ID, ThreadID: eventThreadID, Messages: msgs,
+	})
 	return SendMessageResult{Ok: true}, nil
 }
 

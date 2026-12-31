@@ -26,14 +26,15 @@ func main() {
 
 func run() error {
 	var (
-		useMock   = flag.Bool("mock", false, "force the in-memory MockBridge")
-		serveAddr = flag.String("serve", "", "serve HTTP only on host:port (no desktop window)")
-		addr      = flag.String("addr", "", "superiud RPC address (host:port, unix socket path, or http://...; empty uses the SSH dev bridge)")
-		httpPort  = flag.Int("port", 0, "HTTP listen port for window mode (0 picks a free port)")
-		external  = flag.String("url", "", "external frontend dev URL for the window (loopback API still starts)")
-		title     = flag.String("title", "SuperIU", "window title")
-		width     = flag.Int("width", 1440, "window width")
-		height    = flag.Int("height", 900, "window height")
+		useMock     = flag.Bool("mock", false, "force the in-memory MockBridge")
+		serveAddr   = flag.String("serve", "", "serve HTTP only on host:port (no desktop window)")
+		addr        = flag.String("addr", "", "superiud RPC address (host:port, unix socket path, or http://...; empty uses the SSH dev bridge)")
+		httpPort    = flag.Int("port", 0, "HTTP listen port for window mode (0 picks a free port)")
+		external    = flag.String("url", "", "external frontend dev URL for the window (loopback API still starts)")
+		allowOrigin = flag.String("allow-origin", "", "additional allowed CORS Origin URL (default: only loopback same-origin)")
+		title       = flag.String("title", "SuperIU", "window title")
+		width       = flag.Int("width", 1440, "window width")
+		height      = flag.Int("height", 900, "window height")
 	)
 	flag.Parse()
 
@@ -42,7 +43,7 @@ func run() error {
 
 	if *serveAddr != "" {
 		listen := normalizeServeAddr(*serveAddr, *httpPort)
-		handle, err := webui.Serve(bridge, listen)
+		handle, err := webui.ServeWithAllowedOrigin(bridge, listen, *allowOrigin)
 		if err != nil {
 			return err
 		}
@@ -55,12 +56,13 @@ func run() error {
 
 	listen := "127.0.0.1:" + strconv.Itoa(*httpPort)
 	return webui.RunWindow(webui.WindowConfig{
-		Title:      *title,
-		Width:      *width,
-		Height:     *height,
-		URL:        *external,
-		Bridge:     bridge,
-		ListenAddr: listen,
+		Title:         *title,
+		Width:         *width,
+		Height:        *height,
+		URL:           *external,
+		Bridge:        bridge,
+		ListenAddr:    listen,
+		AllowedOrigin: *allowOrigin,
 	})
 }
 

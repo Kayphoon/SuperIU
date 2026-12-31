@@ -52,14 +52,46 @@ func mustOK(t *testing.T, base, method string, body any) map[string]any {
 	return out
 }
 
+func requestWithOrigin(t *testing.T, method, rawURL, origin string, body any) (int, http.Header, map[string]any) {
+	t.Helper()
+	var rdr io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		rdr = bytes.NewReader(data)
+	}
+	req, err := http.NewRequest(method, rawURL, rdr)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, rawURL, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out map[string]any
+	if len(bytes.TrimSpace(raw)) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return resp.StatusCode, resp.Header, out
+}
+
 func TestMockBridgeHTTPEndpoints(t *testing.T) {
 	mock := NewMockBridge()
 	srv := httptest.NewServer(NewHTTPServer(mock))
 	defer srv.Close()
 
-	// CORS preflight.
+	// OPTIONS without Origin (non-browser client) is allowed, without ACAO.
 	req, _ := http.NewRequest(http.MethodOptions, srv.URL+"/api/getBootstrap", nil)
-	req.Header.Set("Origin", "http://example.test")
 	optResp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("OPTIONS: %v", err)
@@ -68,8 +100,8 @@ func TestMockBridgeHTTPEndpoints(t *testing.T) {
 	if optResp.StatusCode != http.StatusNoContent {
 		t.Fatalf("OPTIONS status = %d", optResp.StatusCode)
 	}
-	if got := optResp.Header.Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Fatalf("CORS origin = %q", got)
+	if got := optResp.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("OPTIONS without Origin ACAO = %q, want empty", got)
 	}
 
 	boot := mustOK(t, srv.URL, "getBootstrap", map[string]any{})
@@ -168,8 +200,12 @@ func TestMockBridgeHTTPEndpoints(t *testing.T) {
 	sent := mustOK(t, srv.URL, "sendMessage", map[string]any{
 		"projectId": "p1", "text": "hello from test", "model": "claude-opus-4-6",
 	})
-	if sent["ok"] != true || sent["message"].(map[string]any)["id"] == "" {
+	sentMsg := sent["message"].(map[string]any)
+	if sent["ok"] != true || sentMsg["id"] == "" || sentMsg["role"] != "user" {
 		t.Fatalf("sendMessage = %v", sent)
+	}
+	if parts := sentMsg["parts"].([]any); len(parts) == 0 || parts[0].(map[string]any)["text"] != "hello from test" {
+		t.Fatalf("sendMessage message parts = %v", sentMsg["parts"])
 	}
 	afterMsgs := mustOK(t, srv.URL, "getMessages", map[string]any{"projectId": "p1"})
 	if got := len(afterMsgs["messages"].([]any)); got != beforeMsgs+2 {
@@ -574,8 +610,33 @@ func TestRPCBridgeMapsSnapshotAndWrites(t *testing.T) {
 		t.Fatalf("messages = %+v", msgs.Messages)
 	}
 
+	events := make(chan PushEvent, 16)
+	unsub, err := bridge.OnEvent(func(ev PushEvent) { events <- ev })
+	if err != nil {
+		t.Fatalf("OnEvent: %v", err)
+	}
+	defer unsub()
+
 	if _, err := bridge.SendMessage(ctx, SendMessageParams{ProjectID: "p1", Text: "hi"}); err != nil {
 		t.Fatalf("SendMessage: %v", err)
+	}
+	gotMessagesEvent := false
+	deadline := time.After(2 * time.Second)
+	for !gotMessagesEvent {
+		select {
+		case ev := <-events:
+			if ev.Type == "messages" {
+				if ev.ProjectID != "p1" || ev.ThreadID != "" {
+					t.Fatalf("messages event project/thread = %q/%q, want p1/\"\"", ev.ProjectID, ev.ThreadID)
+				}
+				if len(ev.Messages) != 1 || ev.Messages[0].Parts[0].Text != "hello" {
+					t.Fatalf("messages event payload = %+v", ev.Messages)
+				}
+				gotMessagesEvent = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for messages event after SendMessage")
+		}
 	}
 	taskDetail, err := bridge.GetTaskDetail(ctx, TaskDetailParams{TaskID: "f1"})
 	if err != nil {
@@ -605,5 +666,243 @@ func TestRPCBridgeMapsSnapshotAndWrites(t *testing.T) {
 	}
 	if !sawSend {
 		t.Fatalf("no send request with resolved main thread: %+v", seen)
+	}
+}
+
+func TestCORSOriginPolicy(t *testing.T) {
+	srv := httptest.NewServer(NewHTTPServer(NewMockBridge()))
+	defer srv.Close()
+	origin := srv.URL // http://127.0.0.1:<port>
+	evil := "https://evil.example.com"
+
+	status, hdr, body := requestWithOrigin(t, http.MethodPost, srv.URL+"/api/sendMessage", evil,
+		map[string]any{"projectId": "p1", "text": "pwn"})
+	if status != http.StatusForbidden || body["error"] != "forbidden origin" {
+		t.Fatalf("evil POST = %d %v, want 403 forbidden origin", status, body)
+	}
+	if got := hdr.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("evil POST ACAO = %q, want empty", got)
+	}
+
+	status, hdr, body = requestWithOrigin(t, http.MethodOptions, srv.URL+"/api/sendMessage", evil, nil)
+	if status != http.StatusForbidden || body["error"] != "forbidden origin" {
+		t.Fatalf("evil OPTIONS = %d %v, want 403 forbidden origin", status, body)
+	}
+	if got := hdr.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("evil OPTIONS ACAO = %q, want empty", got)
+	}
+
+	status, hdr, body = requestWithOrigin(t, http.MethodPost, srv.URL+"/api/sendMessage", origin,
+		map[string]any{"projectId": "p1", "text": "same origin"})
+	if status != http.StatusOK || body["ok"] != true {
+		t.Fatalf("same-origin POST = %d %v", status, body)
+	}
+	if got := hdr.Get("Access-Control-Allow-Origin"); got != origin {
+		t.Fatalf("same-origin ACAO = %q, want %q", got, origin)
+	}
+	if !strings.Contains(hdr.Get("Vary"), "Origin") {
+		t.Fatalf("same-origin Vary = %q, want Origin", hdr.Get("Vary"))
+	}
+
+	status, hdr, body = requestWithOrigin(t, http.MethodOptions, srv.URL+"/api/getBootstrap", origin, nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("same-origin OPTIONS = %d %v, want 204", status, body)
+	}
+	if got := hdr.Get("Access-Control-Allow-Origin"); got != origin {
+		t.Fatalf("same-origin OPTIONS ACAO = %q, want %q", got, origin)
+	}
+
+	status, hdr, _ = requestWithOrigin(t, http.MethodPost, srv.URL+"/api/getBootstrap", "", map[string]any{})
+	if status != http.StatusOK {
+		t.Fatalf("no-Origin POST = %d, want 200", status)
+	}
+	if got := hdr.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("no-Origin ACAO = %q, want empty", got)
+	}
+
+	status, _, _ = requestWithOrigin(t, http.MethodPost, srv.URL+"/api/getBootstrap", "http://127.0.0.1:1", map[string]any{})
+	if status != http.StatusForbidden {
+		t.Fatalf("different loopback port POST = %d, want 403", status)
+	}
+
+	allowed := "http://dev.local:5173"
+	allowedSrv := httptest.NewServer(NewHTTPServerWithAllowedOrigin(NewMockBridge(), allowed))
+	defer allowedSrv.Close()
+	status, hdr, _ = requestWithOrigin(t, http.MethodPost, allowedSrv.URL+"/api/getBootstrap", allowed, map[string]any{})
+	if status != http.StatusOK {
+		t.Fatalf("allowed-origin POST = %d, want 200", status)
+	}
+	if got := hdr.Get("Access-Control-Allow-Origin"); got != allowed {
+		t.Fatalf("allowed-origin ACAO = %q, want %q", got, allowed)
+	}
+	status, _, _ = requestWithOrigin(t, http.MethodPost, allowedSrv.URL+"/api/getBootstrap", evil, map[string]any{})
+	if status != http.StatusForbidden {
+		t.Fatalf("evil POST on allowed server = %d, want 403", status)
+	}
+}
+
+func TestMockSendMessageReturnsUserAndSSEBroadcast(t *testing.T) {
+	srv := httptest.NewServer(NewHTTPServer(NewMockBridge()))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/events", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/events: %v", err)
+	}
+	defer resp.Body.Close()
+	eventCh := make(chan PushEvent, 8)
+	readErr := make(chan error, 1)
+	go func() {
+		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data: ") {
+				continue
+			}
+			var ev PushEvent
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev); err != nil {
+				readErr <- err
+				return
+			}
+			eventCh <- ev
+		}
+		readErr <- scanner.Err()
+	}()
+	time.Sleep(50 * time.Millisecond)
+
+	status, sent := postJSON(t, srv.URL, "sendMessage", map[string]any{
+		"projectId": "p1", "threadId": "", "text": "SSE 消息测试",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("sendMessage status = %d", status)
+	}
+	msg := sent["message"].(map[string]any)
+	if msg["role"] != "user" {
+		t.Fatalf("SendMessageResult.Message role = %v, want user", msg["role"])
+	}
+	if parts := msg["parts"].([]any); len(parts) == 0 || parts[0].(map[string]any)["text"] != "SSE 消息测试" {
+		t.Fatalf("SendMessageResult.Message parts = %v", msg["parts"])
+	}
+
+	select {
+	case ev := <-eventCh:
+		if ev.Type != "messages" || ev.ProjectID != "p1" || ev.ThreadID != "" {
+			t.Fatalf("unexpected SSE event: %+v", ev)
+		}
+		if len(ev.Messages) != 2 {
+			t.Fatalf("messages event len = %d, want 2", len(ev.Messages))
+		}
+		if ev.Messages[0].Role != "user" || ev.Messages[1].Role != "assistant" {
+			t.Fatalf("messages event roles = %q/%q", ev.Messages[0].Role, ev.Messages[1].Role)
+		}
+		if ev.Messages[0].Parts[0].Text != "SSE 消息测试" {
+			t.Fatalf("messages event user text = %q", ev.Messages[0].Parts[0].Text)
+		}
+	case err := <-readErr:
+		t.Fatalf("SSE read error: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for messages SSE event")
+	}
+}
+
+func TestRPCBridgeToolCallResultPairing(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != rpc.Endpoint || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		var q rpc.Request
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		resp := rpc.Response{Messages: []harness.Message{
+			{ID: "call-1", Role: "tool", Kind: "run", Title: "运行 go test", Text: `{"command":"go test"}`, At: 1700000000000},
+			{ID: "res-1", Role: "tool", Kind: "result", Text: "ok", At: 1700000001000},
+			{ID: "call-2", Role: "tool", Kind: "edit", Title: "改 main.go", Text: `{"file_path":"main.go"}`, At: 1700000002000},
+			{ID: "res-2", Role: "tool", Kind: "result", Text: "boom", Failed: true, At: 1700000003000},
+			{ID: "res-3", Role: "tool", Kind: "result", Text: "orphan output", At: 1700000004000},
+		}}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer daemon.Close()
+
+	bridge, err := NewRPCBridge(daemon.URL)
+	if err != nil {
+		t.Fatalf("NewRPCBridge: %v", err)
+	}
+	defer bridge.Close()
+	res, err := bridge.GetMessages(context.Background(), GetMessagesParams{ProjectID: "p1", ThreadID: "lead1"})
+	if err != nil {
+		t.Fatalf("GetMessages: %v", err)
+	}
+	if len(res.Messages) != 3 {
+		t.Fatalf("messages = %d, want 3 (2 paired calls + 1 orphan result): %+v", len(res.Messages), res.Messages)
+	}
+	checks := []struct {
+		idx     int
+		name    string
+		status  string
+		result  string
+		summary string
+	}{
+		{0, "运行 go test", "done", "ok", ""},
+		{1, "改 main.go", "error", "boom", ""},
+		{2, "Result", "done", "orphan output", "工具返回结果"},
+	}
+	for _, c := range checks {
+		msg := res.Messages[c.idx]
+		if len(msg.Parts) != 1 || msg.Parts[0].Tool == nil {
+			t.Fatalf("message %d parts = %+v, want one tool part", c.idx, msg.Parts)
+		}
+		tool := msg.Parts[0].Tool
+		if tool.Name == "" {
+			t.Fatalf("message %d tool has empty name", c.idx)
+		}
+		if tool.Name != c.name || tool.Status != c.status || tool.Result != c.result {
+			t.Fatalf("message %d tool = %+v, want name=%q status=%q result=%q", c.idx, tool, c.name, c.status, c.result)
+		}
+		if c.summary != "" && tool.Summary != c.summary {
+			t.Fatalf("message %d summary = %q, want %q", c.idx, tool.Summary, c.summary)
+		}
+	}
+	for _, msg := range res.Messages {
+		for _, part := range msg.Parts {
+			if part.Type == "tool" && (part.Tool == nil || part.Tool.Name == "") {
+				t.Fatalf("found tool part with empty name: %+v", part)
+			}
+		}
+	}
+}
+
+func TestGetMessagesPagination(t *testing.T) {
+	mock := NewMockBridge()
+	full, err := mock.GetMessages(context.Background(), GetMessagesParams{ProjectID: "p1"})
+	if err != nil {
+		t.Fatalf("GetMessages full: %v", err)
+	}
+	if len(full.Messages) < 20 {
+		t.Fatalf("full messages = %d, want >= 20", len(full.Messages))
+	}
+	page, err := mock.GetMessages(context.Background(), GetMessagesParams{ProjectID: "p1", Limit: 5})
+	if err != nil {
+		t.Fatalf("GetMessages limit: %v", err)
+	}
+	if len(page.Messages) != 5 || !page.HasMore {
+		t.Fatalf("limit page len=%d hasMore=%v, want 5/true", len(page.Messages), page.HasMore)
+	}
+	beforeID := full.Messages[3].ID
+	older, err := mock.GetMessages(context.Background(), GetMessagesParams{ProjectID: "p1", Before: beforeID})
+	if err != nil {
+		t.Fatalf("GetMessages before: %v", err)
+	}
+	if len(older.Messages) != 3 {
+		t.Fatalf("before page len = %d, want 3", len(older.Messages))
+	}
+	cut, trimmed := paginateMessages(full.Messages, full.Messages[len(full.Messages)-1].ID, 3)
+	if len(cut) != 3 || !trimmed {
+		t.Fatalf("paginateMessages = len %d trimmed %v, want 3/true", len(cut), trimmed)
 	}
 }
