@@ -468,45 +468,51 @@ export function App() {
                   </svg>
                 </button>
               )}
-              <span className="siu-topbar-title" title={chatTitle}>
-                {view === 'inbox'
-                  ? 'Inbox · 待你拍板'
-                  : view === 'board'
-                    ? '需求看板'
-                    : view === 'search'
-                      ? '全局搜索'
-                      : chatTitle || 'SuperIU'}
-              </span>
+              {view !== 'chat' && (
+                <span className="siu-topbar-title">
+                  {view === 'inbox' ? 'Inbox · 待你拍板' : view === 'board' ? '需求看板' : '全局搜索'}
+                </span>
+              )}
             </div>
             <div className="siu-topbar-actions">
               <button
                 type="button"
-                className="siu-topbar-btn"
+                className="siu-icon-btn"
                 title="终端画面"
+                aria-label="终端画面"
                 onClick={() => setTerminalOpen((v) => !v)}
                 disabled={!activeProjectId}
               >
                 <TopbarIcon name="terminal" />
-                <span>终端画面</span>
               </button>
               <button
                 type="button"
-                className="siu-topbar-btn"
+                className="siu-icon-btn"
                 title="全局搜索 (/)"
+                aria-label="全局搜索"
                 onClick={() => setView(view === 'search' ? 'chat' : 'search')}
               >
                 <TopbarIcon name="search" />
-                <span>搜索</span>
               </button>
               <button
                 type="button"
-                className="siu-topbar-btn"
+                className="siu-icon-btn"
                 title="全屏审查 Diff"
+                aria-label="全屏审查 Diff"
                 onClick={() => handleOpenOutputs()}
                 disabled={!activeProjectId}
               >
                 <TopbarIcon name="diff" />
-                <span>审查 Diff</span>
+              </button>
+              <button
+                type="button"
+                className="siu-icon-btn"
+                title="浏览项目文件并添加到 Context"
+                aria-label="项目文件"
+                onClick={() => setFileTreeOpen(true)}
+                disabled={!activeProjectId}
+              >
+                <TopbarIcon name="folder" />
               </button>
               <button
                 type="button"
@@ -516,16 +522,6 @@ export function App() {
                 onClick={() => setRightOpen((v) => !v)}
               >
                 <TopbarIcon name="panel" />
-              </button>
-              <button
-                type="button"
-                className="siu-topbar-btn"
-                title="浏览项目文件并添加到 Context"
-                onClick={() => setFileTreeOpen(true)}
-                disabled={!activeProjectId}
-              >
-                <TopbarIcon name="folder" />
-                <span>项目文件</span>
               </button>
               <button
                 type="button"
