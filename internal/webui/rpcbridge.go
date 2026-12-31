@@ -199,6 +199,10 @@ type RPCBridge struct {
 	panelMu         sync.Mutex
 	rightPanelWidth int
 	rightPanelOpen  bool
+
+	mergeTrainMu     sync.Mutex
+	mergeTrainQueue  map[string]bool
+	mergeTrainPaused bool
 }
 
 func NewRPCBridge(addr string) (*RPCBridge, error) {
