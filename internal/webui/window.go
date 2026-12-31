@@ -24,6 +24,12 @@ type ServerHandle struct {
 // "127.0.0.1:0" or "127.0.0.1:4189") and returns its actual URL. It is used
 // both by --serve (headless browser/screenshot mode) and by the Mygo window.
 func Serve(bridge Bridge, listenAddr string) (*ServerHandle, error) {
+	return ServeWithAllowedOrigin(bridge, listenAddr, "")
+}
+
+// ServeWithAllowedOrigin is Serve with one optional explicit cross-origin
+// frontend URL (--allow-origin).
+func ServeWithAllowedOrigin(bridge Bridge, listenAddr, allowedOrigin string) (*ServerHandle, error) {
 	if bridge == nil {
 		return nil, errors.New("webui: nil bridge")
 	}
@@ -35,7 +41,7 @@ func Serve(bridge Bridge, listenAddr string) (*ServerHandle, error) {
 		return nil, err
 	}
 	srv := &http.Server{
-		Handler:           NewHTTPServer(bridge),
+		Handler:           NewHTTPServerWithAllowedOrigin(bridge, allowedOrigin),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -73,9 +79,10 @@ type WindowConfig struct {
 	Height int
 	// URL optionally points the window at an external dev server instead of
 	// the embedded dist/ page. The loopback API server still starts.
-	URL        string
-	Bridge     Bridge
-	ListenAddr string
+	URL           string
+	Bridge        Bridge
+	ListenAddr    string
+	AllowedOrigin string
 }
 
 // RunWindow starts the loopback HTTP server, opens one Mygo WebView window
@@ -95,7 +102,7 @@ func RunWindow(cfg WindowConfig) error {
 	if cfg.Height <= 0 {
 		cfg.Height = 900
 	}
-	handle, err := Serve(cfg.Bridge, cfg.ListenAddr)
+	handle, err := ServeWithAllowedOrigin(cfg.Bridge, cfg.ListenAddr, cfg.AllowedOrigin)
 	if err != nil {
 		return err
 	}

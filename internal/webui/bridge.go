@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -497,16 +498,76 @@ type HTTPServer struct {
 	Bridge   Bridge
 	Static   fs.FS
 	BridgeJS string
+	// AllowedOrigin is an optional explicit cross-origin frontend URL
+	// (for example --allow-origin http://127.0.0.1:5173). Empty means only
+	// same-origin loopback requests are allowed.
+	AllowedOrigin string
 }
 
 func NewHTTPServer(bridge Bridge) *HTTPServer {
-	return &HTTPServer{Bridge: bridge, Static: DistFS(), BridgeJS: BridgeScript()}
+	return NewHTTPServerWithAllowedOrigin(bridge, "")
+}
+
+func NewHTTPServerWithAllowedOrigin(bridge Bridge, allowedOrigin string) *HTTPServer {
+	return &HTTPServer{
+		Bridge:        bridge,
+		Static:        DistFS(),
+		BridgeJS:      BridgeScript(),
+		AllowedOrigin: strings.TrimSpace(allowedOrigin),
+	}
+}
+
+// isLoopbackHost reports whether host is one of the local loopback names.
+func isLoopbackHost(host string) bool {
+	h := strings.Trim(strings.ToLower(host), "[]")
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+// originAllowed validates the Origin header. Requests without Origin (curl,
+// same-origin navigation, non-browser clients) are allowed by ServeHTTP
+// before calling this. A browser Origin is allowed only when it is a loopback
+// origin matching the request Host, or matches the explicit AllowedOrigin.
+func (s *HTTPServer) originAllowed(origin, requestHost string) bool {
+	if s.AllowedOrigin != "" {
+		if origin == s.AllowedOrigin {
+			return true
+		}
+		if u, err := url.Parse(s.AllowedOrigin); err == nil && u.Scheme != "" && u.Host != "" {
+			if origin == u.Scheme+"://"+u.Host {
+				return true
+			}
+		}
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	if !isLoopbackHost(u.Hostname()) {
+		return false
+	}
+	return strings.EqualFold(u.Host, requestHost)
 }
 
 func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	origins := r.Header.Values("Origin")
+	if len(origins) > 1 {
+		writeError(w, http.StatusForbidden, "forbidden origin")
+		return
+	}
+	origin := ""
+	if len(origins) == 1 {
+		origin = strings.TrimSpace(origins[0])
+	}
+	if origin != "" {
+		if !s.originAllowed(origin, r.Host) {
+			writeError(w, http.StatusForbidden, "forbidden origin")
+			return
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Add("Vary", "Origin")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	}
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -538,8 +599,9 @@ func (s *HTTPServer) handleStatic(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.Static == nil {
-		s.Static = DistFS()
+	fsys := s.Static
+	if fsys == nil {
+		fsys = DistFS()
 	}
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	if name == "" || name == "." {
@@ -549,11 +611,11 @@ func (s *HTTPServer) handleStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := fs.ReadFile(s.Static, name)
+	data, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		// SPA fallback for extension-less paths.
 		if !strings.Contains(path.Base(name), ".") {
-			if fallback, ferr := fs.ReadFile(s.Static, "index.html"); ferr == nil {
+			if fallback, ferr := fs.ReadFile(fsys, "index.html"); ferr == nil {
 				data, err, name = fallback, nil, "index.html"
 			}
 		}
