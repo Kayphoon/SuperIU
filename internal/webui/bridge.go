@@ -702,6 +702,9 @@ func (s *HTTPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 		if err = decodeJSON(r, &p); err == nil {
 			result, err = s.Bridge.SetRightPanel(ctx, p)
 		}
+	case "getScreen", "sendInput", "sendKey":
+		s.handleTerminalAPI(w, r, method)
+		return
 	default:
 		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown bridge method: %s", method))
 		return
@@ -797,6 +800,7 @@ func BridgeScript() string {
 		"answerInbox", "createTask", "updateTaskStatus", "remember",
 		"editMemory", "setPinnedFile", "addContextFile", "removeContextFile",
 		"createProject", "setLead", "setRightPanel",
+		"getScreen", "sendInput", "sendKey",
 	}
 	var b strings.Builder
 	b.WriteString(`(function () {
