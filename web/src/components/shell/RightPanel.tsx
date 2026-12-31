@@ -982,7 +982,7 @@ export function RightPanel({
                         className="siu-feature-agent-sub siu-live-status-text"
                         data-tone={mainLive.tone}
                       >
-                        {mainLive.kind === 'idle' || mainLive.kind === 'unknown'
+                        {mainLive.kind === 'idle'
                           ? agentLabel(leadAgent)
                           : liveStatusText(mainLive)}
                       </span>

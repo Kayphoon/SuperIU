@@ -32,6 +32,9 @@ type Project struct {
 	LeadAgent  string `json:"leadAgent,omitempty"`
 	LeadModel  string `json:"leadModel,omitempty"`
 	LeadStatus string `json:"leadStatus,omitempty"`
+	// LeadNeedsApproval is true when the main chat is waiting on a real
+	// permission request (structured Ask or terminal-only dialog).
+	LeadNeedsApproval bool `json:"leadNeedsApproval,omitempty"`
 }
 
 type StepItem struct {
@@ -60,6 +63,9 @@ type WorkerThread struct {
 	CostUsd        float64    `json:"costUsd,omitempty"`
 	UpdatedAt      string     `json:"updatedAt"`
 	Unread         bool       `json:"unread,omitempty"`
+	// NeedsApproval is true when this worker waits on a real permission
+	// request (structured Ask or terminal-only dialog).
+	NeedsApproval bool `json:"needsApproval,omitempty"`
 }
 
 type FeatureTask struct {

@@ -426,7 +426,7 @@ export function Sidebar({
               inbox: data?.inbox,
               signals: liveStore?.getSignals(project.id),
             });
-            const showMainLive = mainLive.kind !== 'idle' && mainLive.kind !== 'unknown';
+            const showMainLive = mainLive.kind !== 'idle';
             return (
               <section className="siu-project" key={project.id} aria-label={project.name}>
                 <div className="siu-project-head">

@@ -232,33 +232,35 @@ export function useLiveStatus(bridge?: ApiBridge): LiveStatusStore | null {
 /* Pure status derivation                                              */
 /* ------------------------------------------------------------------ */
 
-function isAskTool(name: string): boolean {
+function isAskToolName(rawName: string): boolean {
+  const trimmed = rawName.trim();
+  if (!trimmed) return false;
+  if (/^提问(?:\s|$)/.test(trimmed)) return true;
+  const name = trimmed.toLowerCase().split(' · ')[0].trim();
   return /^(askuserquestion|ask_question|ask_user_question|ask)$/.test(name);
 }
 
-function isReadTool(name: string, rawName: string): boolean {
-  if (/(^|\s)(read|view|view_file|read_file|cat|notebookread)(\s|$)/.test(name)) return true;
-  return /^读(\s|$)/.test(rawName);
+function isReadToolName(rawName: string): boolean {
+  const trimmed = rawName.trim();
+  if (/^(读文件|读)(?:\s|$)/.test(trimmed)) return true;
+  const name = trimmed.toLowerCase().split(' · ')[0].trim();
+  return /^(read|view|view_file|read_file|cat|notebookread)$/.test(name);
 }
 
-function isEditTool(name: string, rawName: string): boolean {
-  if (
-    /^(edit|multiedit|write|write_file|write_to_file|replace_file_content|edit_file|apply_patch|notebookedit|patch)(\s|$)/.test(
-      name,
-    )
-  ) {
-    return true;
-  }
-  return /^改(\s|$)/.test(rawName) || /^修改/.test(rawName);
+function isEditToolName(rawName: string): boolean {
+  const trimmed = rawName.trim();
+  if (/^(改文件|修改|改)(?:\s|$)/.test(trimmed)) return true;
+  const name = trimmed.toLowerCase().split(' · ')[0].trim();
+  return /^(edit|multiedit|write|write_file|write_to_file|replace_file_content|edit_file|apply_patch|notebookedit|patch)$/.test(
+    name,
+  );
 }
 
-function isShellTool(name: string, rawName: string): boolean {
-  if (
-    /^(bash|shell|exec|exec_command|run|run_command|local_shell_call|shell_command)(\s|$)/.test(name)
-  ) {
-    return true;
-  }
-  return /^运行(\s|$)/.test(rawName);
+function isShellToolName(rawName: string): boolean {
+  const trimmed = rawName.trim();
+  if (/^(运行|执行)(?:\s|$)/.test(trimmed)) return true;
+  const name = trimmed.toLowerCase().split(' · ')[0].trim();
+  return /^(bash|shell|exec|exec_command|run|run_command|local_shell_call|shell_command)$/.test(name);
 }
 
 function isTestCommand(raw: string): boolean {
@@ -285,8 +287,12 @@ function safeFileBase(raw: string): string | undefined {
 function safeFileDetail(tool: ToolPart): string | undefined {
   if (tool.filePath) return safeFileBase(tool.filePath);
   const rawName = (tool.name || '').trim();
-  const stepMatch = rawName.match(/^(?:读|改|修改)\s+(.+)$/);
-  if (stepMatch) return safeFileBase(stepMatch[1]);
+  // Step text written by superiud: "读 file", "改 file", "改文件", "修改 file".
+  const stepMatch = rawName.match(/^(?:读文件|读|改文件|修改|改)(?:\s+(.+))?$/);
+  if (stepMatch && stepMatch[1]) {
+    const candidate = stepMatch[1].replace(/\s*\(\+\d+\s+-\d+\)\s*$/, '').trim();
+    return safeFileBase(candidate);
+  }
   const summary = (tool.summary || '').trim();
   if (!summary || /[\n\r{}"\\]/.test(summary)) return undefined;
   let candidate = summary;
@@ -300,11 +306,13 @@ function safeFileDetail(tool: ToolPart): string | undefined {
 
 function commandTextForTool(tool: ToolPart): string {
   const rawName = (tool.name || '').trim();
+  const zh = rawName.match(/^(?:运行|执行)\s+(.+)$/);
+  if (zh) return zh[1];
   const summary = (tool.summary || '').trim();
   let raw = summary || rawName;
   const dot = raw.indexOf(' · ');
   if (dot > 0 && /^[A-Za-z][\w -]*$/.test(raw.slice(0, dot))) raw = raw.slice(dot + 3);
-  return raw.replace(/^运行\s+/, '');
+  return raw.replace(/^(?:运行|执行)\s+/, '');
 }
 
 /**
@@ -332,15 +340,15 @@ function safeTestName(raw: string): string | undefined {
 
 function classifyTool(tool: ToolPart): { kind: LiveKind; detail?: string } {
   const rawName = (tool.name || '').trim();
-  const name = rawName.toLowerCase();
-  if (isAskTool(name)) return { kind: 'needs_input' };
-  if (isReadTool(name, rawName)) return { kind: 'reading', detail: safeFileDetail(tool) };
-  if (isEditTool(name, rawName)) return { kind: 'editing', detail: safeFileDetail(tool) };
-  if (isShellTool(name, rawName)) {
+  if (isAskToolName(rawName)) return { kind: 'needs_input' };
+  if (isReadToolName(rawName)) return { kind: 'reading', detail: safeFileDetail(tool) };
+  if (isEditToolName(rawName)) return { kind: 'editing', detail: safeFileDetail(tool) };
+  if (isShellToolName(rawName)) {
     const command = commandTextForTool(tool);
     if (isTestCommand(`${rawName} ${command}`)) {
       return { kind: 'testing', detail: safeTestName(command) };
     }
+    // Non-test commands never expose their arguments in the rail.
     return { kind: 'running' };
   }
   return { kind: 'running' };
@@ -350,23 +358,28 @@ function active(kind: LiveKind, label: string, detail?: string): LiveStatus {
   return { kind, label, detail, tone: 'active', animated: true };
 }
 
+function waitingInput(): LiveStatus {
+  return { kind: 'needs_input', label: '待输入', tone: 'waiting', animated: false };
+}
+
 function parseStepNote(note?: string): LiveStatus | undefined {
   const raw = (note || '').trim();
   if (!raw || /[\n\r{}"\\]/.test(raw)) return undefined;
-  let match = raw.match(/^读\s+(.+)$/);
-  if (match) return active('reading', '正在阅读文件', safeFileBase(match[1]));
-  match = raw.match(/^改\s+(.+)$/);
-  if (match) return active('editing', '正在修改代码', safeFileBase(match[1]));
-  if (raw === '改文件') return active('editing', '正在修改代码');
-  match = raw.match(/^运行\s+(.+)$/);
-  if (match) {
-    if (isTestCommand(match[1])) return active('testing', '运行测试', safeTestName(match[1]));
+  if (isAskToolName(raw) || /^提问(?:\s|$)/.test(raw)) return waitingInput();
+  if (isReadToolName(raw)) {
+    const match = raw.match(/^(?:读文件|读)(?:\s+(.*))?$/);
+    return active('reading', '正在阅读文件', match?.[1]?.trim() ? safeFileBase(match[1]) : undefined);
+  }
+  if (isEditToolName(raw)) {
+    const match = raw.match(/^(?:改文件|修改|改)(?:\s+(.*))?$/);
+    return active('editing', '正在修改代码', match?.[1]?.trim() ? safeFileBase(match[1]) : undefined);
+  }
+  if (isShellToolName(raw)) {
+    const command = raw.replace(/^(?:运行|执行)\s*/, '');
+    if (isTestCommand(command)) return active('testing', '运行测试', safeTestName(command));
     return active('running', '运行中');
   }
-  if (/^提问(\s|$)/.test(raw)) {
-    return { kind: 'needs_input', label: '待输入', tone: 'waiting', animated: false };
-  }
-  if (/^(搜索|看网页|派子代理|更新步骤)(\s|$)/.test(raw)) {
+  if (/^(搜索|看网页|派子代理|更新步骤)(?:\s|$)/.test(raw)) {
     return active('running', '运行中');
   }
   return undefined;
@@ -377,8 +390,11 @@ function inboxForThread(inbox: InboxItem[] | undefined, projectId: string, threa
   const tid = normalizeThreadId(threadId);
   return inbox.filter((item) => {
     if (item.projectId !== projectId) return false;
-    if (tid) return normalizeThreadId(item.threadId) === tid;
-    return !item.threadId || item.threadId === projectId;
+    const itemThread = normalizeThreadId(item.threadId);
+    // Main chat uses the canonical empty thread id; legacy payloads may carry
+    // the project id. Worker identity must match exactly.
+    if (tid) return itemThread === tid;
+    return itemThread === '' || itemThread === projectId;
   });
 }
 
@@ -421,6 +437,10 @@ export function computeLiveStatus(input: LiveStatusInput): LiveStatus {
   const approvalInbox = inboxItems.some((i) => i.kind === 'approval' || i.kind === 'permission');
   const needsInbox = inboxItems.some((i) => i.kind === 'question' || i.kind === 'review');
   const errorInbox = inboxItems.some((i) => i.kind === 'error');
+  const mainChat = normalizeThreadId(input.threadId) === '';
+  const directApproval = mainChat
+    ? Boolean(input.project?.leadNeedsApproval)
+    : Boolean(input.thread?.needsApproval);
   // Base status from bootstrap is authoritative: stale tool signals must not
   // override done/idle/error/needs_input states (e.g. after an SSE reconnect).
   const signalStreaming = Boolean(input.signals?.streaming);
@@ -429,8 +449,15 @@ export function computeLiveStatus(input: LiveStatusInput): LiveStatus {
   const { latestTool, pendingApproval, reportFailed } = scanTurn(turn, input.threadId);
 
   // Waiting for approval always wins over any other signal ("待批优先").
-  if (approvalInbox || (pendingApproval && liveActive)) {
-    return { kind: 'approval', label: '等待批准', tone: 'waiting', animated: false };
+  if (approvalInbox || directApproval || (pendingApproval && liveActive)) {
+    const terminalOnly = directApproval && !approvalInbox;
+    return {
+      kind: 'approval',
+      label: '等待批准',
+      detail: terminalOnly ? '在终端处理' : undefined,
+      tone: 'waiting',
+      animated: false,
+    };
   }
 
   if (base === 'needs_input' || needsInbox) {
@@ -439,10 +466,10 @@ export function computeLiveStatus(input: LiveStatusInput): LiveStatus {
   if (
     liveActive &&
     latestTool &&
-    latestTool.status !== 'error' &&
-    isAskTool((latestTool.name || '').trim().toLowerCase())
+    latestTool.status === 'running' &&
+    isAskToolName((latestTool.name || '').trim())
   ) {
-    return { kind: 'needs_input', label: '待输入', tone: 'waiting', animated: false };
+    return waitingInput();
   }
 
   // A fresh running tool recovers from a stale failure as soon as it arrives.
@@ -452,7 +479,7 @@ export function computeLiveStatus(input: LiveStatusInput): LiveStatus {
     if (cls.kind === 'editing') return active('editing', '正在修改代码', cls.detail);
     if (cls.kind === 'testing') return active('testing', '运行测试', cls.detail);
     if (cls.kind === 'needs_input') {
-      return { kind: 'needs_input', label: '待输入', tone: 'waiting', animated: false };
+      return waitingInput();
     }
     return active('running', '运行中');
   }

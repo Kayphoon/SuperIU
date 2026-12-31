@@ -15,7 +15,9 @@ export interface Project {
   archived?: boolean;
   leadAgent?: AgentKind;
   leadModel?: string;
-  leadStatus?: 'idle' | 'working' | 'needs_input' | 'error';
+  leadStatus?: 'idle' | 'working' | 'needs_input' | 'error' | 'unknown';
+  /** Main chat waits on a real permission request (structured or terminal-only). */
+  leadNeedsApproval?: boolean;
 }
 
 export interface WorkerThread {
@@ -26,7 +28,7 @@ export interface WorkerThread {
   title: string;
   agent: AgentKind;
   model?: string;
-  status: 'working' | 'idle' | 'done' | 'error' | 'needs_input';
+  status: 'working' | 'idle' | 'done' | 'error' | 'needs_input' | 'unknown';
   gtd?: GtdStatus;
   summary?: string;
   steps?: StepItem[];
@@ -39,6 +41,8 @@ export interface WorkerThread {
   costUsd?: number;
   updatedAt: string;
   unread?: boolean;
+  /** Worker waits on a real permission request (structured or terminal-only). */
+  needsApproval?: boolean;
 }
 
 export interface StepItem {

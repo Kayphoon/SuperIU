@@ -697,8 +697,10 @@ func mapLiveStatus(state string) string {
 		return "error"
 	case "idle", "ended", "":
 		return "idle"
+	case "unknown":
+		return "unknown"
 	default:
-		return "idle"
+		return "unknown"
 	}
 }
 
@@ -710,6 +712,8 @@ func mapLeadStatus(state string) string {
 		return "needs_input"
 	case "error":
 		return "error"
+	case "unknown":
+		return "unknown"
 	default:
 		return "idle"
 	}
@@ -790,9 +794,14 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 		}
 		mainID := resolveMainThread(p)
 		if lt, ok := p.Thread(mainID); ok {
+			live := resp.Live[lt.ID]
 			proj.LeadAgent = mapAgent(lt.Agent)
 			proj.LeadModel = lt.Model
-			proj.LeadStatus = mapLeadStatus(resp.Live[lt.ID].State)
+			proj.LeadStatus = mapLeadStatus(live.State)
+			proj.LeadNeedsApproval = liveNeedsApproval(live)
+			if item, ok := inboxFromLive(p.ID, &lt, proj.Name+" · 主对话", live, ""); ok {
+				out.Inbox = append(out.Inbox, item)
+			}
 		} else {
 			proj.LeadStatus = "idle"
 			if pref, ok := b.leadPref(p.ID); ok {
@@ -810,7 +819,7 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 			live := resp.Live[t.ID]
 			wt := b.threadFrom(p, t, "", "", live)
 			out.Threads = append(out.Threads, wt)
-			if item, ok := inboxFromLive(p.ID, t, wt.Title, live); ok {
+			if item, ok := inboxFromLive(p.ID, t, wt.Title, live, wt.ID); ok {
 				out.Inbox = append(out.Inbox, item)
 			}
 		}
@@ -843,7 +852,7 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 					task.StepTotal = wt.StepTotal
 				}
 				out.Threads = append(out.Threads, wt)
-				if item, ok := inboxFromLive(p.ID, t, wt.Title, live); ok {
+				if item, ok := inboxFromLive(p.ID, t, wt.Title, live, wt.ID); ok {
 					out.Inbox = append(out.Inbox, item)
 				}
 			}
@@ -853,7 +862,20 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 	return out
 }
 
-func inboxFromLive(projectID string, t *projects.Thread, title string, live rpc.Live) (InboxItem, bool) {
+func liveNeedsApproval(live rpc.Live) bool {
+	if live.State != "needs_you" {
+		return false
+	}
+	if live.NeedsApproval {
+		return true
+	}
+	return live.Ask != nil && live.Ask.Approval
+}
+
+// inboxFromLive maps a structured Ask to an inbox item. eventThreadID is the
+// canonical WebUI thread identity: "" for the project main chat, the worker ID
+// otherwise. The item ID still carries the real RPC thread ID for answers.
+func inboxFromLive(projectID string, t *projects.Thread, title string, live rpc.Live, eventThreadID string) (InboxItem, bool) {
 	if live.Ask == nil {
 		return InboxItem{}, false
 	}
@@ -875,7 +897,7 @@ func inboxFromLive(projectID string, t *projects.Thread, title string, live rpc.
 		// without keeping server-side session state.
 		ID:          projectID + "|" + t.ID + "|" + ask.ID,
 		ProjectID:   projectID,
-		ThreadID:    t.ID,
+		ThreadID:    eventThreadID,
 		ThreadTitle: title,
 		Kind:        kind,
 		Title:       ask.Question,
@@ -947,24 +969,25 @@ func (b *RPCBridge) threadFrom(p *projects.Project, t *projects.Thread, taskID, 
 		gtd = "done"
 	}
 	return WorkerThread{
-		ID:        t.ID,
-		ProjectID: p.ID,
-		TaskID:    taskID,
-		Batch:     t.Batch,
-		Title:     title,
-		Agent:     mapAgent(t.Agent),
-		Model:     t.Model,
-		Status:    status,
-		Gtd:       gtd,
-		Summary:   summary,
-		Steps:     steps,
-		StepDone:  done,
-		StepTotal: len(steps),
-		LastNote:  lastNote,
-		Worktree:  t.Dir,
-		Branch:    t.Branch,
-		UpdatedAt: updatedAt,
-		Unread:    live.State == "done" && t.Seen == 0,
+		ID:            t.ID,
+		ProjectID:     p.ID,
+		TaskID:        taskID,
+		Batch:         t.Batch,
+		Title:         title,
+		Agent:         mapAgent(t.Agent),
+		Model:         t.Model,
+		Status:        status,
+		Gtd:           gtd,
+		Summary:       summary,
+		Steps:         steps,
+		StepDone:      done,
+		StepTotal:     len(steps),
+		LastNote:      lastNote,
+		Worktree:      t.Dir,
+		Branch:        t.Branch,
+		UpdatedAt:     updatedAt,
+		Unread:        live.State == "done" && t.Seen == 0,
+		NeedsApproval: liveNeedsApproval(live),
 		// contextPercent/costUsd are not exposed by superiud's live view.
 	}
 }
