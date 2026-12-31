@@ -24,10 +24,11 @@ import {
   fileSize,
   formatRelative,
   resolveBridge,
-  statusLabel,
   taskStatusDot,
   taskStatusLabel,
 } from './AgentIcon';
+import { LiveDot } from './LiveStatus';
+import { computeLiveStatus, liveStatusText, useLiveStatus } from './live-status';
 import { MergeTrainView } from '../mergetrain';
 import { ReviewDiffPanel } from './ReviewDiffPanel';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
@@ -197,6 +198,7 @@ export function RightPanel({
 
   const [boot, setBoot] = useState<BootstrapData | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const liveStore = useLiveStatus(bridge);
 
   const [taskLayout, setTaskLayout] = useState<'list' | 'grid'>('list');
   const [showNewTask, setShowNewTask] = useState(false);
@@ -350,14 +352,52 @@ export function RightPanel({
         void loadBoot(true);
       }
     });
-    const timer = window.setInterval(() => {
-      void loadBoot(true);
-    }, 5000);
+    // Pause polling while hidden; resync immediately when visible again.
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== undefined || document.hidden) return;
+      timer = window.setInterval(() => {
+        if (!document.hidden) void loadBoot(true);
+      }, 5000);
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        stopTimer();
+      } else {
+        startTimer();
+        void loadBoot(true);
+      }
+    };
+    const onOnline = () => {
+      if (!document.hidden) void loadBoot(true);
+    };
+    startTimer();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
     return () => {
       off();
-      window.clearInterval(timer);
+      stopTimer();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
     };
   }, [bridge, loadBoot]);
+
+  // Drop tool signals whenever the authoritative base status leaves working.
+  useEffect(() => {
+    if (!liveStore || !boot) return;
+    for (const p of boot.projects) {
+      if (p.leadStatus && p.leadStatus !== 'working') liveStore.drop(p.id);
+    }
+    for (const t of boot.threads) {
+      if (t.status !== 'working') liveStore.drop(t.projectId, t.id);
+    }
+  }, [boot, liveStore]);
 
   useEffect(() => {
     // Invalidate any in-flight Context/Diff/detail requests from the previous
@@ -422,7 +462,12 @@ export function RightPanel({
 
   const project = boot?.projects.find((p) => p.id === projectId);
   const leadAgent = project?.leadAgent ?? 'claude';
-  const leadStatus = project?.leadStatus ?? 'idle';
+  const mainLive = computeLiveStatus({
+    projectId,
+    project,
+    inbox: boot?.inbox,
+    signals: liveStore?.getSignals(projectId),
+  });
 
   const renderFileLinks = (changesActive: boolean) => (
     <div className="siu-rp-filelinks">
@@ -719,7 +764,16 @@ export function RightPanel({
                   <div className="siu-rp-state siu-rp-state-sm">暂未关联线程</div>
                 ) : (
                   <div className="siu-thread-cards">
-                    {detail.threads.map((t) => (
+                    {detail.threads.map((t) => {
+                      const live = computeLiveStatus({
+                        projectId,
+                        threadId: t.id,
+                        thread: t,
+                        project,
+                        inbox: boot?.inbox,
+                        signals: liveStore?.getSignals(projectId, t.id),
+                      });
+                      return (
                       <button
                         key={t.id}
                         type="button"
@@ -732,7 +786,7 @@ export function RightPanel({
                         <span className="siu-thread-card-info">
                           <span className="siu-thread-card-title">{t.title}</span>
                           <span className="siu-thread-card-sub">
-                            {statusLabel(t.status)}
+                            {liveStatusText(live)}
                             {typeof t.stepTotal === 'number' && t.stepTotal > 0
                               ? ` · ${t.stepDone ?? 0}/${t.stepTotal}`
                               : ''}
@@ -744,7 +798,8 @@ export function RightPanel({
                           </span>
                         )}
                       </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -915,35 +970,62 @@ export function RightPanel({
                       className="siu-feature-agent"
                       onClick={() => onOpenProjectThread?.(projectId, undefined)}
                       disabled={!onOpenProjectThread}
-                      title={`打开 ${project?.name ?? ''} 主对话`}
+                      title={`打开 ${project?.name ?? ''} 主对话 · ${liveStatusText(mainLive)}`}
                     >
                       <span className="siu-tree-glyph" aria-hidden="true">
                         {threads.length > 0 ? '├' : '└'}
                       </span>
+                      <LiveDot status={mainLive} decorative />
                       <AgentIcon agent={leadAgent} size="xs" />
                       <span className="siu-feature-agent-name">Chief</span>
-                      <span className="siu-feature-agent-sub">{agentLabel(leadAgent)}</span>
-                      <StatusDot status={leadStatus} />
-                    </button>
-                    {threads.map((t, i) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className={cx('siu-feature-agent', threadId === t.id && 'is-active')}
-                        onClick={() => onOpenThread?.(t.id)}
-                        disabled={!onOpenThread}
-                        title={`${t.title} · ${statusLabel(t.status)}`}
+                      <span
+                        className="siu-feature-agent-sub siu-live-status-text"
+                        data-tone={mainLive.tone}
                       >
-                        <span className="siu-tree-glyph" aria-hidden="true">
-                          {i === threads.length - 1 ? '└' : '├'}
-                        </span>
-                        <StatusDot status={t.status} spinner={t.status === 'working'} />
-                        <AgentIcon agent={t.agent} size="xs" />
-                        <span className="siu-feature-agent-name">{agentLongLabel(t.agent)}</span>
-                        <span className="siu-feature-agent-sub">{t.title === task.title ? '' : t.title}</span>
-                        <span className="siu-feature-agent-state">{statusLabel(t.status)}</span>
-                      </button>
-                    ))}
+                        {mainLive.kind === 'idle' || mainLive.kind === 'unknown'
+                          ? agentLabel(leadAgent)
+                          : liveStatusText(mainLive)}
+                      </span>
+                    </button>
+                    {threads.map((t, i) => {
+                      const live = computeLiveStatus({
+                        projectId,
+                        threadId: t.id,
+                        thread: t,
+                        project,
+                        inbox: boot?.inbox,
+                        signals: liveStore?.getSignals(projectId, t.id),
+                      });
+                      const fallback = t.title === task.title ? undefined : t.title;
+                      const liveText = live.detail
+                        ? liveStatusText(live)
+                        : fallback
+                          ? `${live.label} · ${fallback}`
+                          : live.label;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          className={cx('siu-feature-agent', threadId === t.id && 'is-active')}
+                          onClick={() => onOpenThread?.(t.id)}
+                          disabled={!onOpenThread}
+                          title={`${t.title} · ${liveStatusText(live)}`}
+                        >
+                          <span className="siu-tree-glyph" aria-hidden="true">
+                            {i === threads.length - 1 ? '└' : '├'}
+                          </span>
+                          <LiveDot status={live} decorative />
+                          <AgentIcon agent={t.agent} size="xs" />
+                          <span className="siu-feature-agent-name">{agentLongLabel(t.agent)}</span>
+                          <span
+                            className="siu-feature-agent-sub siu-live-status-text"
+                            data-tone={live.tone}
+                          >
+                            {liveText}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               );
