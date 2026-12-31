@@ -54,6 +54,42 @@ func TestLocateClaude(t *testing.T) {
 	if err != nil || got != path {
 		t.Fatalf("LocateFile claude by cwd = %q, %v; want %q", got, err, path)
 	}
+	// Explicit absolute path inside the allowed projects root is accepted.
+	got, err = LocateFile("claude", "", path, now)
+	if err != nil || got != path {
+		t.Fatalf("LocateFile claude absolute in-root path = %q, %v; want %q", got, err, path)
+	}
+	// Explicit path outside the allowed roots is rejected even if it is a .jsonl.
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "secret.jsonl")
+	writeFile(t, outside, "{}\n")
+	if _, err := LocateFile("claude", "", outside, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("LocateFile claude outside path err = %v, want ErrNotFound", err)
+	}
+	// A symlink inside projects pointing outside must not escape the root.
+	link := filepath.Join(dir, "linked.jsonl")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LocateFile("claude", "", link, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("LocateFile claude symlink escape err = %v, want ErrNotFound", err)
+	}
+	// Non-.jsonl and relative slash paths are rejected.
+	if _, err := LocateFile("claude", "", filepath.Join(dir, "note.txt"), now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("LocateFile claude non-jsonl err = %v, want ErrNotFound", err)
+	}
+	if _, err := LocateFile("claude", "", "../secret.jsonl", now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("LocateFile claude relative slash err = %v, want ErrNotFound", err)
+	}
+	// CLAUDE_CONFIG_DIR projects root is also allowed.
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	cfgPath := filepath.Join(cfg, "projects", "-tmp-proj", id+".jsonl")
+	writeFile(t, cfgPath, `{"type":"user","uuid":"u1","cwd":"/tmp/proj"}`+"\n")
+	got, err = LocateFile("claude", "", cfgPath, now)
+	if err != nil || got != cfgPath {
+		t.Fatalf("LocateFile claude CLAUDE_CONFIG_DIR path = %q, %v; want %q", got, err, cfgPath)
+	}
 	if _, err := LocateFile("claude", "/tmp/other", "", now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("LocateFile claude wrong cwd err = %v, want ErrNotFound", err)
 	}

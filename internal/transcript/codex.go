@@ -123,13 +123,13 @@ func codexItem(st *parseState, pl any, line []byte, at, model string) {
 				return
 			}
 			st.add(Message{
-				ID:        id,
-				Role:      "assistant",
-				Author:    agentDisplay("codex"),
-				Agent:     "codex",
-				Model:     model,
-				CreatedAt: at,
-				Parts:     []Part{{Type: "text", Text: cleaned}},
+				ID:          id,
+				Role:        "assistant",
+				AuthorLabel: agentDisplay("codex"),
+				Agent:       "codex",
+				Model:       model,
+				CreatedAt:   at,
+				Parts:       []Part{{Type: "text", Text: cleaned}},
 			})
 		}
 	case "reasoning":
@@ -141,13 +141,13 @@ func codexItem(st *parseState, pl any, line []byte, at, model string) {
 		}
 		if text := trim(strings.Join(parts, "\n\n")); text != "" {
 			st.add(Message{
-				ID:        id,
-				Role:      "assistant",
-				Author:    agentDisplay("codex"),
-				Agent:     "codex",
-				Model:     model,
-				CreatedAt: at,
-				Parts:     []Part{{Type: "thinking", Text: truncate(text, 8000)}},
+				ID:          id,
+				Role:        "assistant",
+				AuthorLabel: agentDisplay("codex"),
+				Agent:       "codex",
+				Model:       model,
+				CreatedAt:   at,
+				Parts:       []Part{{Type: "thinking", Text: truncate(text, 8000)}},
 			})
 		}
 	case "function_call", "custom_tool_call", "local_shell_call":
@@ -159,13 +159,13 @@ func codexItem(st *parseState, pl any, line []byte, at, model string) {
 		tool := newTool(callID, name, input, at)
 		st.registerTool(callID, tool, at)
 		msg := Message{
-			ID:        id,
-			Role:      "assistant",
-			Author:    agentDisplay("codex"),
-			Agent:     "codex",
-			Model:     model,
-			CreatedAt: at,
-			Parts:     []Part{{Type: "tool", Tool: tool}},
+			ID:          id,
+			Role:        "assistant",
+			AuthorLabel: agentDisplay("codex"),
+			Agent:       "codex",
+			Model:       model,
+			CreatedAt:   at,
+			Parts:       []Part{{Type: "tool", Tool: tool}},
 		}
 		st.add(msg)
 	case "function_call_output", "custom_tool_call_output":
