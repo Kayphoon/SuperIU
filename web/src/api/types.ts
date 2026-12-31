@@ -240,6 +240,35 @@ export type PushEvent =
   | { type: 'inbox'; items: InboxItem[] }
   | { type: 'context'; projectId: string };
 
+export interface UsageSessionStats {
+  threadId: string;
+  title?: string;
+  agent?: string;
+  model?: string;
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens?: number;
+  costUSD: number;
+  contextWindow?: number;
+  lastContextTokens?: number;
+}
+
+export interface UsageStats {
+  ok: boolean;
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens?: number;
+  costUSD: number;
+  contextWindow: number;
+  lastContextTokens: number;
+  sessions: UsageSessionStats[];
+  updatedAt?: string;
+}
+
 export interface ApiBridge {
   getBootstrap(): Promise<BootstrapData>;
   getMessages(params: GetMessagesParams): Promise<GetMessagesResult>;
@@ -260,6 +289,7 @@ export interface ApiBridge {
   createProject(params: { name: string; path: string; machine?: string; leadAgent?: string; leadModel?: string }): Promise<Project>;
   setLead(params: { projectId: string; agent?: string; model?: string }): Promise<{ ok: boolean }>;
   setRightPanel(params: { width?: number; open?: boolean }): Promise<{ ok: boolean }>;
+  getUsageStats?(req: { projectId: string; threadId?: string }): Promise<UsageStats>;
   onEvent(handler: (ev: PushEvent) => void): () => void;
 }
 
