@@ -1367,6 +1367,67 @@
   box-shadow: var(--siu-shadow-sm, 0 1px 2px rgba(24, 24, 27, 0.05));
 }
 
+.siu-inbox-item {
+  margin-bottom: 4px;
+  border-radius: var(--siu-radius, 8px);
+}
+
+.siu-inbox-item .siu-inbox-card {
+  margin-bottom: 0;
+}
+
+.siu-inbox-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.siu-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid var(--siu-border, #e4e4e7);
+  border-radius: 6px;
+  background: var(--siu-bg, #ffffff);
+  color: var(--siu-text-secondary, #3f3f46);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.siu-quick-btn:hover:not(:disabled) {
+  background: var(--siu-hover, #f4f4f5);
+  border-color: var(--siu-border-strong, #d4d4d8);
+}
+
+.siu-quick-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.siu-quick-btn.is-approve {
+  color: var(--siu-green, #16a34a);
+}
+
+.siu-quick-btn.is-reject {
+  color: var(--siu-red, #dc2626);
+}
+
+.siu-inbox-quick-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 10px;
+}
+
+.siu-inbox-quick-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .siu-inbox-card-top {
   display: flex;
   align-items: center;
@@ -1593,6 +1654,7 @@
 }
 
 .siu-inbox-reply textarea,
+.siu-inbox-quick-form textarea,
 .siu-remember-form textarea,
 .siu-memory-edit textarea,
 .siu-rp-form textarea,
@@ -1613,6 +1675,7 @@
 }
 
 .siu-inbox-reply textarea:focus,
+.siu-inbox-quick-form textarea:focus,
 .siu-remember-form textarea:focus,
 .siu-memory-edit textarea:focus,
 .siu-rp-form textarea:focus,
@@ -1624,6 +1687,7 @@
 }
 
 .siu-inbox-reply textarea::placeholder,
+.siu-inbox-quick-form textarea::placeholder,
 .siu-remember-form textarea::placeholder,
 .siu-memory-edit textarea::placeholder,
 .siu-rp-form textarea::placeholder,

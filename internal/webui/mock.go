@@ -626,6 +626,50 @@ func (m *MockBridge) seedWorkerMessages(base time.Time) {
 	}
 }
 
+// overlayProgressCardsLocked refreshes progress_card rows from the current
+// in-memory thread state so SSE threads updates are reflected immediately.
+func (m *MockBridge) overlayProgressCardsLocked(msgs []ChatMessage) {
+	if len(msgs) == 0 {
+		return
+	}
+	byID := make(map[string]*WorkerThread, len(m.threads))
+	for i := range m.threads {
+		byID[m.threads[i].ID] = &m.threads[i]
+	}
+	for mi := range msgs {
+		for pi := range msgs[mi].Parts {
+			part := &msgs[mi].Parts[pi]
+			if part.Type != "progress_card" {
+				continue
+			}
+			done := 0
+			for ii := range part.Items {
+				item := &part.Items[ii]
+				t := byID[item.ThreadID]
+				if t == nil {
+					if item.Status == "done" {
+						done++
+					}
+					continue
+				}
+				item.Title = t.Title
+				item.Agent = t.Agent
+				item.Status = t.Status
+				item.StepDone = t.StepDone
+				item.StepTotal = t.StepTotal
+				if t.LastNote != "" {
+					item.CurrentLine = t.LastNote
+				}
+				if item.Status == "done" {
+					done++
+				}
+			}
+			part.DoneCount = done
+			part.TotalCount = len(part.Items)
+		}
+	}
+}
+
 func (m *MockBridge) OnEvent(handler func(PushEvent)) (func(), error) {
 	return subscribeHelper(m.hub, handler)
 }
@@ -670,6 +714,7 @@ func (m *MockBridge) GetMessages(ctx context.Context, p GetMessagesParams) (GetM
 		}
 	}
 	msgs := cloneMessages(m.messages[key])
+	m.overlayProgressCardsLocked(msgs)
 	hasMore := false
 	if p.Before != "" {
 		if idx := indexMessageID(msgs, p.Before); idx >= 0 {
@@ -776,14 +821,17 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 	model := p.Model
 	author := "SuperIU"
 	projectName := ""
-	for _, pr := range m.projects {
-		if pr.ID == p.ProjectID {
-			projectName = pr.Name
-			if pr.LeadAgent != "" {
-				agent = pr.LeadAgent
+	for i := range m.projects {
+		if m.projects[i].ID == p.ProjectID {
+			projectName = m.projects[i].Name
+			if m.projects[i].LeadAgent != "" {
+				agent = m.projects[i].LeadAgent
 			}
 			if model == "" {
-				model = pr.LeadModel
+				model = m.projects[i].LeadModel
+			}
+			if p.ThreadID == "" {
+				m.projects[i].LeadStatus = "working"
 			}
 			break
 		}
@@ -798,6 +846,8 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 				}
 				m.threads[i].UpdatedAt = now.Format(time.RFC3339)
 				m.threads[i].LastNote = p.Text
+				m.threads[i].Status = "working"
+				m.threads[i].Gtd = "in_progress"
 				break
 			}
 		}
@@ -823,6 +873,8 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 	m.mu.Unlock()
 
 	m.hub.Publish(PushEvent{Type: "messages", ProjectID: p.ProjectID, ThreadID: p.ThreadID, Messages: msgs})
+	m.hub.Publish(PushEvent{Type: "threads"})
+	m.hub.Publish(PushEvent{Type: "snapshot"})
 	// SendMessageResult.Message is the user's just-sent message per the
 	// ApiBridge contract; the assistant reply is delivered via the messages
 	// event and the in-memory transcript.
@@ -883,6 +935,8 @@ func (m *MockBridge) AnswerInbox(ctx context.Context, p AnswerInboxParams) (OKRe
 	items := cloneInbox(m.inbox)
 	m.mu.Unlock()
 	m.hub.Publish(PushEvent{Type: "inbox", Items: items})
+	m.hub.Publish(PushEvent{Type: "threads"})
+	m.hub.Publish(PushEvent{Type: "snapshot"})
 	return OKResult{Ok: true}, nil
 }
 
