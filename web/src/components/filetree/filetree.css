@@ -1,0 +1,1140 @@
+/* SuperIU WebUI — ProjectFileTree (Alma / VS Code style light + dark) */
+
+:root {
+  color-scheme: light;
+
+  --siu-bg: #fcfcfc;
+  --siu-surface: #ffffff;
+  --siu-surface-2: #f7f7f8;
+  --siu-surface-3: #f1f1f3;
+  --siu-border: #e7e7ea;
+  --siu-border-strong: #d6d6db;
+  --siu-text: #18181b;
+  --siu-text-muted: #71717a;
+  --siu-text-faint: #a1a1aa;
+  --siu-accent: #18181b;
+  --siu-accent-fg: #fafafa;
+  --siu-accent-soft: rgba(24, 24, 27, 0.06);
+  --siu-primary: #18181b;
+  --siu-primary-fg: #fafafa;
+  --siu-success: #16a34a;
+  --siu-success-fg: #ffffff;
+  --siu-success-soft: rgba(22, 163, 74, 0.12);
+  --siu-danger: #dc2626;
+  --siu-danger-soft: rgba(220, 38, 38, 0.1);
+  --siu-warning: #d97706;
+  --siu-warning-soft: rgba(217, 119, 6, 0.12);
+  --siu-info: #2563eb;
+  --siu-info-soft: rgba(37, 99, 235, 0.1);
+  --siu-folder: #c28b3d;
+  --siu-overlay: rgba(16, 16, 20, 0.36);
+  --siu-ring: rgba(24, 24, 27, 0.16);
+  --siu-focus-border: rgba(24, 24, 27, 0.35);
+  --siu-shadow-sm: 0 1px 2px rgba(16, 16, 20, 0.05);
+  --siu-shadow-md: 0 6px 20px rgba(16, 16, 20, 0.08), 0 2px 6px rgba(16, 16, 20, 0.04);
+  --siu-shadow-lg: 0 24px 64px rgba(16, 16, 20, 0.18), 0 8px 24px rgba(16, 16, 20, 0.1);
+  --siu-radius-sm: 6px;
+  --siu-radius-md: 8px;
+  --siu-radius: 10px;
+  --siu-radius-lg: 12px;
+  --siu-radius-xl: 16px;
+  --siu-radius-full: 9999px;
+  --siu-font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter",
+    "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --siu-font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Menlo", "Consolas",
+    "Liberation Mono", monospace;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --siu-bg: #111113;
+  --siu-surface: #18181b;
+  --siu-surface-2: #1c1c20;
+  --siu-surface-3: #232327;
+  --siu-border: #27272a;
+  --siu-border-strong: #3a3a41;
+  --siu-text: #f4f4f5;
+  --siu-text-muted: #9b9ba4;
+  --siu-text-faint: #71717a;
+  --siu-accent: #f4f4f5;
+  --siu-accent-fg: #18181b;
+  --siu-accent-soft: rgba(244, 244, 245, 0.08);
+  --siu-primary: #f4f4f5;
+  --siu-primary-fg: #18181b;
+  --siu-success: #4ade80;
+  --siu-success-fg: #102418;
+  --siu-success-soft: rgba(74, 222, 128, 0.14);
+  --siu-danger: #f87171;
+  --siu-danger-soft: rgba(248, 113, 113, 0.14);
+  --siu-warning: #fbbf24;
+  --siu-warning-soft: rgba(251, 191, 36, 0.14);
+  --siu-info: #60a5fa;
+  --siu-info-soft: rgba(96, 165, 250, 0.14);
+  --siu-folder: #d9ab63;
+  --siu-overlay: rgba(0, 0, 0, 0.58);
+  --siu-ring: rgba(244, 244, 245, 0.14);
+  --siu-focus-border: rgba(244, 244, 245, 0.34);
+  --siu-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --siu-shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --siu-shadow-lg: 0 28px 72px rgba(0, 0, 0, 0.62), 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
+.siu-filetree-overlay,
+.siu-filetree-overlay *,
+.siu-filetree,
+.siu-filetree *,
+.siu-ft-preview-page,
+.siu-ft-preview-page * {
+  box-sizing: border-box;
+}
+
+.siu-filetree-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--siu-overlay, rgba(16, 16, 20, 0.36));
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  animation: siu-ft-fade 0.14s ease-out;
+}
+
+.siu-filetree {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  background: var(--siu-surface, #ffffff);
+  color: var(--siu-text, #18181b);
+  border: 1px solid var(--siu-border, #e7e7ea);
+  font-family: var(--siu-font-sans, ui-sans-serif, system-ui, sans-serif);
+  font-size: 12.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.siu-filetree.is-modal {
+  width: min(760px, 100%);
+  height: min(640px, calc(100vh - 48px));
+  max-height: calc(100vh - 32px);
+  border-radius: var(--siu-radius-xl, 16px);
+  box-shadow: var(--siu-shadow-lg, 0 24px 64px rgba(16, 16, 20, 0.18));
+  animation: siu-ft-pop 0.16s ease-out;
+}
+
+.siu-filetree.is-compact {
+  width: 100%;
+  height: 320px;
+  border-radius: var(--siu-radius-lg, 12px);
+  box-shadow: var(--siu-shadow-sm, 0 1px 2px rgba(16, 16, 20, 0.05));
+}
+
+.siu-filetree.is-modal:focus {
+  outline: none;
+}
+
+@keyframes siu-ft-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes siu-ft-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes siu-ft-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Header */
+
+.siu-filetree-header {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 10px;
+}
+
+.siu-filetree-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.siu-filetree-heading-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--siu-accent-soft, rgba(24, 24, 27, 0.06));
+  color: var(--siu-folder, #c28b3d);
+}
+
+.siu-filetree-heading-copy {
+  min-width: 0;
+}
+
+.siu-filetree-title {
+  margin: 0;
+  color: var(--siu-text, #18181b);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.siu-filetree-subtitle {
+  margin-top: 2px;
+  color: var(--siu-text-faint, #a1a1aa);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-filetree-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--siu-radius-md, 8px);
+  background: transparent;
+  color: var(--siu-text-muted, #71717a);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.siu-filetree-close:hover {
+  background: var(--siu-accent-soft, rgba(24, 24, 27, 0.06));
+  color: var(--siu-text, #18181b);
+}
+
+/* Toolbar / search */
+
+.siu-filetree-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px 12px;
+  border-bottom: 1px solid var(--siu-border, #e7e7ea);
+}
+
+.siu-filetree-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.siu-filetree-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  display: inline-flex;
+  color: var(--siu-text-faint, #a1a1aa);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.siu-filetree-search-input {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 30px 6px 31px;
+  border: 1px solid var(--siu-border, #e7e7ea);
+  border-radius: var(--siu-radius-md, 8px);
+  background: var(--siu-surface-2, #f7f7f8);
+  color: var(--siu-text, #18181b);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.siu-filetree-search-input::placeholder {
+  color: var(--siu-text-faint, #a1a1aa);
+}
+
+.siu-filetree-search-input:focus {
+  border-color: var(--siu-focus-border, rgba(24, 24, 27, 0.35));
+  background: var(--siu-surface, #ffffff);
+  box-shadow: 0 0 0 3px var(--siu-ring, rgba(24, 24, 27, 0.16));
+}
+
+.siu-filetree-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--siu-text-faint, #a1a1aa);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.siu-filetree-search-clear:hover {
+  background: var(--siu-accent-soft, rgba(24, 24, 27, 0.06));
+  color: var(--siu-text, #18181b);
+}
+
+.siu-filetree-refresh-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--siu-border, #e7e7ea);
+  border-radius: var(--siu-radius-md, 8px);
+  background: var(--siu-surface, #ffffff);
+  color: var(--siu-text-muted, #71717a);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.siu-filetree-refresh-btn:hover:not(:disabled) {
+  border-color: var(--siu-border-strong, #d6d6db);
+  background: var(--siu-surface-3, #f1f1f3);
+  color: var(--siu-text, #18181b);
+}
+
+.siu-filetree-refresh-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Notice */
+
+.siu-filetree-notice {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 10px 18px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--siu-border, #e7e7ea);
+  border-radius: var(--siu-radius-md, 8px);
+  background: var(--siu-surface-2, #f7f7f8);
+  color: var(--siu-text-muted, #71717a);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.siu-filetree-notice svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.siu-filetree-notice.is-info {
+  color: var(--siu-text-muted, #71717a);
+}
+
+.siu-filetree-notice.is-error {
+  border-color: var(--siu-danger-soft, rgba(220, 38, 38, 0.1));
+  background: var(--siu-danger-soft, rgba(220, 38, 38, 0.1));
+  color: var(--siu-danger, #dc2626);
+}
+
+/* Tree body */
+
+.siu-filetree-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 8px 10px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--siu-border-strong, #d6d6db) transparent;
+}
+
+.siu-filetree-body::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.siu-filetree-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.siu-filetree-body::-webkit-scrollbar-thumb {
+  background: var(--siu-border-strong, #d6d6db);
+  border-radius: var(--siu-radius-full, 9999px);
+}
+
+.siu-filetree-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 120px;
+  padding: 24px 16px;
+  color: var(--siu-text-muted, #71717a);
+  font-size: 12px;
+  text-align: center;
+}
+
+.siu-filetree-state.is-error {
+  color: var(--siu-danger, #dc2626);
+}
+
+.siu-filetree-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.siu-filetree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 8px 3px 10px;
+  border-radius: var(--siu-radius-sm, 6px);
+  color: var(--siu-text, #18181b);
+  cursor: pointer;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.siu-filetree-row:hover {
+  background: var(--siu-accent-soft, rgba(24, 24, 27, 0.06));
+}
+
+.siu-filetree-row.is-dir {
+  font-weight: 550;
+}
+
+.siu-filetree-row.is-focused {
+  background: var(--siu-accent-soft, rgba(24, 24, 27, 0.06));
+  box-shadow: inset 0 0 0 1px var(--siu-ring, rgba(24, 24, 27, 0.16));
+}
+
+.siu-filetree-row.is-previewing {
+  background: var(--siu-info-soft, rgba(37, 99, 235, 0.1));
+}
+
+.siu-filetree-row.is-added .siu-filetree-name {
+  color: var(--siu-text-muted, #71717a);
+}
+
+.siu-filetree-chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--siu-text-faint, #a1a1aa);
+}
+
+.siu-filetree-chevron-icon {
+  display: inline-flex;
+  transition: transform 0.15s ease;
+}
+
+.siu-filetree-chevron-icon.is-open {
+  transform: rotate(90deg);
+}
+
+.siu-filetree-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1.5px solid var(--siu-border-strong, #d6d6db);
+  border-radius: 4px;
+  background: var(--siu-surface, #ffffff);
+  color: transparent;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.siu-filetree-check:hover:not(:disabled) {
+  border-color: var(--siu-primary, #18181b);
+}
+
+.siu-filetree-check.is-checked,
+.siu-filetree-check.is-indeterminate {
+  border-color: var(--siu-primary, #18181b);
+  background: var(--siu-primary, #18181b);
+  color: var(--siu-primary-fg, #fafafa);
+}
+
+.siu-filetree-check.is-disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.siu-filetree-row.is-added .siu-filetree-check.is-checked.is-disabled {
+  border-color: var(--siu-success, #16a34a);
+  background: var(--siu-success, #16a34a);
+  color: var(--siu-success-fg, #ffffff);
+  opacity: 1;
+}
+
+.siu-filetree-check:focus-visible,
+.siu-filetree-close:focus-visible,
+.siu-filetree-refresh-btn:focus-visible,
+.siu-filetree-quick-add:focus-visible,
+.siu-filetree-preview-btn:focus-visible,
+.siu-filetree-btn:focus-visible,
+.siu-filetree-search-clear:focus-visible,
+.siu-filetree-preview-close:focus-visible {
+  outline: 2px solid var(--siu-ring, rgba(24, 24, 27, 0.16));
+  outline-offset: 1px;
+}
+
+.siu-filetree-folder-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--siu-folder, #c28b3d);
+}
+
+.siu-filetree-file-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--siu-surface-3, #f1f1f3);
+  color: var(--siu-text-muted, #71717a);
+  font-family: var(--siu-font-mono, ui-monospace, monospace);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+
+.siu-filetree-file-badge.is-ts {
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+}
+
+.siu-filetree-file-badge.is-js {
+  background: rgba(202, 138, 4, 0.16);
+  color: #a16207;
+}
+
+.siu-filetree-file-badge.is-go {
+  background: rgba(6, 182, 212, 0.14);
+  color: #0891b2;
+}
+
+.siu-filetree-file-badge.is-json {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+.siu-filetree-file-badge.is-md {
+  background: rgba(124, 58, 237, 0.12);
+  color: #7c3aed;
+}
+
+.siu-filetree-file-badge.is-img {
+  background: rgba(219, 39, 119, 0.12);
+  color: #be185d;
+}
+
+.siu-filetree-file-badge.is-css {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+}
+
+.siu-filetree-file-badge.is-html {
+  background: rgba(234, 88, 12, 0.12);
+  color: #c2410c;
+}
+
+.siu-filetree-file-badge.is-yaml {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+.siu-filetree-file-badge.is-shell {
+  background: rgba(100, 116, 139, 0.16);
+  color: #475569;
+}
+
+.siu-filetree-file-badge.is-py {
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+}
+
+.siu-filetree-file-badge.is-rs {
+  background: rgba(180, 83, 9, 0.12);
+  color: #9a3412;
+}
+
+.siu-filetree-file-badge.is-toml,
+.siu-filetree-file-badge.is-xml,
+.siu-filetree-file-badge.is-sql,
+.siu-filetree-file-badge.is-txt {
+  background: rgba(100, 116, 139, 0.14);
+  color: #475569;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-ts,
+[data-theme="dark"] .siu-filetree-file-badge.is-py {
+  background: rgba(96, 165, 250, 0.16);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-js {
+  background: rgba(250, 204, 21, 0.14);
+  color: #fde047;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-go {
+  background: rgba(34, 211, 238, 0.14);
+  color: #67e8f9;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-json {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-md {
+  background: rgba(196, 181, 253, 0.14);
+  color: #c4b5fd;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-img {
+  background: rgba(249, 168, 212, 0.14);
+  color: #f9a8d4;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-css {
+  background: rgba(125, 211, 252, 0.14);
+  color: #7dd3fc;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-html {
+  background: rgba(253, 186, 116, 0.14);
+  color: #fdba74;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-yaml {
+  background: rgba(110, 231, 183, 0.14);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-shell,
+[data-theme="dark"] .siu-filetree-file-badge.is-toml,
+[data-theme="dark"] .siu-filetree-file-badge.is-xml,
+[data-theme="dark"] .siu-filetree-file-badge.is-sql,
+[data-theme="dark"] .siu-filetree-file-badge.is-txt {
+  background: rgba(203, 213, 225, 0.14);
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .siu-filetree-file-badge.is-rs {
+  background: rgba(253, 186, 116, 0.14);
+  color: #fdba74;
+}
+
+.siu-filetree-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--siu-text, #18181b);
+}
+
+.siu-filetree-meta {
+  flex: 0 1 auto;
+  margin-left: auto;
+  max-width: 36%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--siu-text-faint, #a1a1aa);
+  font-family: var(--siu-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+}
+
+.siu-filetree-added-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--siu-radius-full, 9999px);
+  background: var(--siu-success-soft, rgba(22, 163, 74, 0.12));
+  color: var(--siu-success, #16a34a);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.siu-filetree-row-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.siu-filetree-row:hover .siu-filetree-row-actions,
+.siu-filetree-row.is-focused .siu-filetree-row-actions,
+.siu-filetree-row:focus-within .siu-filetree-row-actions {
+  opacity: 1;
+}
+
+.siu-filetree-quick-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  padding: 2px 6px;
+  border: 1px solid var(--siu-border, #e7e7ea);
+  border-radius: 5px;
+  background: var(--siu-surface, #ffffff);
+  color: var(--siu-text-muted, #71717a);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.siu-filetree-quick-add:hover:not(:disabled) {
+  border-color: var(--siu-border-strong, #d6d6db);
+  background: var(--siu-surface-3, #f1f1f3);
+  color: var(--siu-text, #18181b);
+}
+
+.siu-filetree-quick-add:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.siu-filetree-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--siu-text-muted, #71717a);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.siu-filetree-preview-btn:hover {
+  background: var(--siu-accent-soft, rgba(24, 24, 27, 0.06));
+  color: var(--siu-text, #18181b);
+}
+
+/* Inline readonly preview */
+
+.siu-filetree-preview {
+  flex: none;
+  padding: 9px 16px;
+  border-top: 1px solid var(--siu-border, #e7e7ea);
+  background: var(--siu-surface-2, #f7f7f8);
+}
+
+.siu-filetree-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.siu-filetree-preview-title {
+  flex: none;
+  color: var(--siu-text-muted, #71717a);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.siu-filetree-preview-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--siu-text, #18181b);
+  font-family: var(--siu-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.siu-filetree-preview-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--siu-text-faint, #a1a1aa);
+  cursor: pointer;
+}
+
+.siu-filetree-preview-close:hover {
+  background: var(--siu-accent-soft, rgba(24, 24, 27, 0.06));
+  color: var(--siu-text, #18181b);
+}
+
+.siu-filetree-preview-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 7px;
+}
+
+.siu-filetree-preview-info {
+  min-width: 0;
+}
+
+.siu-filetree-preview-name {
+  color: var(--siu-text, #18181b);
+  font-size: 12px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.siu-filetree-preview-meta {
+  margin-top: 1px;
+  color: var(--siu-text-muted, #71717a);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Footer */
+
+.siu-filetree-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--siu-border, #e7e7ea);
+  background: var(--siu-surface-2, #f7f7f8);
+}
+
+.siu-filetree-footer-info {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.siu-filetree-selected {
+  color: var(--siu-text-muted, #71717a);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.siu-filetree-selected strong {
+  color: var(--siu-text, #18181b);
+  font-weight: 650;
+}
+
+.siu-filetree-result {
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.siu-filetree-result.is-ok {
+  color: var(--siu-success, #16a34a);
+}
+
+.siu-filetree-result.is-warn {
+  color: var(--siu-warning, #d97706);
+}
+
+.siu-filetree-result.is-error {
+  color: var(--siu-danger, #dc2626);
+}
+
+.siu-filetree-footer-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.siu-filetree-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 1px solid var(--siu-border-strong, #d6d6db);
+  border-radius: var(--siu-radius-md, 8px);
+  background: var(--siu-surface, #ffffff);
+  color: var(--siu-text, #18181b);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.siu-filetree-btn:hover:not(:disabled) {
+  background: var(--siu-surface-3, #f1f1f3);
+}
+
+.siu-filetree-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.siu-filetree-btn.is-primary {
+  border-color: var(--siu-primary, #18181b);
+  background: var(--siu-primary, #18181b);
+  color: var(--siu-primary-fg, #fafafa);
+}
+
+.siu-filetree-btn.is-primary:hover:not(:disabled) {
+  background: var(--siu-primary, #18181b);
+  opacity: 0.9;
+}
+
+.siu-filetree-btn.is-small {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+.siu-filetree-spinner {
+  display: inline-block;
+  flex: none;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.75;
+  animation: siu-ft-spin 0.7s linear infinite;
+}
+
+/* Standalone preview page */
+
+.siu-ft-preview-page {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  background: var(--siu-bg, #fcfcfc);
+  color: var(--siu-text, #18181b);
+  font-family: var(--siu-font-sans, ui-sans-serif, system-ui, sans-serif);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.siu-ft-preview-shell {
+  width: min(720px, 100%);
+  padding: 28px;
+  border: 1px solid var(--siu-border, #e7e7ea);
+  border-radius: var(--siu-radius-xl, 16px);
+  background: var(--siu-surface, #ffffff);
+  box-shadow: var(--siu-shadow-md, 0 6px 20px rgba(16, 16, 20, 0.08));
+}
+
+.siu-ft-preview-eyebrow {
+  color: var(--siu-text-faint, #a1a1aa);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.siu-ft-preview-shell h1 {
+  margin: 8px 0 0;
+  color: var(--siu-text, #18181b);
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.siu-ft-preview-shell h1 span {
+  color: var(--siu-text-muted, #71717a);
+  font-family: var(--siu-font-mono, ui-monospace, monospace);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.siu-ft-preview-lead {
+  margin: 12px 0 0;
+  color: var(--siu-text-muted, #71717a);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.siu-ft-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.siu-ft-preview-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--siu-border, #e7e7ea);
+  border-radius: var(--siu-radius-full, 9999px);
+  background: var(--siu-surface-2, #f7f7f8);
+  color: var(--siu-text-muted, #71717a);
+  font-size: 11px;
+}
+
+.siu-ft-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.siu-ft-preview-hint {
+  margin-top: 16px;
+  color: var(--siu-text-faint, #a1a1aa);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.siu-ft-preview-hint code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--siu-surface-3, #f1f1f3);
+  color: var(--siu-text-muted, #71717a);
+  font-family: var(--siu-font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+}
+
+.siu-ft-preview-compact-wrap {
+  width: min(560px, 100%);
+  margin-top: 18px;
+}
+
+@media (max-width: 640px) {
+  .siu-filetree-overlay {
+    padding: 10px;
+  }
+
+  .siu-filetree.is-modal {
+    width: 100%;
+    height: calc(100vh - 20px);
+    max-height: calc(100vh - 20px);
+  }
+
+  .siu-filetree-header {
+    padding: 13px 14px 9px;
+  }
+
+  .siu-filetree-toolbar {
+    padding: 0 14px 10px;
+  }
+
+  .siu-filetree-notice {
+    margin: 9px 14px 0;
+  }
+
+  .siu-filetree-footer {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 9px 14px;
+  }
+
+  .siu-filetree-footer-actions {
+    width: 100%;
+  }
+
+  .siu-filetree-footer-actions .siu-filetree-btn {
+    flex: 1;
+  }
+
+  .siu-filetree-meta {
+    max-width: 28%;
+  }
+}
+
+@media (hover: none) {
+  .siu-filetree-row-actions {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siu-filetree-overlay,
+  .siu-filetree.is-modal,
+  .siu-filetree-spinner {
+    animation: none;
+  }
+
+  .siu-filetree-row,
+  .siu-filetree-check,
+  .siu-filetree-chevron-icon,
+  .siu-filetree-btn,
+  .siu-filetree-row-actions {
+    transition: none;
+  }
+}
