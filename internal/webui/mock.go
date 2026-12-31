@@ -140,15 +140,15 @@ func (m *MockBridge) seed() {
 	m.projects = []Project{
 		{
 			ID: "p1", Name: "SuperIU", Path: "/home/dev/superiu", Machine: "dev", Remote: true,
-			Color: "#6366f1", LeadAgent: "claude", LeadModel: "claude-opus-4-6", LeadStatus: "idle",
+			Color: "#c26d3d", LeadAgent: "claude", LeadModel: "claude-opus-4-6", LeadStatus: "idle",
 		},
 		{
 			ID: "p2", Name: "Magpie", Path: "/home/dev/magpie", Machine: "dev", Remote: true,
-			Color: "#f59e0b", LeadAgent: "codex", LeadModel: "gpt-5.3-codex", LeadStatus: "idle",
+			Color: "#b8862f", LeadAgent: "codex", LeadModel: "gpt-5.3-codex", LeadStatus: "idle",
 		},
 		{
 			ID: "p3", Name: "SMA", Path: "/Users/xkf/SMA", Machine: "本机", Remote: false,
-			Color: "#10b981", LeadAgent: "pi", LeadModel: "pi-4", LeadStatus: "needs_input",
+			Color: "#4f8a5b", LeadAgent: "pi", LeadModel: "pi-4", LeadStatus: "needs_input",
 		},
 	}
 	m.activeProjectID = "p1"
@@ -1279,7 +1279,7 @@ func (m *MockBridge) CreateProject(ctx context.Context, p CreateProjectParams) (
 	if leadModel == "" {
 		leadModel = "claude-opus-4-6"
 	}
-	colors := []string{"#6366f1", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4"}
+	colors := []string{"#c26d3d", "#4f8a5b", "#b8862f", "#5b8fa8", "#a05a2c", "#6f8f7a"}
 	project := Project{
 		ID: fmt.Sprintf("p%d", m.nextProjectID), Name: p.Name, Path: p.Path,
 		Machine: machine, Remote: machine != "本机", Color: colors[(m.nextProjectID-1)%len(colors)],

@@ -16,6 +16,8 @@ import {
   AgentIconStack,
   StatusDot,
   TASK_COLUMNS,
+  agentLabel,
+  agentLongLabel,
   basename,
   cx,
   dirname,
@@ -43,14 +45,14 @@ export interface RightPanelProps {
   onOpenProjectThread?: (projectId: string, threadId?: string) => void;
   onOpenFile?: (path: string) => void;
   onOpenOutputs?: (taskId?: string) => void;
+  onOpenTerminal?: () => void;
   onClose?: () => void;
   bridge?: ApiBridge;
 }
 
 const TABS: Array<{ id: RightPanelTab; label: string }> = [
-  { id: 'tasks', label: '任务' },
+  { id: 'tasks', label: '特性' },
   { id: 'context', label: 'Context' },
-  { id: 'diff', label: 'Diff' },
   { id: 'mergetrain', label: '合并' },
 ];
 
@@ -232,6 +234,7 @@ export function RightPanel({
   onOpenProjectThread,
   onOpenFile,
   onOpenOutputs,
+  onOpenTerminal,
   onClose,
   bridge,
 }: RightPanelProps) {
@@ -472,6 +475,42 @@ export function RightPanel({
     return agents;
   };
 
+  const project = boot?.projects.find((p) => p.id === projectId);
+  const leadAgent = project?.leadAgent ?? 'claude';
+  const leadStatus = project?.leadStatus ?? 'idle';
+
+  const renderFileLinks = (changesActive: boolean) => (
+    <div className="siu-rp-filelinks">
+      <span className="siu-rp-filelinks-label">文件</span>
+      <div className="siu-rp-filelinks-row" role="group" aria-label="文件视图切换">
+        <button
+          type="button"
+          className={cx('siu-rp-filelink', changesActive && 'is-active')}
+          aria-pressed={changesActive}
+          onClick={() => changeTab('diff')}
+        >
+          Changes
+        </button>
+        <button
+          type="button"
+          className="siu-rp-filelink"
+          onClick={() => onOpenOutputs?.(detailTaskId ?? undefined)}
+          disabled={!onOpenOutputs}
+        >
+          Preview
+        </button>
+        <button
+          type="button"
+          className="siu-rp-filelink"
+          onClick={() => onOpenTerminal?.()}
+          disabled={!onOpenTerminal}
+        >
+          Terminal
+        </button>
+      </div>
+    </div>
+  );
+
   const handleCreateTask = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const title = taskTitle.trim();
@@ -695,7 +734,7 @@ export function RightPanel({
               setDetailError(null);
             }}
           >
-            <span aria-hidden="true">←</span> 返回任务列表
+            <span aria-hidden="true">←</span> 返回特性列表
           </button>
           {detailLoading && !detail ? (
             <div className="siu-rp-state">加载任务详情…</div>
@@ -916,48 +955,66 @@ export function RightPanel({
             })}
           </div>
         ) : (
-          <div className="siu-rp-task-list">
-            {TASK_COLUMNS.map((col) => {
-              const colTasks = tasks.filter((t) => t.status === col.status);
-              if (colTasks.length === 0) return null;
+          <div className="siu-rp-feature-tree">
+            {tasks.map((task) => {
+              const threads = task.threadIds
+                .map((id) => threadById.get(id))
+                .filter((t): t is WorkerThread => Boolean(t));
+              const isCurrentTask = Boolean(threadId && task.threadIds.includes(threadId));
               return (
-                <div className="siu-rp-group" key={col.status}>
-                  <div className="siu-rp-group-head">
-                    <StatusDot status={col.dot} />
-                    <span>{col.label}</span>
-                    <span className="siu-rp-group-count">{colTasks.length}</span>
-                  </div>
-                  {colTasks.map((task) => (
+                <div className="siu-feature" key={task.id}>
+                  <button
+                    type="button"
+                    className={cx('siu-feature-head', isCurrentTask && 'is-current')}
+                    onClick={() => void openTaskDetail(task.id)}
+                    title={task.title}
+                  >
+                    <StatusDot status={taskStatusDot(task.status)} />
+                    <span className="siu-feature-title">{task.title}</span>
+                    <span className="siu-feature-status">{taskStatusLabel(task.status)}</span>
+                  </button>
+                  <div className="siu-feature-agents">
                     <button
-                      key={task.id}
                       type="button"
-                      className={cx(
-                        'siu-task-row',
-                        threadId && task.threadIds.includes(threadId) && 'is-current',
-                      )}
-                      onClick={() => void openTaskDetail(task.id)}
-                      title={task.title}
+                      className="siu-feature-agent"
+                      onClick={() => onOpenProjectThread?.(projectId, undefined)}
+                      disabled={!onOpenProjectThread}
+                      title={`打开 ${project?.name ?? ''} 主对话`}
                     >
-                      <span className="siu-task-row-main">
-                        <StatusDot status={col.dot} />
-                        <span className="siu-task-row-title">{task.title}</span>
-                        <AgentIconStack agents={agentsForTask(task)} size="xs" />
+                      <span className="siu-tree-glyph" aria-hidden="true">
+                        {threads.length > 0 ? '├' : '└'}
                       </span>
-                      <span className="siu-task-row-meta">
-                        <span className="siu-task-row-progress">
-                          {task.stepDone ?? 0}/{task.stepTotal ?? 0}
-                        </span>
-                        <span className="siu-progress-bar">
-                          <span style={{ width: `${progressPercent(task.stepDone, task.stepTotal)}%` }} />
-                        </span>
-                      </span>
+                      <AgentIcon agent={leadAgent} size="xs" />
+                      <span className="siu-feature-agent-name">Chief</span>
+                      <span className="siu-feature-agent-sub">{agentLabel(leadAgent)}</span>
+                      <StatusDot status={leadStatus} />
                     </button>
-                  ))}
+                    {threads.map((t, i) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        className={cx('siu-feature-agent', threadId === t.id && 'is-active')}
+                        onClick={() => onOpenThread?.(t.id)}
+                        disabled={!onOpenThread}
+                        title={`${t.title} · ${statusLabel(t.status)}`}
+                      >
+                        <span className="siu-tree-glyph" aria-hidden="true">
+                          {i === threads.length - 1 ? '└' : '├'}
+                        </span>
+                        <StatusDot status={t.status} spinner={t.status === 'working'} />
+                        <AgentIcon agent={t.agent} size="xs" />
+                        <span className="siu-feature-agent-name">{agentLongLabel(t.agent)}</span>
+                        <span className="siu-feature-agent-sub">{t.title === task.title ? '' : t.title}</span>
+                        <span className="siu-feature-agent-state">{statusLabel(t.status)}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               );
             })}
           </div>
         )}
+        {renderFileLinks(false)}
       </div>
     );
   };
@@ -1250,6 +1307,7 @@ export function RightPanel({
     const files = diff?.files ?? [];
     return (
       <div className="siu-rp-diff">
+        {renderFileLinks(true)}
         <div className="siu-diff-summary">
           <span className="siu-branch-badge">
             <BranchIcon />
@@ -1318,18 +1376,21 @@ export function RightPanel({
     <aside className="siu-rp" aria-label="右侧面板">
       <header className="siu-rp-head">
         <div className="siu-rp-seg" role="tablist" aria-label="右侧面板切换">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === t.id}
-              className={cx('siu-rp-tab', activeTab === t.id && 'is-active')}
-              onClick={() => changeTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
+          {TABS.map((t) => {
+            const active = t.id === 'tasks' ? activeTab === 'tasks' || activeTab === 'diff' : activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={cx('siu-rp-tab', active && 'is-active')}
+                onClick={() => changeTab(t.id === 'tasks' && activeTab === 'diff' ? 'tasks' : t.id)}
+              >
+                {t.label}
+              </button>
+            );
+          })}
         </div>
         <div className="siu-rp-head-actions">
           <button
