@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SuperIU · 会话 Token 用量预览</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+        margin: 0;
+      }
+      body {
+        background: #f3f4f7;
+      }
+    </style>
+    <link rel="stylesheet" href="./usage-preview.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!--
+      Build (writes web/usage-preview.js + web/usage-preview.css, not committed):
+        npx esbuild web/src/components/usage/preview.tsx \
+          --bundle --outfile=web/usage-preview.js --loader:.css=css
+
+      URL parameters:
+        ?thread=t1      select a single thread
+        ?theme=dark     dark theme
+    -->
+    <script src="./usage-preview.js"></script>
+  </body>
+</html>

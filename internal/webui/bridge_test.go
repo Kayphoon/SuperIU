@@ -588,8 +588,11 @@ func TestRPCBridgeMapsSnapshotAndWrites(t *testing.T) {
 	if len(boot.Projects) != 1 || boot.Projects[0].LeadAgent != "claude" || boot.Projects[0].LeadStatus != "working" {
 		t.Fatalf("projects = %+v", boot.Projects)
 	}
-	if len(boot.Threads) != 2 || len(boot.Tasks) != 1 || len(boot.Inbox) != 1 {
+	if len(boot.Threads) != 1 || len(boot.Tasks) != 1 || len(boot.Inbox) != 1 {
 		t.Fatalf("threads/tasks/inbox = %d/%d/%d", len(boot.Threads), len(boot.Tasks), len(boot.Inbox))
+	}
+	if boot.Threads[0].ID == "lead1" {
+		t.Fatalf("main chat leaked into worker threads: %+v", boot.Threads)
 	}
 	if boot.Inbox[0].Title != "Continue?" || len(boot.Inbox[0].Options) != 2 {
 		t.Fatalf("inbox = %+v", boot.Inbox[0])

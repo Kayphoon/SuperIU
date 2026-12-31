@@ -199,6 +199,12 @@ type RPCBridge struct {
 	panelMu         sync.Mutex
 	rightPanelWidth int
 	rightPanelOpen  bool
+
+	// leadPrefs remembers the lead agent/model chosen in the create-project
+	// form until the project's first message starts its main chat. superiud's
+	// create RPC only stores name and root.
+	leadMu    sync.Mutex
+	leadPrefs map[string]CreateProjectParams
 }
 
 func NewRPCBridge(addr string) (*RPCBridge, error) {
@@ -229,6 +235,7 @@ func NewRPCBridge(addr string) (*RPCBridge, error) {
 		cancel:          cancel,
 		lastMsgSig:      map[string]string{},
 		pollWake:        make(chan struct{}, 1),
+		leadPrefs:       map[string]CreateProjectParams{},
 		rightPanelWidth: 380,
 		rightPanelOpen:  true,
 	}
@@ -575,10 +582,96 @@ func (b *RPCBridge) machineLabel() string {
 	if b.serverName == "dev" {
 		return "dev"
 	}
-	if strings.Contains(b.serverName, "127.0.0.1") || strings.Contains(b.serverName, "localhost") || strings.HasPrefix(b.serverName, "/") {
+	if strings.Contains(b.serverName, "127.0.0.1") || strings.Contains(b.serverName, "localhost") || strings.HasPrefix(b.serverName, "/") || strings.HasPrefix(b.serverName, "unix://") {
 		return "本机"
 	}
 	return b.serverName
+}
+
+func (b *RPCBridge) leadPref(projectID string) (CreateProjectParams, bool) {
+	if b == nil || projectID == "" {
+		return CreateProjectParams{}, false
+	}
+	b.leadMu.Lock()
+	defer b.leadMu.Unlock()
+	pref, ok := b.leadPrefs[projectID]
+	return pref, ok
+}
+
+func isNoRecordError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no unambiguous current session record")
+}
+
+func mapOutputStatus(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "a", "added", "new":
+		return "A"
+	case "d", "deleted":
+		return "D"
+	case "r", "renamed":
+		return "R"
+	case "m", "modified", "changed":
+		return "M"
+	default:
+		return "M"
+	}
+}
+
+func contextNotesFrom(p *projects.Project) []MemoryNote {
+	if p == nil {
+		return []MemoryNote{}
+	}
+	rev := int(p.Rev)
+	out := make([]MemoryNote, 0, len(p.Notes))
+	covered := map[string]bool{}
+	for _, n := range p.Notes {
+		source := "user"
+		if n.Thread != "" {
+			if n.Thread == p.PrimaryID {
+				source = "lead"
+			} else {
+				source = "thread:" + n.Thread
+			}
+		}
+		if n.Digest {
+			source = "digest"
+		}
+		at := msToISO(n.At)
+		out = append(out, MemoryNote{
+			ID: n.ID, Text: n.Text, Source: source, Rev: rev,
+			CreatedAt: at, UpdatedAt: at,
+		})
+		if !n.Digest {
+			covered[n.Text] = true
+		}
+	}
+	// Memory lines written through project settings (or migrated from older
+	// states) have no Note row. Show unique bullet lines so the Context panel
+	// reflects the real project memory, and let EditMemory edit them by text.
+	lines := strings.Split(p.Memory, "\n")
+	counts := map[string]int{}
+	for _, line := range lines {
+		text, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "- ")
+		if ok && strings.TrimSpace(text) != "" {
+			counts[strings.TrimSpace(text)]++
+		}
+	}
+	index := 0
+	for _, line := range lines {
+		text, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "- ")
+		text = strings.TrimSpace(text)
+		if !ok || text == "" {
+			continue
+		}
+		index++
+		if covered[text] || counts[text] != 1 {
+			continue
+		}
+		out = append(out, MemoryNote{
+			ID: fmt.Sprintf("memory:%d", index), Text: text, Source: "user", Rev: rev,
+		})
+	}
+	return out
 }
 
 func mapAgent(agent string) string {
@@ -691,17 +784,25 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 			Remote:   machine != "本机",
 			Archived: p.Archived,
 		}
-		if lt, ok := p.Thread(p.PrimaryID); ok {
+		mainID := resolveMainThread(p)
+		if lt, ok := p.Thread(mainID); ok {
 			proj.LeadAgent = mapAgent(lt.Agent)
 			proj.LeadModel = lt.Model
 			proj.LeadStatus = mapLeadStatus(resp.Live[lt.ID].State)
 		} else {
 			proj.LeadStatus = "idle"
+			if pref, ok := b.leadPref(p.ID); ok {
+				proj.LeadAgent = mapAgent(pref.LeadAgent)
+				proj.LeadModel = pref.LeadModel
+			}
 		}
 		out.Projects = append(out.Projects, proj)
 
 		for j := range p.ProjectThreads {
 			t := &p.ProjectThreads[j]
+			if t.ID == mainID {
+				continue
+			}
 			live := resp.Live[t.ID]
 			wt := b.threadFrom(p, t, "", "", live)
 			out.Threads = append(out.Threads, wt)
@@ -725,6 +826,9 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 			}
 			for ti := range f.Threads {
 				t := &f.Threads[ti]
+				if t.ID == mainID {
+					continue
+				}
 				task.ThreadIDs = append(task.ThreadIDs, t.ID)
 				live := resp.Live[t.ID]
 				wt := b.threadFrom(p, t, f.ID, f.Title, live)
@@ -938,6 +1042,9 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 		}
 		msgResp, merr := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})
 		if merr != nil {
+			if isNoRecordError(merr) {
+				return GetMessagesResult{Messages: []ChatMessage{}, HasMore: false, Title: title}, nil
+			}
 			return GetMessagesResult{}, merr
 		}
 		msgs := convertMessages(msgResp.Messages, model)
@@ -971,10 +1078,17 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 
 	msgResp, err := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})
 	if err != nil {
+		// A thread whose CLI session record is not readable yet has no
+		// messages; superiud reports that as an RPC error. It is an empty
+		// conversation for the WebUI, not a failed request.
+		if isNoRecordError(err) {
+			return GetMessagesResult{Messages: []ChatMessage{}, HasMore: false, Title: title}, nil
+		}
 		return GetMessagesResult{}, err
 	}
 	msgs := convertMessages(msgResp.Messages, model)
 	msgs = b.insertBatchCard(msgs, snap, p, thread)
+	msgs = b.insertReportCards(msgs, snap, p, thread)
 	applyStreamingFlags(msgs, working, time.Now())
 	msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
 	// superiud's messages RPC only accepts an opaque After cursor (Response.Next)
@@ -1008,9 +1122,10 @@ func convertMessages(in []harness.Message, model string) []ChatMessage {
 	// harness emits a tool call as Role:"tool", Kind:toolKind(name),
 	// Title:stepText, Text:raw input; its outcome is a separate message with
 	// Role:"tool", Kind:"result", Text:result, Failed:bool (see
-	// internal/harness/conversation.go). Remember the most recent running
-	// tool part and fill it in when its result arrives.
-	runningMsg, runningPart := -1, -1
+	// internal/harness/conversation.go). Pair results with the oldest pending
+	// tool call in order.
+	type toolRef struct{ msg, part int }
+	var pending []toolRef
 	for _, m := range in {
 		createdAt := msToISO(m.At)
 		if createdAt == "" {
@@ -1021,14 +1136,24 @@ func convertMessages(in []harness.Message, model string) []ChatMessage {
 			if m.Failed {
 				status = "error"
 			}
-			if runningMsg >= 0 && runningMsg < len(out) && runningPart >= 0 && runningPart < len(out[runningMsg].Parts) {
-				part := &out[runningMsg].Parts[runningPart]
+			// Match results to calls in order. A single assistant message can
+			// contain several tool_use blocks, followed by several results.
+			paired := false
+			for i, ref := range pending {
+				if ref.msg < 0 || ref.msg >= len(out) || ref.part < 0 || ref.part >= len(out[ref.msg].Parts) {
+					continue
+				}
+				part := &out[ref.msg].Parts[ref.part]
 				if part.Tool != nil && part.Tool.Status == "running" {
 					part.Tool.Result = m.Text
 					part.Tool.Status = status
-					runningMsg, runningPart = -1, -1
-					continue
+					pending = append(pending[:i], pending[i+1:]...)
+					paired = true
+					break
 				}
+			}
+			if paired {
+				continue
 			}
 			// Orphan result (truncated history): keep a well-formed card with
 			// a non-empty name instead of an empty tool part.
@@ -1073,7 +1198,7 @@ func convertMessages(in []harness.Message, model string) []ChatMessage {
 				ID: m.ID, Name: name, Summary: m.Text, Status: "running",
 			})}
 			out = append(out, cm)
-			runningMsg, runningPart = len(out)-1, 0
+			pending = append(pending, toolRef{msg: len(out) - 1, part: 0})
 			continue
 		case "notice":
 			cm.Role = "system"
@@ -1112,7 +1237,16 @@ func (b *RPCBridge) GetWorkerDetail(ctx context.Context, params WorkerDetailPara
 	if err == nil {
 		msgs = convertMessages(msgResp.Messages, t.Model)
 	}
-	git := gitStatusForProject(ctx, p.Root)
+	git := GitStatus{Files: []DiffFile{}}
+	if diffResp, derr := b.raw(ctx, rpc.Request{Op: "projectDiff", Project: p.ID, Thread: t.ID}); derr == nil && diffResp.Error == "" {
+		git = gitStatusFromRPC(diffResp.GitStatus)
+	} else {
+		dir := t.Dir
+		if dir == "" {
+			dir = p.Root
+		}
+		git = gitStatusForProject(ctx, dir)
+	}
 	detail := WorkerDetail{Thread: thread, Messages: msgs, Git: &git, Todos: thread.Steps}
 	return detail, nil
 }
@@ -1144,8 +1278,12 @@ func (b *RPCBridge) GetTaskDetail(ctx context.Context, params TaskDetailParams) 
 				if task.UpdatedAt == "" {
 					task.UpdatedAt = nowISO()
 				}
+				mainID := resolveMainThread(p)
 				for ti := range f.Threads {
 					t := &f.Threads[ti]
+					if t.ID == mainID {
+						continue
+					}
 					task.ThreadIDs = append(task.ThreadIDs, t.ID)
 					live := resp.Live[t.ID]
 					wt := b.threadFrom(p, t, f.ID, f.Title, live)
@@ -1178,14 +1316,9 @@ func (b *RPCBridge) GetTaskDetail(ctx context.Context, params TaskDetailParams) 
 	diff := []DiffFile{}
 	if taskResp.Task != nil {
 		for _, o := range taskResp.Task.Outputs {
-			st := o.Status
-			switch st {
-			case "A", "M", "D", "R":
-			default:
-				st = "M"
-			}
 			diff = append(diff, DiffFile{
-				Path: o.Path, Status: st, Additions: o.Added, Deletions: o.Removed, Diff: o.Preview,
+				Path: o.Path, Status: mapOutputStatus(o.Status),
+				Additions: o.Added, Deletions: o.Removed, Diff: o.Preview,
 			})
 		}
 	}
@@ -1204,22 +1337,8 @@ func (b *RPCBridge) GetContext(ctx context.Context, params ProjectParams) (Conte
 	out := ContextData{
 		ProjectID:    p.ID,
 		Instructions: p.Instructions,
-		Notes:        make([]MemoryNote, 0, len(p.Notes)),
+		Notes:        contextNotesFrom(p),
 		Files:        make([]ContextFile, 0, len(p.Files)),
-	}
-	for i, n := range p.Notes {
-		source := "user"
-		if n.Thread != "" {
-			source = "thread:" + n.Thread
-		}
-		if n.Digest {
-			source = "digest"
-		}
-		at := msToISO(n.At)
-		out.Notes = append(out.Notes, MemoryNote{
-			ID: n.ID, Text: n.Text, Source: source, Rev: i + 1,
-			CreatedAt: at, UpdatedAt: at,
-		})
 	}
 	for _, f := range p.Files {
 		size, preview := readLocalPreview(p.Root, f.Path)
@@ -1374,6 +1493,29 @@ func gitOutput(ctx context.Context, root string, args ...string) (string, error)
 	return string(out), err
 }
 
+// sendWithRevive sends text to a thread and transparently reopens a session
+// that has ended so the user's message still reaches the agent.
+func (b *RPCBridge) sendWithRevive(ctx context.Context, projectID, threadID, text, model string) error {
+	_, err := b.call(ctx, rpc.Request{
+		Op: "send", Project: projectID, Thread: threadID, Text: text, Model: model,
+	})
+	if err == nil {
+		return nil
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "thread ended") {
+		return err
+	}
+	if _, rerr := b.call(ctx, rpc.Request{
+		Op: "revive", Project: projectID, Thread: threadID, Model: model,
+	}); rerr != nil {
+		return rerr
+	}
+	_, err = b.call(ctx, rpc.Request{
+		Op: "send", Project: projectID, Thread: threadID, Text: text, Model: model,
+	})
+	return err
+}
+
 func (b *RPCBridge) SendMessage(ctx context.Context, params SendMessageParams) (SendMessageResult, error) {
 	resp, err := b.snapshot(ctx)
 	if err != nil {
@@ -1384,24 +1526,56 @@ func (b *RPCBridge) SendMessage(ctx context.Context, params SendMessageParams) (
 		return SendMessageResult{}, fmt.Errorf("unknown project: %s", params.ProjectID)
 	}
 	threadID := params.ThreadID
+	startedMain := false
+	model := params.Model
 	if threadID == "" {
 		threadID = resolveMainThread(p)
+		if threadID == "" {
+			// A project without a main chat starts one on its first message,
+			// matching superiud's "start" RPC (the CLI starts before the text is
+			// delivered). Agent/model come from the create form when known.
+			pref, _ := b.leadPref(p.ID)
+			agent := pref.LeadAgent
+			if agent == "" {
+				agent = "claude"
+			}
+			if model == "" {
+				model = pref.LeadModel
+			}
+			startResp, serr := b.call(ctx, rpc.Request{
+				Op: "start", Project: p.ID, Agent: agent, Model: model, Text: params.Text,
+			})
+			if serr != nil {
+				return SendMessageResult{}, serr
+			}
+			threadID = startResp.ID
+			if threadID == "" {
+				return SendMessageResult{}, errors.New("superiud did not return a main chat thread id")
+			}
+			startedMain = true
+			if startResp.State != nil {
+				if np := findProject(startResp, p.ID); np != nil {
+					if nt, ok := np.Thread(threadID); ok && nt.Model != "" {
+						model = nt.Model
+					}
+				}
+			}
+		}
 	}
-	if threadID == "" {
-		return SendMessageResult{}, errors.New("project has no main chat thread")
+	if !startedMain {
+		if _, ok := p.Thread(threadID); !ok {
+			return SendMessageResult{}, fmt.Errorf("unknown thread in project: %s", threadID)
+		}
+		if err := b.sendWithRevive(ctx, p.ID, threadID, params.Text, params.Model); err != nil {
+			return SendMessageResult{}, err
+		}
+		if t, ok := p.Thread(threadID); ok && t.Model != "" {
+			model = t.Model
+		}
 	}
-	if _, ok := p.Thread(threadID); !ok {
-		return SendMessageResult{}, fmt.Errorf("unknown thread in project: %s", threadID)
-	}
-	if _, err := b.call(ctx, rpc.Request{
-		Op: "send", Project: p.ID, Thread: threadID, Text: params.Text, Model: params.Model,
-	}); err != nil {
-		return SendMessageResult{}, err
-	}
-	eventThreadID := normalizeEventThreadID(p, threadID)
-	model := ""
-	if t, ok := p.Thread(threadID); ok {
-		model = t.Model
+	eventThreadID := ""
+	if !startedMain {
+		eventThreadID = normalizeEventThreadID(p, threadID)
 	}
 	// Pull the latest transcript after send so the frontend can merge it with
 	// its optimistic user message; if the transcript is not readable yet send
@@ -1494,7 +1668,14 @@ func (b *RPCBridge) AnswerInbox(ctx context.Context, params AnswerInboxParams) (
 		Op: "answer", Project: projectID, Thread: threadID, Item: askID,
 		Choice: choice, Text: params.Text,
 	}); err != nil {
-		return OKResult{}, err
+		// The ask may already be gone (or never was a terminal choice): a
+		// free-text reply is still forwarded to the corresponding thread.
+		if strings.TrimSpace(params.Text) == "" {
+			return OKResult{}, err
+		}
+		if serr := b.sendWithRevive(ctx, projectID, threadID, params.Text, ""); serr != nil {
+			return OKResult{}, err
+		}
 	}
 	if resp, err := b.snapshot(ctx); err == nil {
 		boot := b.bootstrapFrom(resp)
@@ -1574,10 +1755,11 @@ func (b *RPCBridge) Remember(ctx context.Context, params RememberParams) (Rememb
 	}
 	if resp.State != nil {
 		if p := findProject(resp, params.ProjectID); p != nil {
+			note.Rev = int(p.Rev)
 			for i := len(p.Notes) - 1; i >= 0; i-- {
 				if p.Notes[i].Text == params.Text {
 					note.ID = p.Notes[i].ID
-					note.Rev = i + 1
+					note.Rev = int(p.Rev)
 					at := msToISO(p.Notes[i].At)
 					note.CreatedAt, note.UpdatedAt = at, at
 					break
@@ -1603,32 +1785,50 @@ func (b *RPCBridge) EditMemory(ctx context.Context, params EditMemoryParams) (Ed
 		return EditMemoryResult{Ok: false, Error: "unknown project"}, nil
 	}
 	var oldText string
+	realNote := false
 	for i := range p.Notes {
 		if p.Notes[i].ID == params.ID {
 			oldText = p.Notes[i].Text
+			realNote = true
 			break
+		}
+	}
+	if oldText == "" {
+		// Notes synthesized from plain "- " lines in Project.Memory have
+		// stable ids but no superiud Note row; edit them by exact old text.
+		for _, n := range contextNotesFrom(p) {
+			if n.ID == params.ID {
+				oldText = n.Text
+				break
+			}
 		}
 	}
 	if oldText == "" {
 		return EditMemoryResult{Ok: false, Error: "unknown note"}, nil
 	}
 
-	extResp, extErr := b.raw(ctx, rpc.Request{
-		Op: "editMemory", Project: p.ID, ID: params.ID,
+	req := rpc.Request{
+		Op: "editMemory", Project: p.ID,
 		Old: oldText, New: params.Text, Rev: int64(params.Rev),
-	})
+	}
+	if realNote {
+		req.ID = params.ID
+	}
+	extResp, extErr := b.raw(ctx, req)
 	if extErr == nil && extResp.Error == "" {
 		b.hub.Publish(PushEvent{Type: "context", ProjectID: params.ProjectID})
 		note := &MemoryNote{
-			ID: params.ID, Text: params.Text, Source: "user", Rev: params.Rev + 1,
+			ID: params.ID, Text: params.Text, Source: "user", Rev: int(p.Rev) + 1,
 			UpdatedAt: nowISO(),
 		}
 		if extResp.State != nil {
 			if np := findProject(extResp, params.ProjectID); np != nil {
+				note.Rev = int(np.Rev)
 				for i := range np.Notes {
-					if np.Notes[i].ID == params.ID {
+					if realNote && np.Notes[i].ID == params.ID || np.Notes[i].Text == params.Text {
+						note.ID = np.Notes[i].ID
 						note.Text = np.Notes[i].Text
-						note.Rev = i + 1
+						note.Rev = int(np.Rev)
 						at := msToISO(np.Notes[i].At)
 						note.CreatedAt, note.UpdatedAt = at, at
 						break
@@ -1657,13 +1857,16 @@ func (b *RPCBridge) EditMemory(ctx context.Context, params EditMemoryParams) (Ed
 		return EditMemoryResult{Ok: false, Error: updateResp.Error}, nil
 	}
 	b.hub.Publish(PushEvent{Type: "context", ProjectID: params.ProjectID})
-	return EditMemoryResult{
-		Ok: true,
-		Note: &MemoryNote{
-			ID: params.ID, Text: params.Text, Source: "user", Rev: params.Rev + 1,
-			UpdatedAt: nowISO(),
-		},
-	}, nil
+	note := &MemoryNote{
+		ID: params.ID, Text: params.Text, Source: "user", Rev: int(p.Rev) + 1,
+		UpdatedAt: nowISO(),
+	}
+	if updateResp.State != nil {
+		if np := findProject(updateResp, params.ProjectID); np != nil {
+			note.Rev = int(np.Rev)
+		}
+	}
+	return EditMemoryResult{Ok: true, Note: note}, nil
 }
 
 func (b *RPCBridge) SetPinnedFile(ctx context.Context, params SetPinnedFileParams) (OKResult, error) {
@@ -1711,13 +1914,21 @@ func (b *RPCBridge) CreateProject(ctx context.Context, params CreateProjectParam
 	}
 	proj := Project{
 		ID: resp.ID, Name: params.Name, Path: params.Path, Machine: machine,
-		Remote: machine != "本机", LeadAgent: params.LeadAgent, LeadModel: params.LeadModel,
+		Remote: machine != "本机", LeadAgent: mapAgent(params.LeadAgent), LeadModel: params.LeadModel,
 		LeadStatus: "idle",
 	}
 	if resp.State != nil {
 		if p := findProject(resp, resp.ID); p != nil {
 			proj.ID, proj.Name, proj.Path, proj.Archived = p.ID, p.Name, p.Root, p.Archived
 		}
+	}
+	if proj.ID != "" && (params.LeadAgent != "" || params.LeadModel != "") {
+		b.leadMu.Lock()
+		if b.leadPrefs == nil {
+			b.leadPrefs = map[string]CreateProjectParams{}
+		}
+		b.leadPrefs[proj.ID] = params
+		b.leadMu.Unlock()
 	}
 	return proj, nil
 }

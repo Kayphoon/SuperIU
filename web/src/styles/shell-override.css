@@ -1440,3 +1440,27 @@ html[data-theme='dark'] .fv-overlay {
   box-shadow: none;
   transform: none;
 }
+
+/* ---- Keep merged master additions on the borderless system --------- */
+
+.siu-topbar .siu-usage-badge {
+  border: none;
+  background: var(--siu-surface-block);
+  color: var(--muted-foreground);
+}
+
+.siu-topbar .siu-usage-badge:hover {
+  border-color: transparent;
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-quick-btn {
+  border: none;
+  background: var(--siu-surface-block);
+  color: var(--secondary-foreground);
+}
+
+.siu-quick-btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--siu-surface-block-hover);
+}

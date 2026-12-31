@@ -14,6 +14,7 @@ import { SearchView } from './components/search';
 import { ThreadTabs, useOpenTabs, tabKeyOf, type OpenTab } from './components/tabs';
 import { ProjectFileTree } from './components/filetree';
 import { useInboxNotifier } from './components/notify';
+import { UsageBadge } from './components/usage';
 
 type MainView = 'chat' | 'inbox' | 'board' | 'search';
 type Theme = 'light' | 'dark';
@@ -225,6 +226,40 @@ export function App() {
     });
     return off;
   }, [bridge, loadBootstrap]);
+
+  // Keep the URL query in sync with the active view/project/thread so deep
+  // links, refresh and automation can observe navigation (e.g. clicking a
+  // progress-card worker updates ?thread=<id>).
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (activeProjectId) url.searchParams.set('project', activeProjectId);
+    else url.searchParams.delete('project');
+    if (threadId) url.searchParams.set('thread', threadId);
+    else url.searchParams.delete('thread');
+    if (view !== 'chat') url.searchParams.set('view', view);
+    else url.searchParams.delete('view');
+    const search = url.searchParams.toString();
+    const next = `${url.pathname}${search ? `?${search}` : ''}${url.hash}`;
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (next !== current) window.history.replaceState(null, '', next);
+  }, [activeProjectId, threadId, view]);
+
+  // Support browser back/forward for the query-synced state above.
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPop = () => {
+      const q = parseInitialQuery();
+      setView(q.view);
+      setActiveProjectId(q.projectId);
+      setThreadId(q.threadId || undefined);
+      setRightTab(q.rightTab);
+      setRightOpen(q.rightOpen);
+      setSidebarOpen(q.sidebarOpen);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   /* ---------------------------- actions ----------------------------- */
   const handleSelectChat = React.useCallback((projectId: string, tid?: string) => {
@@ -475,6 +510,16 @@ export function App() {
               )}
             </div>
             <div className="siu-topbar-actions">
+              {activeProjectId && (
+                <span className="siu-topbar-usage">
+                  <UsageBadge
+                    projectId={activeProjectId}
+                    threadId={threadId || undefined}
+                    bridge={bridge}
+                    compact
+                  />
+                </span>
+              )}
               <button
                 type="button"
                 className="siu-icon-btn"
@@ -586,7 +631,13 @@ export function App() {
           </div>
         )}
         {bootstrap && view === 'inbox' && (
-          <Inbox bridge={bridge} onOpenThread={handleOpenInboxThread} />
+          <Inbox
+            bridge={bridge}
+            onOpenThread={handleOpenInboxThread}
+            onAnswered={() => {
+              void loadBootstrap(true);
+            }}
+          />
         )}
         {bootstrap && view === 'board' && activeProjectId && (
           <BoardView

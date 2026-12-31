@@ -9,6 +9,33 @@ import './shell.css';
 export interface InboxProps {
   bridge?: ApiBridge;
   onOpenThread?: (projectId: string, threadId: string) => void;
+  /** Called after an item was answered so the host can refresh its state. */
+  onAnswered?: (item: InboxItem, payload: { optionIndex?: number; text?: string }) => void;
+  /** Show per-item inline quick actions (default true). */
+  quickActions?: boolean;
+}
+
+const APPROVE_OPTION = /批准|允许|同意|通过|确认|approve|allow|yes|ok/i;
+const REJECT_OPTION = /拒绝|不允许|退回|取消|驳回|deny|reject|no|cancel/i;
+
+function decisionInfo(item: InboxItem): {
+  decision: boolean;
+  approveIndex?: number;
+  rejectIndex?: number;
+} {
+  const options = item.options ?? [];
+  const approveIndex = options.findIndex((opt) => APPROVE_OPTION.test(opt));
+  const rejectIndex = options.findIndex((opt) => REJECT_OPTION.test(opt));
+  const decision =
+    item.kind === 'approval' ||
+    item.kind === 'permission' ||
+    approveIndex >= 0 ||
+    rejectIndex >= 0;
+  return {
+    decision,
+    approveIndex: approveIndex >= 0 ? approveIndex : undefined,
+    rejectIndex: rejectIndex >= 0 ? rejectIndex : undefined,
+  };
 }
 
 type KindFilter = 'all' | InboxItem['kind'];
@@ -27,7 +54,7 @@ function kindMeta(kind: InboxItem['kind']) {
   return KIND_META[kind] ?? { label: kind, tone: 'blue' };
 }
 
-export function Inbox({ bridge, onOpenThread }: InboxProps) {
+export function Inbox({ bridge, onOpenThread, onAnswered, quickActions = true }: InboxProps) {
   const [boot, setBoot] = useState<BootstrapData | null>(null);
   const [items, setItems] = useState<InboxItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -38,6 +65,10 @@ export function Inbox({ bridge, onOpenThread }: InboxProps) {
   const [answering, setAnswering] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [quickOpenId, setQuickOpenId] = useState<string | null>(null);
+  const [quickText, setQuickText] = useState('');
+  const [quickBusyId, setQuickBusyId] = useState<string | null>(null);
+  const [quickError, setQuickError] = useState<{ id: string; message: string } | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -135,27 +166,98 @@ export function Inbox({ bridge, onOpenThread }: InboxProps) {
     setSubmitError(null);
   }, [selectedItem?.id]);
 
-  const submitAnswer = async (payload: { optionIndex?: number; text?: string }) => {
-    if (!selectedItem || answering) return;
+  const submitAnswerFor = async (
+    item: InboxItem,
+    payload: { optionIndex?: number; text?: string },
+  ): Promise<boolean> => {
     const b = resolveBridge(bridge);
     if (!b) {
       setSubmitError('未连接 SuperIU 后端');
-      return;
+      setQuickError({ id: item.id, message: '未连接 SuperIU 后端' });
+      return false;
     }
     setAnswering(true);
+    setQuickBusyId(item.id);
     setSubmitError(null);
+    setQuickError(null);
     try {
-      const res = await b.answerInbox({ inboxId: selectedItem.id, ...payload });
-      if (!res.ok) throw new Error('提交失败，请稍后重试');
-      setItems((prev) => prev.filter((it) => it.id !== selectedItem.id));
+      let ok = false;
+      try {
+        const res = await b.answerInbox({ inboxId: item.id, ...payload });
+        ok = !!res?.ok;
+      } catch {
+        ok = false;
+      }
+      // Items without a live terminal ask (or older bridges) still accept a
+      // free-text reply by sending it straight to the source thread.
+      if (!ok && payload.text && item.threadId) {
+        try {
+          const res = await b.sendMessage({
+            projectId: item.projectId,
+            threadId: item.threadId,
+            text: payload.text,
+          });
+          ok = !!res?.ok;
+        } catch {
+          ok = false;
+        }
+      }
+      if (!ok) throw new Error('提交失败，请稍后重试');
+      setItems((prev) => prev.filter((it) => it.id !== item.id));
       setReply('');
+      if (quickOpenId === item.id) {
+        setQuickOpenId(null);
+        setQuickText('');
+      }
       setToast('已提交，已从待拍板列表移除');
+      onAnswered?.(item, payload);
       if (mountedRef.current) void load(true);
+      return true;
     } catch (e) {
-      setSubmitError(e instanceof Error ? e.message : '提交失败，请稍后重试');
+      const message = e instanceof Error ? e.message : '提交失败，请稍后重试';
+      setSubmitError(message);
+      setQuickError({ id: item.id, message });
+      return false;
     } finally {
-      if (mountedRef.current) setAnswering(false);
+      if (mountedRef.current) {
+        setAnswering(false);
+        setQuickBusyId(null);
+      }
     }
+  };
+
+  const submitAnswer = async (payload: { optionIndex?: number; text?: string }) => {
+    if (!selectedItem || answering) return;
+    await submitAnswerFor(selectedItem, payload);
+  };
+
+  const quickDecision = async (item: InboxItem, decision: 'approve' | 'reject') => {
+    if (quickBusyId === item.id) return;
+    const info = decisionInfo(item);
+    const options = item.options ?? [];
+    if (decision === 'approve') {
+      const idx = info.approveIndex ?? (options.length > 0 ? 0 : undefined);
+      if (idx !== undefined) {
+        await submitAnswerFor(item, { optionIndex: idx });
+      } else {
+        await submitAnswerFor(item, { text: '批准' });
+      }
+      return;
+    }
+    const idx = info.rejectIndex ?? (options.length > 1 ? 1 : undefined);
+    if (idx !== undefined) {
+      await submitAnswerFor(item, { optionIndex: idx });
+    } else {
+      await submitAnswerFor(item, { text: '拒绝' });
+    }
+  };
+
+  const handleQuickReply = async (e: FormEvent<HTMLFormElement>, item: InboxItem) => {
+    e.preventDefault();
+    const text = quickText.trim();
+    if (!text || quickBusyId === item.id) return;
+    const ok = await submitAnswerFor(item, { text });
+    if (ok) setQuickText('');
   };
 
   const handleFreeText = (e: FormEvent<HTMLFormElement>) => {
@@ -247,31 +349,114 @@ export function Inbox({ bridge, onOpenThread }: InboxProps) {
                 const meta = kindMeta(item.kind);
                 const project = projectById.get(item.projectId);
                 const active = selectedItem?.id === item.id;
+                const decision = decisionInfo(item);
+                const quickOpen = quickOpenId === item.id;
+                const quickBusy = quickBusyId === item.id;
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
                     role="listitem"
-                    className={cx('siu-inbox-card', active && 'is-active')}
-                    onClick={() => setSelectedId(item.id)}
-                    aria-current={active}
+                    className={cx('siu-inbox-item', active && 'is-active')}
                   >
-                    <div className="siu-inbox-card-top">
-                      <span className={cx('siu-kind-badge', `tone-${meta.tone}`)}>{meta.label}</span>
-                      <span className="siu-inbox-card-time">{formatRelative(item.createdAt)}</span>
-                    </div>
-                    <div className="siu-inbox-card-title">{item.title}</div>
-                    <div className="siu-inbox-card-source">
-                      {project && <span className="siu-project-color siu-project-color-sm" style={{ background: project.color || 'var(--siu-muted, #71717a)' }} />}
-                      <span>{project?.name ?? item.projectId}</span>
-                      {item.threadTitle && (
-                        <>
-                          <span className="siu-dot-sep">·</span>
-                          <span className="siu-inbox-card-thread">{item.threadTitle}</span>
-                        </>
-                      )}
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      className={cx('siu-inbox-card', active && 'is-active')}
+                      onClick={() => setSelectedId(item.id)}
+                      aria-current={active}
+                    >
+                      <div className="siu-inbox-card-top">
+                        <span className={cx('siu-kind-badge', `tone-${meta.tone}`)}>{meta.label}</span>
+                        <span className="siu-inbox-card-time">{formatRelative(item.createdAt)}</span>
+                      </div>
+                      <div className="siu-inbox-card-title">{item.title}</div>
+                      <div className="siu-inbox-card-source">
+                        {project && <span className="siu-project-color siu-project-color-sm" style={{ background: project.color || 'var(--siu-muted, #71717a)' }} />}
+                        <span>{project?.name ?? item.projectId}</span>
+                        {item.threadTitle && (
+                          <>
+                            <span className="siu-dot-sep">·</span>
+                            <span className="siu-inbox-card-thread">{item.threadTitle}</span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                    {quickActions && (
+                      <div className="siu-inbox-quick">
+                        {decision.decision && (
+                          <>
+                            <button
+                              type="button"
+                              className="siu-quick-btn is-approve"
+                              disabled={quickBusy}
+                              onClick={() => void quickDecision(item, 'approve')}
+                            >
+                              {quickBusy ? '提交中…' : '批准'}
+                            </button>
+                            <button
+                              type="button"
+                              className="siu-quick-btn is-reject"
+                              disabled={quickBusy}
+                              onClick={() => void quickDecision(item, 'reject')}
+                            >
+                              拒绝
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="siu-quick-btn"
+                          aria-expanded={quickOpen}
+                          onClick={() => {
+                            setQuickOpenId((prev) => (prev === item.id ? null : item.id));
+                            setQuickText('');
+                            setQuickError(null);
+                          }}
+                        >
+                          {quickOpen ? '收起回复' : decision.decision ? '回复…' : '快速回复'}
+                        </button>
+                      </div>
+                    )}
+                    {quickActions && quickOpen && (
+                      <form
+                        className="siu-inbox-quick-form"
+                        onSubmit={(e) => void handleQuickReply(e, item)}
+                      >
+                        <textarea
+                          value={quickText}
+                          onChange={(e) => setQuickText(e.target.value)}
+                          placeholder={`回复到 ${item.threadTitle || item.threadId || '对应线程'}…`}
+                          rows={2}
+                          aria-label={`快速回复 ${item.title}`}
+                          disabled={quickBusy}
+                          autoFocus
+                        />
+                        {quickError?.id === item.id && (
+                          <div className="siu-inline-error">{quickError.message}</div>
+                        )}
+                        <div className="siu-inbox-quick-form-actions">
+                          <button
+                            type="button"
+                            className="siu-btn siu-btn-sm"
+                            disabled={quickBusy}
+                            onClick={() => {
+                              setQuickOpenId(null);
+                              setQuickText('');
+                              setQuickError(null);
+                            }}
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="submit"
+                            className="siu-btn siu-btn-sm siu-btn-primary"
+                            disabled={!quickText.trim() || quickBusy}
+                          >
+                            {quickBusy ? '发送中…' : '发送回复'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
                 );
               })
             )}
