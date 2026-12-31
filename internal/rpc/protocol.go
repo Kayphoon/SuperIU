@@ -3,6 +3,8 @@
 package rpc
 
 import (
+	"encoding/json"
+
 	"github.com/Kayphoon/SuperIU/internal/harness"
 	"github.com/Kayphoon/SuperIU/internal/projects"
 )
@@ -60,12 +62,17 @@ type Request struct {
 	// Path names one changed file for output or one context reference.
 	Path  string `json:",omitempty"`
 	Limit int    `json:",omitempty"`
+
+	// Content is the complete replacement text for writeFile.
+	Content string `json:",omitempty"`
+	// Query is the case-insensitive keyword for searchMessages.
+	Query string `json:",omitempty"`
 }
 
 // Reads tells which operations change nothing and can be repeated freely.
 func (q Request) Reads() bool {
 	switch q.Op {
-	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "mcpInfo", "mcpRead":
+	case "snapshot", "dirs", "screen", "messages", "watch", "task", "output", "projectDiff", "readFile", "searchMessages", "mcpInfo", "mcpRead":
 		return true
 	}
 	return false
@@ -138,4 +145,63 @@ type Response struct {
 	*GitStatus `json:",omitempty"`
 	// ReadFileResult is promoted to the top level for readFile only.
 	*ReadFileResult `json:",omitempty"`
+	// WriteFileResult is promoted to the top level for writeFile only.
+	*WriteFileResult `json:",omitempty"`
+	// SearchMessagesResult is promoted to the top level for searchMessages only.
+	*SearchMessagesResult `json:",omitempty"`
+}
+
+// MarshalJSON promotes the embedded result structs to the top level while
+// avoiding field-name collisions between their camelCase JSON tags (readFile
+// and writeFile both expose filePath).
+func (r Response) MarshalJSON() ([]byte, error) {
+	type plain Response
+	base := plain(r)
+	base.GitStatus = nil
+	base.ReadFileResult = nil
+	base.WriteFileResult = nil
+	base.SearchMessagesResult = nil
+	raw, err := json.Marshal(base)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	merge := func(v any) error {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(b, &m); err != nil {
+			return err
+		}
+		for k, val := range m {
+			fields[k] = val
+		}
+		return nil
+	}
+	if r.GitStatus != nil {
+		if err := merge(r.GitStatus); err != nil {
+			return nil, err
+		}
+	}
+	if r.ReadFileResult != nil {
+		if err := merge(r.ReadFileResult); err != nil {
+			return nil, err
+		}
+	}
+	if r.WriteFileResult != nil {
+		if err := merge(r.WriteFileResult); err != nil {
+			return nil, err
+		}
+	}
+	if r.SearchMessagesResult != nil {
+		if err := merge(r.SearchMessagesResult); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(fields)
 }
