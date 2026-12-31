@@ -67,11 +67,11 @@ func ParseScreenText(agent string, screen string) []Message {
 		}
 		role := seg.role
 		msgs = append(msgs, Message{
-			ID:     hashID("screen:"+a, []byte(fmt.Sprintf("%d:%s", i, body))),
-			Role:   role,
-			Author: authorFor(a, role),
-			Agent:  a,
-			Parts:  []Part{{Type: "text", Text: body}},
+			ID:          hashID("screen:"+a, []byte(fmt.Sprintf("%d:%s", i, body))),
+			Role:        role,
+			AuthorLabel: authorFor(a, role),
+			Agent:       a,
+			Parts:       []Part{{Type: "text", Text: body}},
 		})
 	}
 	return msgs

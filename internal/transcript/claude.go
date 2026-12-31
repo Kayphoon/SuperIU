@@ -89,11 +89,11 @@ func parseClaude(data []byte) []Message {
 		}
 		if typ == "assistant" {
 			m := Message{
-				ID:        lineID,
-				Role:      "assistant",
-				Author:    agentDisplay("claude"),
-				Agent:     "claude",
-				CreatedAt: at,
+				ID:          lineID,
+				Role:        "assistant",
+				AuthorLabel: agentDisplay("claude"),
+				Agent:       "claude",
+				CreatedAt:   at,
 			}
 			m.Model = getStr(msg, "model")
 			if u := get(msg, "usage"); u != nil {

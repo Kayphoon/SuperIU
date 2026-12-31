@@ -463,9 +463,100 @@ func TestParseFileAndTolerance(t *testing.T) {
 	}
 }
 
+func TestAuthorLabelConventions(t *testing.T) {
+	if got := authorFor("claude", "user"); got != "User" {
+		t.Fatalf("user authorLabel = %q, want User", got)
+	}
+	if got := authorFor("claude", "system"); got != "System" {
+		t.Fatalf("system authorLabel = %q, want System", got)
+	}
+	for agent, want := range map[string]string{
+		"claude": "Claude Code",
+		"codex":  "Codex",
+		"pi":     "Pi",
+		"agy":    "agy",
+	} {
+		if got := authorFor(agent, "assistant"); got != want {
+			t.Fatalf("assistant authorLabel for %s = %q, want %q", agent, got, want)
+		}
+	}
+	msgs := mustMessages(t, "claude", strings.Join([]string{
+		`{"type":"user","uuid":"u1","timestamp":"` + t0 + `","message":{"role":"user","content":"hi"}}`,
+		`{"type":"assistant","uuid":"a1","timestamp":"` + t1 + `","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]}}`,
+	}, "\n"))
+	if len(msgs) != 2 || msgs[0].AuthorLabel != "User" || msgs[1].AuthorLabel != "Claude Code" {
+		t.Fatalf("parsed authorLabels wrong: %#v", msgs)
+	}
+}
+
+func TestMergeMessagesStreamingSemantics(t *testing.T) {
+	existing := []Message{{ID: "a1", Role: "assistant", Streaming: true, Parts: []Part{{Type: "text", Text: "part"}}}}
+	// An empty non-streaming delta must not freeze a streaming message.
+	merged := MergeMessages(existing, []Message{{ID: "a1", Streaming: false}})
+	if !merged[0].Streaming {
+		t.Fatalf("empty non-streaming delta cleared streaming: %#v", merged[0])
+	}
+	// A running tool (no result yet) is not a final state either.
+	merged = MergeMessages(merged, []Message{{ID: "a1", Streaming: false, Parts: []Part{{Type: "tool", Tool: &ToolInfo{ID: "t1", Name: "Bash", Status: StatusRunning}}}}})
+	if !merged[0].Streaming {
+		t.Fatalf("running-tool non-streaming delta cleared streaming: %#v", merged[0])
+	}
+	// A non-streaming update carrying final text clears streaming.
+	merged = MergeMessages(merged, []Message{{ID: "a1", Streaming: false, Parts: []Part{{Type: "text", Text: "final"}}}})
+	if merged[0].Streaming || merged[0].Parts[0].Text != "final" {
+		t.Fatalf("final non-streaming update did not clear streaming: %#v", merged[0])
+	}
+	// Once settled, an empty non-streaming delta keeps it settled.
+	merged = MergeMessages(merged, []Message{{ID: "a1", Streaming: false}})
+	if merged[0].Streaming {
+		t.Fatalf("settled message became streaming: %#v", merged[0])
+	}
+	// An incoming streaming update turns streaming back on.
+	merged = MergeMessages(merged, []Message{{ID: "a1", Streaming: true, Parts: []Part{{Type: "text", Text: "more"}}}})
+	if !merged[0].Streaming {
+		t.Fatalf("streaming update did not set streaming: %#v", merged[0])
+	}
+}
+
+func TestMergeMessagesMultiPartOrdinal(t *testing.T) {
+	existing := []Message{{ID: "a1", Role: "assistant", Parts: []Part{
+		{Type: "text", Text: "a1"},
+		{Type: "tool", Tool: &ToolInfo{ID: "t1", Name: "Bash", Status: StatusDone, Result: "ok"}},
+		{Type: "text", Text: "a2"},
+		{Type: "thinking", Text: "th1"},
+	}}}
+	// Fewer incoming texts: only the first text updates, second and thinking stay.
+	merged := MergeMessages(existing, []Message{{ID: "a1", Parts: []Part{{Type: "text", Text: "b1"}}}})
+	p := merged[0].Parts
+	if p[0].Text != "b1" || p[2].Text != "a2" || p[3].Text != "th1" {
+		t.Fatalf("single text update misaligned: %#v", p)
+	}
+	if p[1].Type != "tool" || p[1].Tool == nil || p[1].Tool.Result != "ok" {
+		t.Fatalf("tool part disturbed by text merge: %#v", p)
+	}
+	// Two incoming texts map to the 1st and 2nd text in order (skipping the tool).
+	merged = MergeMessages(existing, []Message{{ID: "a1", Parts: []Part{{Type: "text", Text: "c1"}, {Type: "text", Text: "c2"}}}})
+	p = merged[0].Parts
+	if p[0].Text != "c1" || p[2].Text != "c2" || p[3].Text != "th1" {
+		t.Fatalf("two text ordinal merge wrong: %#v", p)
+	}
+	// More incoming texts than existing: extra parts append at the end.
+	merged = MergeMessages(existing, []Message{{ID: "a1", Parts: []Part{{Type: "text", Text: "d1"}, {Type: "text", Text: "d2"}, {Type: "text", Text: "d3"}}}})
+	p = merged[0].Parts
+	if len(p) != 5 || p[0].Text != "d1" || p[2].Text != "d2" || p[4].Text != "d3" || p[3].Text != "th1" {
+		t.Fatalf("extra text append wrong: %#v", p)
+	}
+	// Thinking ordinal update leaves text parts untouched.
+	merged = MergeMessages(existing, []Message{{ID: "a1", Parts: []Part{{Type: "thinking", Text: "th2"}}}})
+	p = merged[0].Parts
+	if p[3].Text != "th2" || p[0].Text != "a1" || p[2].Text != "a2" {
+		t.Fatalf("thinking ordinal update wrong: %#v", p)
+	}
+}
+
 func TestJSONContract(t *testing.T) {
 	msg := Message{
-		ID: "m1", Role: "assistant", Author: "Claude Code", Agent: "claude", Model: "claude-sonnet-4",
+		ID: "m1", Role: "assistant", AuthorLabel: "Claude Code", Agent: "claude", Model: "claude-sonnet-4",
 		CreatedAt: t0, Streaming: true, Usage: map[string]int64{"input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 4},
 		CostUSD: 0.5, ContextPercent: 42.5,
 		Parts: []Part{
@@ -486,10 +577,23 @@ func TestJSONContract(t *testing.T) {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"id", "role", "author", "agent", "model", "createdAt", "parts", "streaming", "usage", "costUsd", "contextPercent"} {
+	for _, key := range []string{"id", "role", "authorLabel", "agent", "model", "createdAt", "parts", "streaming", "usage", "costUsd", "contextPercent"} {
 		if _, ok := raw[key]; !ok {
 			t.Fatalf("message JSON missing %q: %s", key, b)
 		}
+	}
+	if _, legacy := raw["author"]; legacy {
+		t.Fatalf("message JSON must not use legacy \"author\" key: %s", b)
+	}
+	if raw["authorLabel"] != "Claude Code" {
+		t.Fatalf("authorLabel JSON = %v, want Claude Code", raw["authorLabel"])
+	}
+	emptyLabel, err := json.Marshal(Message{ID: "x", Role: "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(emptyLabel), "authorLabel") {
+		t.Fatalf("empty authorLabel should be omitted: %s", emptyLabel)
 	}
 	usage := raw["usage"].(map[string]any)
 	for _, key := range []string{"input", "output", "cacheRead", "cacheWrite"} {

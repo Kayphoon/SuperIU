@@ -42,11 +42,11 @@ func ProgressCardPart(info BatchInfo) transcript.Part {
 func ProgressCardMessage(info BatchInfo, createdAt string) transcript.Message {
 	id := "progress:" + info.BatchID
 	return transcript.Message{
-		ID:        id,
-		Role:      "assistant",
-		Author:    "SuperIU",
-		Agent:     "superiu",
-		CreatedAt: createdAt,
-		Parts:     []transcript.Part{ProgressCardPart(info)},
+		ID:          id,
+		Role:        "assistant",
+		AuthorLabel: "SuperIU",
+		Agent:       "superiu",
+		CreatedAt:   createdAt,
+		Parts:       []transcript.Part{ProgressCardPart(info)},
 	}
 }
