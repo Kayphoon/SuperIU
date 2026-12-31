@@ -1464,3 +1464,1135 @@ html[data-theme='dark'] .fv-overlay {
   border-color: transparent;
   background: var(--siu-surface-block-hover);
 }
+
+/* ================================================================== */
+/* Cuvii Typography & Controls Polish                                  */
+/* ================================================================== */
+
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, "PingFang SC",
+    "Noto Sans SC", monospace;
+  --siu-tab-font: var(--font-sans);
+  --siu-tab-mono: var(--font-mono);
+  --siu-focus-outline: #6366f1;
+}
+
+[data-theme="dark"] {
+  --siu-focus-outline: #818cf8;
+}
+
+html[lang="zh-CN"] .siu-app,
+html[lang="zh-CN"] .siu-app *,
+.fv-overlay,
+.fv-overlay *,
+.term-drawer,
+.term-drawer * {
+  text-autospace: normal;
+}
+
+.siu-app {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.siu-app code,
+.siu-app pre,
+.siu-app kbd,
+.fv-modal code,
+.term-drawer code {
+  font-family: var(--font-mono);
+}
+
+/* ---------- Markdown prose: 15px / 1.65, CJK-friendly ---------- */
+
+.siu-md,
+.siu-part-text .siu-md,
+.siu-user-text .siu-md {
+  font-size: 15px;
+  line-height: 1.65;
+  letter-spacing: 0;
+  max-width: 42em;
+  text-wrap: pretty;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-break: strict;
+}
+
+.siu-md-p {
+  margin: 0 0 12px;
+}
+
+.siu-md-heading,
+.siu-app h1,
+.siu-app h2,
+.siu-app h3,
+.siu-app h4 {
+  text-wrap: balance;
+  border-top: 0 !important;
+  padding-top: 0;
+  letter-spacing: 0;
+}
+
+.siu-md-heading {
+  margin: 24px 0 6px;
+  line-height: 1.4;
+}
+
+.siu-md-h1 {
+  font-size: 20px;
+  margin: 28px 0 8px;
+  font-weight: 600;
+}
+
+.siu-md-h2 {
+  font-size: 18px;
+  margin: 26px 0 8px;
+  font-weight: 600;
+}
+
+.siu-md-h3 {
+  font-size: 16px;
+  margin: 24px 0 6px;
+  font-weight: 600;
+}
+
+.siu-md-h4 {
+  font-size: 14px;
+  margin: 20px 0 6px;
+  font-weight: 600;
+}
+
+.siu-md-inline-code,
+.siu-md code:not(pre code) {
+  font-size: 0.875em;
+  line-height: 1.45;
+  background: var(--siu-surface-code, var(--inline-code-bg, #f1f1f3));
+  border: 0 !important;
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+.siu-md-table-wrap {
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent;
+}
+
+.siu-md-table {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-md-table th,
+.siu-md-table td {
+  font-size: 13px;
+  line-height: 1.45;
+  border-left: 0 !important;
+  border-right: 0 !important;
+  border-top: 0 !important;
+  padding: 7px 10px;
+}
+
+.siu-md-table th {
+  background: var(--siu-surface-table-head, transparent);
+  border-bottom: 1px solid var(--siu-surface-hairline, var(--border)) !important;
+  padding-left: 0;
+  padding-right: 0;
+  white-space: nowrap;
+}
+
+.siu-md-table td {
+  border-bottom: 0 !important;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.siu-md-table th:last-child,
+.siu-md-table td:last-child {
+  text-align: right;
+}
+
+.siu-md-pre {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.siu-md-codeblock-lang,
+.siu-md-codeblock-copy {
+  font-size: 12px;
+}
+
+/* ---------- Dense UI scale: secondary copy, tool cards, tables ---------- */
+
+.siu-tool,
+.siu-tool-head {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-tool-name,
+.siu-tool-summary,
+.siu-tool-duration,
+.siu-tool-status,
+.siu-tool-expand,
+.siu-tool-approval-note,
+.siu-tool-running-note,
+.siu-tool-empty {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-tool-pre {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.siu-tool-section-label {
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+}
+
+.siu-chat-model-pill,
+.siu-msg-model,
+.siu-msg-streaming-tag,
+.siu-msg-meta,
+.siu-system-note,
+.siu-user-time,
+.siu-day-divider,
+.siu-chat-error-retry,
+.siu-report-kicker-label,
+.siu-report-status,
+.siu-progress-count,
+.siu-progress-popover-title,
+.siu-progress-popover-more,
+.siu-progress-item-open,
+.siu-progress-item-status,
+.siu-progress-item-steps-text,
+.siu-progress-item-line,
+.siu-empty-card-detail,
+.siu-working-strip-label,
+.siu-worker-chip,
+.siu-worker-chip-steps,
+.siu-worker-chip-note,
+.siu-composer-agent,
+.siu-composer-hint,
+.siu-model-btn,
+.siu-model-group-title,
+.siu-context-ring,
+.siu-scroll-bottom {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.siu-composer-hint kbd {
+  font-size: 11px;
+}
+
+.siu-progress-avatar--more {
+  font-size: 11px;
+}
+
+.siu-msg-author {
+  font-size: 13px;
+}
+
+/* Hierarchy: top titles (16–20px / 600) > chat body (15px) > panel &
+   card titles (14px / 550–600) > secondary copy (13px / 1.45) > meta (12px). */
+.siu-chat-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.siu-topbar-title {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.siu-empty-title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
+.siu-empty-subtitle {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.siu-empty-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.siu-empty-card-detail {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.siu-board-head h2,
+.siu-inbox-title-wrap h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.siu-inbox-detail-title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.siu-board-modal-head h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.siu-board-col-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-project-toggle {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-side-row {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-task-row-title,
+.siu-board-card-title,
+.siu-rp-mini-card-title,
+.siu-thread-card-title {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.siu-rp-detail-head h3,
+.siu-ctx-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.siu-board-card-desc,
+.siu-board-modal-desc,
+.siu-rp-detail-desc,
+.siu-inbox-detail-text {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-instructions-box {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-rp .siu-memory-text {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* Panel titles and settings labels */
+.siu-ctx-title,
+.siu-rp-detail-head h3,
+.siu-setting-title {
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.siu-rp-tab {
+  font-size: 13px;
+}
+
+.siu-rp-detail-section h4,
+.siu-board-modal-section h4 {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* ---------- Chinese labels must never drop below 12px ---------- */
+
+.siu-side-empty,
+.siu-side-error,
+.siu-inline-error,
+.siu-form-error,
+.siu-gtd-pill,
+.siu-section-label,
+.siu-machine-tag,
+.siu-row-caption,
+.siu-task-group-head,
+.siu-task-chip,
+.siu-worker-progress,
+.siu-count-badge,
+.siu-new-project-head,
+.siu-new-project input,
+.siu-new-project select,
+.siu-inbox-count-badge,
+.siu-inbox-sub,
+.siu-filter-chip,
+.siu-filter-count,
+.siu-quick-btn,
+.siu-kind-badge,
+.siu-inbox-card-time,
+.siu-inbox-card-source,
+.siu-inbox-detail-time,
+.siu-inbox-source-box,
+.siu-inbox-source-label,
+.siu-link-btn,
+.siu-inbox-section-label,
+.siu-option-index,
+.siu-rp-group-head,
+.siu-task-row-progress,
+.siu-rp-mini-col-head,
+.siu-rp-mini-empty,
+.siu-back-btn,
+.siu-rp-detail-meta,
+.siu-board-modal-meta,
+.siu-rp-detail-count,
+.siu-ctx-hint,
+.siu-ctx-count,
+.siu-file-path,
+.siu-file-source,
+.siu-file-preview,
+.siu-ctx-empty,
+.siu-add-file input,
+.siu-ctx-subhead,
+.siu-file-row-name,
+.siu-file-row-path,
+.siu-ctx-footnote,
+.siu-source-badge,
+.siu-rev-badge,
+.siu-memory-time,
+.siu-branch-badge,
+.siu-ahead-behind,
+.siu-diff-path,
+.siu-board-total,
+.siu-board-col-count,
+.siu-board-card-progress,
+.siu-board-empty-col,
+.siu-board-modal-empty,
+.siu-status-badge,
+.siu-thread-card-sub,
+.siu-detail-diff-path,
+.siu-diff-stat,
+.siu-rp-link-btn,
+.siu-tabs-empty,
+.siu-tab-agent-fallback,
+.siu-tab-title,
+.siu-tabs-menu-item,
+.fv-meta,
+.fv-readonly-badge,
+.fv-edit-badge,
+.term-subtitle,
+.term-agent,
+.term-error,
+.term-btn,
+.term-font-btn,
+.term-notice,
+.term-pill,
+.term-empty,
+.term-sendbar input,
+.term-sendbar input::placeholder {
+  font-size: 12px;
+}
+
+.siu-task-chip {
+  line-height: 1.45;
+}
+
+.siu-status-badge,
+.siu-kind-badge,
+.siu-inbox-count-badge,
+.siu-count-badge,
+.siu-rp-detail-count,
+.siu-ctx-count {
+  height: 18px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.siu-rp-mini-col-head {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.siu-rp-mini-card-title,
+.siu-board-card-title {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.siu-board-card-desc,
+.siu-board-modal-desc,
+.siu-rp-detail-desc,
+.siu-inbox-detail-text {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-option-btn,
+.siu-inbox-card-title {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-instructions-box {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-rp .siu-memory-text {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-rp .siu-memory-meta {
+  font-size: 12px;
+}
+
+.siu-rp-state,
+.siu-board-state,
+.siu-inbox-detail-empty,
+.siu-inbox-list-empty {
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* File status letters are uppercase Latin micro badges; keep them legible. */
+.siu-file-status {
+  font-size: 11px;
+}
+
+.siu-agent-fallback {
+  font-size: 11px;
+}
+
+/* ---------- Long paths / branches / titles: ellipsis, never break-all ---------- */
+
+.siu-tool-summary,
+.siu-diff-path,
+.siu-file-path,
+.siu-detail-diff-path,
+.siu-inbox-card-thread,
+.siu-branch-badge,
+.siu-file-row-path,
+.siu-file-row-name,
+.siu-tab-title,
+.siu-project-name,
+.siu-side-row-title,
+.siu-task-row-title,
+.siu-board-card-title,
+.siu-rp-detail-head h3,
+.siu-thread-card-title,
+.siu-inbox-card-title,
+.siu-md-table th,
+.siu-md-table td,
+.siu-board-card-progress,
+.siu-task-row-progress,
+.siu-worker-progress,
+.siu-topbar-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.siu-board-card-title,
+.siu-inbox-card-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ---------- Proximity instead of dividers ---------- */
+
+.siu-sidebar .siu-section-label {
+  margin-top: 22px;
+  padding-top: 0;
+  border-top: 0 !important;
+}
+
+.siu-sidebar-footer {
+  border-top: 0 !important;
+}
+
+.siu-thread-tree {
+  border-left: 0 !important;
+  padding-left: 0;
+  margin-left: 8px;
+}
+
+.siu-ctx-section,
+.siu-ctx-section:last-child {
+  border-bottom: 0 !important;
+  padding: 4px 0 20px;
+}
+
+.siu-ctx-section + .siu-ctx-section {
+  margin-top: 4px;
+}
+
+.siu-rp-detail-section,
+.siu-board-modal-section,
+.siu-inbox-reply {
+  border-top: 0 !important;
+  padding-top: 0;
+  margin-top: 20px;
+}
+
+.siu-rp-detail-section h4,
+.siu-board-modal-section h4 {
+  margin-top: 0;
+}
+
+/* ---------- Controls: hit areas, focus, stable borders ---------- */
+
+.siu-icon-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+.siu-icon-btn-sm {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.siu-topbar-actions {
+  gap: 4px;
+}
+
+.siu-app button,
+.siu-app a,
+.siu-app [role="tab"],
+.siu-app [role="button"],
+.siu-app input,
+.siu-app textarea,
+.siu-app select,
+.fv-overlay button,
+.fv-overlay input,
+.fv-overlay textarea,
+.term-drawer button,
+.term-drawer input {
+  transition-property: background-color, color, border-color, box-shadow, opacity, transform;
+  transition-duration: 120ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.siu-app :focus-visible,
+.fv-overlay :focus-visible,
+.term-drawer :focus-visible,
+.siu-modal :focus-visible {
+  outline: 2px solid var(--siu-focus-outline, #6366f1) !important;
+  outline-offset: 2px !important;
+}
+
+.siu-app button:focus:not(:focus-visible),
+.siu-app a:focus:not(:focus-visible),
+.siu-app [role="tab"]:focus:not(:focus-visible),
+.siu-app [role="button"]:focus:not(:focus-visible),
+.fv-overlay button:focus:not(:focus-visible),
+.term-drawer button:focus:not(:focus-visible) {
+  outline: none !important;
+}
+
+.siu-app button:active:not(:disabled),
+.fv-overlay button:active:not(:disabled),
+.term-drawer button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.siu-composer-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Composer focus must never change border width or shift text. */
+.siu-composer {
+  border: 0 !important;
+  background: var(--siu-surface-composer, var(--card));
+  transition: outline-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.siu-composer.is-focused,
+.siu-composer-wrap.is-focused .siu-composer {
+  outline: 2px solid rgba(99, 102, 241, 0.35);
+  outline-offset: 1px;
+  border: 0 !important;
+  background: color-mix(in srgb, var(--siu-surface-composer, var(--card)) 90%, var(--accent));
+  box-shadow: none;
+}
+
+.siu-composer-input {
+  font-size: 15px;
+  line-height: 1.55;
+  letter-spacing: 0;
+}
+
+.siu-composer-input:focus-visible {
+  outline: none !important;
+}
+
+/* Narrow screens: never overflow horizontally; keep short labels unbroken. */
+.siu-app button,
+.siu-app .siu-btn,
+.siu-app .siu-topbar-btn,
+.siu-app .siu-rp-tab,
+.siu-app .siu-nav-item,
+.siu-app .siu-tabs-new,
+.siu-app .siu-thread-tab,
+.siu-app .siu-board-col-head,
+.siu-app .siu-board-modal-meta,
+.siu-app .siu-rp-detail-meta {
+  white-space: nowrap;
+}
+
+.siu-app .siu-btn {
+  font-size: 13px;
+}
+
+.siu-app .siu-btn-sm {
+  font-size: 12px;
+}
+
+.siu-app .siu-nav-item,
+.siu-app .siu-topbar-btn,
+.siu-app .siu-header-btn {
+  font-size: 13px;
+}
+
+.siu-app .siu-sidebar,
+.siu-app .siu-app-main,
+.siu-app .siu-app-right,
+.siu-app .siu-chat-root,
+.siu-app .siu-board,
+.siu-app .siu-inbox {
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .siu-app .siu-sidebar {
+    width: 200px;
+    flex-basis: 200px;
+  }
+
+  .siu-app .siu-app-right {
+    display: none;
+  }
+
+  .siu-app .siu-topbar-btn span {
+    display: none;
+  }
+
+  .siu-md,
+  .siu-part-text .siu-md,
+  .siu-user-text .siu-md {
+    font-size: 15px;
+  }
+
+  .siu-chat-column {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
+
+@media (max-width: 640px) {
+  .siu-app--int2 .siu-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 300;
+    width: 260px;
+    height: 100%;
+    box-shadow: var(--shadow-pop);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siu-app *,
+  .fv-overlay *,
+  .term-drawer * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Settings / command palette / search / secondary panels ---------- */
+
+.siu-settings-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.siu-settings-subtitle {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-settings-sidebar .siu-sidebar-subtitle,
+.siu-settings-nav .siu-nav-en,
+.siu-settings-footer,
+.siu-group-hint,
+.siu-group-head p,
+.siu-preview-hint {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.siu-settings-nav .siu-nav-item {
+  font-size: 13px;
+}
+
+.siu-group-head h3 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.siu-setting-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-setting-desc {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-settings-modal button,
+.siu-settings-modal .siu-button,
+.siu-settings-modal .siu-settings-nav .siu-nav-item {
+  font-size: 13px;
+}
+
+.siu-settings-modal .siu-button-sm,
+.siu-settings-modal .siu-settings-footer {
+  font-size: 12px;
+}
+
+.siu-settings-modal .siu-confirm-box {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.siu-cmd-item-title {
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.siu-cmd-item-subtitle,
+.siu-cmd-group-label,
+.siu-cmd-machine,
+.siu-cmd-badge,
+.siu-cmd-footer-hint,
+.siu-cmd-footer-brand,
+.siu-cmd-search-status,
+.siu-cmd-composer-error,
+.siu-cmd-composer-hint,
+.siu-cmd-empty,
+.siu-shortcut-desc,
+.siu-shortcut-key {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.siu-cmd-group-label {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.siu-cmd-input,
+.siu-cmd-composer-input {
+  font-size: 14px;
+}
+
+.siu-searchview-select-label,
+.siu-searchview-segment,
+.siu-searchview-section-hint,
+.siu-searchview-status,
+.siu-searchview-recent-project,
+.siu-searchview-recent-meta,
+.siu-searchview-source-badge,
+.siu-searchview-idle-empty,
+.siu-searchview-empty-hint,
+.siu-searchview-meta,
+.siu-searchview-input {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.siu-searchview-input {
+  font-size: 14px;
+}
+
+.siu-searchview-section-title,
+.siu-searchview-recent-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-searchview-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.siu-searchview-result-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-searchview-result-snippet,
+.siu-searchview-result-path,
+.siu-searchview-result-meta {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* File tree */
+.siu-filetree-subtitle,
+.siu-filetree-notice,
+.siu-filetree-meta,
+.siu-filetree-added-badge,
+.siu-filetree-quick-add,
+.siu-filetree-preview-title,
+.siu-filetree-preview-path,
+.siu-filetree-preview-meta,
+.siu-filetree-result,
+.siu-filetree-btn.is-small,
+.siu-ft-preview-eyebrow,
+.siu-ft-preview-chip,
+.siu-ft-preview-hint,
+.siu-ft-preview-hint code {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.siu-filetree-preview-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-filetree-btn,
+.siu-filetree-row,
+.siu-filetree-name {
+  font-size: 13px;
+}
+
+/* Merge train */
+.siu-mt-kicker,
+.siu-mt-pill,
+.siu-mt-btn-sm,
+.siu-mt-stat-label,
+.siu-mt-fallback-note,
+.siu-mt-run-id,
+.siu-mt-elapsed,
+.siu-mt-branch-tag,
+.siu-mt-step-dot,
+.siu-mt-step-label,
+.siu-mt-step-hint,
+.siu-mt-running-detail,
+.siu-mt-empty-sub,
+.siu-mt-select-all,
+.siu-mt-sha,
+.siu-mt-tag,
+.siu-mt-source-tag,
+.siu-mt-ahead,
+.siu-mt-subject,
+.siu-mt-author,
+.siu-mt-link-btn,
+.siu-mt-history-count,
+.siu-mt-history-hint,
+.siu-mt-history-row,
+.siu-mt-history-sha,
+.siu-mt-history-branch,
+.siu-mt-history-subject,
+.siu-mt-history-time,
+.siu-mt-copied {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.siu-mt-title,
+.siu-mt-section-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-mt-btn,
+.siu-mt-body,
+.siu-mt-empty,
+.siu-mt-commit-subject {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* Outputs / full-screen diff review */
+.outputs-count-badge,
+.outputs-file-stats,
+.outputs-threads-label,
+.outputs-thread-chip,
+.outputs-thread-agent,
+.outputs-status,
+.diff-ln {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.outputs-title {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.outputs-subtitle,
+.outputs-file-path,
+.outputs-section-title,
+.outputs-thread-title {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.outputs-file-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* File viewer metadata */
+.fv-meta,
+.fv-readonly-badge,
+.fv-edit-badge,
+.fv-file-icon,
+.fv-btn,
+.fv-banner,
+.fv-state-sub,
+.fv-confirm-sub,
+.fv-preview-files button {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.fv-btn {
+  font-size: 13px;
+}
+
+.fv-confirm-title,
+.fv-state-title,
+.fv-crumb-last {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fv-code,
+.fv-line,
+.fv-textarea {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Terminal */
+.term-subtitle,
+.term-agent,
+.term-error,
+.term-btn,
+.term-font-btn,
+.term-jump-fab,
+.term-notice,
+.term-pill,
+.term-empty,
+.term-input {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.term-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.term-input {
+  font-size: 13px;
+}
+
+/* Icon-only/uppercase micro labels may stay 11px */
+.siu-kbd,
+.siu-tool-section-label,
+.siu-preview-eyebrow,
+.siu-cmd-group-label .siu-cmd-group-en {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+/* Usage badge / popover */
+.siu-usage.is-compact .siu-usage-badge,
+.siu-usage-pop-sub,
+.siu-usage-pop-hint,
+.siu-usage-pop-label,
+.siu-usage-breakdown,
+.siu-usage-session-row,
+.siu-usage-pop-foot {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.siu-usage-pop-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.siu-usage-pop-row,
+.siu-usage-total-line,
+.siu-usage-cost-row {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* Shortcuts modal */
+.siu-shortcuts-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.siu-shortcuts-subtitle,
+.siu-shortcuts-note,
+.siu-shortcuts-footer,
+.siu-shortcuts-brand {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.siu-shortcuts-group-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.siu-shortcuts-label {
+  font-size: 13px;
+  line-height: 1.45;
+}
+

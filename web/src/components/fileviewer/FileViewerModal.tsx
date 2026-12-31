@@ -325,6 +325,7 @@ export function FileViewerModal({
         : content.split('\n').length;
   const gutterDigits = Math.max(2, String(Math.max(lineCount, 1)).length);
   const breadcrumbParts = (filePath || '').split(/[\\/]+/).filter(Boolean);
+  const fileName = breadcrumbParts[breadcrumbParts.length - 1] || filePath || '文件';
 
   const handleCopyAll = async () => {
     try {
@@ -645,14 +646,14 @@ export function FileViewerModal({
               className="fv-confirm"
               role="alertdialog"
               aria-modal="true"
-              aria-label="放弃未保存修改？"
+              aria-label="放弃未保存的修改？"
             >
               <div className="fv-confirm-icon" aria-hidden="true">
                 !
               </div>
-              <div className="fv-confirm-title">放弃未保存修改？</div>
+              <div className="fv-confirm-title">放弃未保存的修改？</div>
               <div className="fv-confirm-sub">
-                当前编辑内容尚未保存，继续操作将丢失这些更改。
+                对「{fileName}」的修改尚未保存。
               </div>
               <div className="fv-confirm-actions">
                 <button
@@ -671,7 +672,7 @@ export function FileViewerModal({
                       : handleDiscardAndView
                   }
                 >
-                  {confirmAction === 'close' ? '放弃并关闭' : '放弃并切换'}
+                  放弃修改
                 </button>
               </div>
             </div>

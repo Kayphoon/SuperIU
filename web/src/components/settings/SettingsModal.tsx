@@ -1063,22 +1063,22 @@ function ConnectionSection({
           </div>
         </div>
         {confirmReset ? (
-          <div className="siu-confirm-box" role="alertdialog" aria-label="确认恢复默认设置">
-            <span>将重置所有本地偏好为默认值，确定继续？</span>
+          <div className="siu-confirm-box" role="alertdialog" aria-label="恢复默认设置？">
+            <span>将重置主题、字号、通知与连接地址等本地设置。</span>
             <div className="siu-confirm-actions">
               <button
                 type="button"
                 className="siu-button siu-button-ghost"
                 onClick={() => setConfirmReset(false)}
               >
-                取消
+                保留设置
               </button>
               <button
                 type="button"
                 className="siu-button siu-button-danger"
                 onClick={handleConfirmReset}
               >
-                确认恢复
+                恢复默认设置
               </button>
             </div>
           </div>

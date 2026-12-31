@@ -186,6 +186,7 @@ export function UsageBadge({ projectId, threadId, bridge, compact = false }: Usa
         type="button"
         className="siu-usage-badge"
         onClick={toggleOpen}
+        aria-label="查看 Token 用量统计"
         aria-expanded={open}
         aria-haspopup="dialog"
         title={`上下文 ${formatInt(lastContext)} / ${formatInt(contextWindow)} tokens (${pct.toFixed(1)}%) · 累计 ${formatInt(totalTokens)} tokens · ${formatCost(costUSD)}`}

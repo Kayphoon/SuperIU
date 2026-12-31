@@ -33,6 +33,11 @@ export function useGlobalShortcuts(handlers: GlobalShortcutHandlers): void {
 
       const key = event.key.toLowerCase();
       const modifier = event.metaKey || event.ctrlKey;
+      const editable = isEditableTarget(event.target);
+
+      // Never hijack native editing shortcuts (Ctrl/Cmd+B/J/K …) while the
+      // cursor is inside an input, textarea or contenteditable element.
+      if (modifier && editable) return;
 
       if (modifier && !event.altKey && key === 'k') {
         event.preventDefault();
@@ -52,7 +57,7 @@ export function useGlobalShortcuts(handlers: GlobalShortcutHandlers): void {
         return;
       }
 
-      if (!modifier && !event.altKey && event.key === '?' && !isEditableTarget(event.target)) {
+      if (!modifier && !event.altKey && event.key === '?' && !editable) {
         event.preventDefault();
         handlersRef.current.onShowShortcuts?.();
         return;

@@ -444,7 +444,7 @@ export function Inbox({ bridge, onOpenThread, onAnswered, quickActions = true }:
                               setQuickError(null);
                             }}
                           >
-                            取消
+                            收起回复
                           </button>
                           <button
                             type="submit"
