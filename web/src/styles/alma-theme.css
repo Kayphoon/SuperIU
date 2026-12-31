@@ -1,0 +1,180 @@
+/*
+ * SuperIU WebUI — Alma Magpie theme tokens (light + dark).
+ *
+ * Values extracted read-only from Alma desktop-native/internal/theme/theme.go
+ * (Light(), Dark(), SoftDark()) @ cd22de635f0d5c76a67aa2a125507f493523e593:
+ *   light: bg #f4f4f6, card #ffffff, line #e3e3e8, fg #1c1c21, muted #85858d
+ *   dark : bg #1a1a1e, card #232327, line #333339, fg #ededf1, muted #8b8b94
+ *
+ * This file provides both naming systems:
+ *   1. chat tokens (--background, --foreground, --card, --border, ...)
+ *   2. shell / command / settings tokens (--siu-*)
+ *
+ * Alma's Magpie palette has no success/warning token; --success / --warning
+ * align with the WebUI semantic tokens (green/amber) and keep status dots and
+ * form feedback readable. Destructive is Alma's exact --red.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* ---------- chat component tokens ---------- */
+  --background: #f4f4f6;        /* Alma --bg */
+  --foreground: #1c1c21;        /* Alma --fg */
+  --muted: #f1f1f4;             /* Alma Muted / --pill */
+  --muted-foreground: #85858d;  /* Alma MutedForeground / --muted */
+  --card: #ffffff;              /* Alma --card */
+  --card-foreground: #1c1c21;
+  --popover: #ffffff;           /* Alma --pop-bg */
+  --popover-foreground: #1c1c21;
+  --secondary: #f1f1f4;         /* Alma Secondary / --pill */
+  --secondary-foreground: #4b4b53;
+  --border: #e3e3e8;            /* Alma --line */
+  --input: #e3e3e8;
+  --ring: #45474e;              /* Alma Primary */
+  --accent: #e9e9ee;            /* Alma Accent / --pill-hover */
+  --accent-foreground: #1c1c21;
+  --primary: #45474e;           /* Alma Primary / --accent */
+  --primary-foreground: #ffffff;
+  --destructive: #d64545;       /* Alma Destructive / --red */
+  --destructive-foreground: #ffffff;
+  --success: #16a34a;           /* WebUI semantic success */
+  --success-foreground: #ffffff;
+  --warning: #d97706;           /* WebUI semantic warning */
+  --warning-foreground: #ffffff;
+  --info: #1d7390;              /* Alma/SuperIU colorReady */
+
+  /* Chat surfaces */
+  --bubble-user: #ffffff;       /* Alma ChatUserBg (Light) */
+  --bubble-user-foreground: #1c1c21;
+  --code-bg: #f9f9fb;           /* Alma CodeBlockBg / --card-2 */
+  --code-border: #ececf0;       /* Alma CodeBlockEdge / --line-2 */
+  --selection: #ececef;         /* Alma Sel / --sel */
+  --scrollbar-thumb: #b9b9c2;   /* Alma Scrollbar / --faint */
+
+  /* Radii & typography */
+  --radius: 10px;               /* Alma Palette.Radius */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-full: 999px;
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Inter", "Helvetica Neue", "Noto Sans SC", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Menlo",
+    "Consolas", "Liberation Mono", "Courier New", monospace;
+
+  /* ---------- shell / command / settings tokens ---------- */
+  --siu-bg: #f4f4f6;            /* Alma Background / --bg */
+  --siu-bg-subtle: #f9f9fb;     /* Alma CodeBlockBg / --card-2 */
+  --siu-bg-sidebar: #f4f4f6;    /* Alma Sidebar */
+  --siu-card: #ffffff;          /* Alma Card */
+  --siu-card-2: #f9f9fb;        /* Alma CodeBlockBg / --card-2 */
+  --siu-text: #1c1c21;          /* Alma Foreground */
+  --siu-text-secondary: #4b4b53;/* Alma SecondaryFg / RowFg / SidebarForeground */
+  --siu-muted: #85858d;         /* Alma MutedForeground / --muted */
+  --siu-faint: #b9b9c2;         /* Alma Scrollbar / --faint */
+  --siu-border: #e3e3e8;        /* Alma Border / --line */
+  --siu-border-strong: #b9b9c2; /* Alma --faint, stronger hairline */
+  --siu-line-2: #ececf0;        /* Alma CodeBlockEdge / --line-2 */
+  --siu-primary: #45474e;       /* Alma Primary / --accent */
+  --siu-primary-fg: #ffffff;    /* Alma PrimaryForeground */
+  --siu-hover: #f1f1f4;         /* Alma Muted / --pill */
+  --siu-accent-bg: #e9e9ee;     /* Alma Accent / --pill-hover */
+  --siu-accent-fg: #1c1c21;
+  --siu-success: #16a34a;
+  --siu-warning: #d97706;
+  --siu-danger: #d64545;        /* Alma Destructive */
+  --siu-ring: #45474e;          /* Alma Ring */
+  --siu-selection: #ececef;     /* Alma Sel */
+  --siu-scrollbar: #b9b9c2;     /* Alma Scrollbar */
+  --siu-radius: 10px;
+  --siu-radius-sm: 6px;
+  --siu-radius-md: 8px;
+  --siu-radius-lg: 10px;
+  --siu-radius-xl: 12px;
+  --siu-radius-full: 999px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* ---------- chat component tokens ---------- */
+  --background: #1a1a1e;        /* Alma --bg */
+  --foreground: #ededf1;        /* Alma --fg */
+  --muted: #2d2d33;             /* Alma Muted / --pill */
+  --muted-foreground: #8b8b94;  /* Alma MutedForeground / --muted */
+  --card: #232327;              /* Alma --card */
+  --card-foreground: #ededf1;
+  --popover: #26262b;           /* Alma --pop-bg */
+  --popover-foreground: #ededf1;
+  --secondary: #2d2d33;         /* Alma Secondary / --pill */
+  --secondary-foreground: #b9b9c1;
+  --border: #333339;            /* Alma --line */
+  --input: #333339;
+  --ring: #c6c8ce;              /* Alma Primary */
+  --accent: #36363d;            /* Alma Accent / --pill-hover */
+  --accent-foreground: #ededf1;
+  --primary: #c6c8ce;           /* Alma Primary / --accent */
+  --primary-foreground: #17181b;
+  --destructive: #f28b82;       /* Alma Destructive / --red */
+  --destructive-foreground: #17181b;
+  --success: #4ade80;           /* WebUI semantic success */
+  --success-foreground: #0c1a10;
+  --warning: #fbbf24;           /* WebUI semantic warning */
+  --warning-foreground: #1f1503;
+  --info: #8fcfe9;              /* Alma/SuperIU colorReady */
+
+  /* Chat surfaces */
+  --bubble-user: #232327;       /* Alma ChatUserBg (Dark) */
+  --bubble-user-foreground: #ededf1;
+  --code-bg: #1f1f23;           /* Alma CodeBlockBg / --card-2 */
+  --code-border: #2c2c32;       /* Alma CodeBlockEdge / --line-2 */
+  --selection: #2f3035;         /* Alma Sel / --sel */
+  --scrollbar-thumb: #56565f;   /* Alma Scrollbar */
+
+  /* Radii & typography */
+  --radius: 10px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-full: 999px;
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Inter", "Helvetica Neue", "Noto Sans SC", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Menlo",
+    "Consolas", "Liberation Mono", "Courier New", monospace;
+
+  /* ---------- shell / command / settings tokens ---------- */
+  --siu-bg: #1a1a1e;            /* Alma Background / --bg */
+  --siu-bg-subtle: #1f1f23;     /* Alma CodeBlockBg / --card-2 */
+  --siu-bg-sidebar: #1a1a1e;    /* Alma Sidebar */
+  --siu-card: #232327;          /* Alma Card */
+  --siu-card-2: #1f1f23;        /* Alma CodeBlockBg / --card-2 */
+  --siu-text: #ededf1;          /* Alma Foreground */
+  --siu-text-secondary: #b9b9c1;/* Alma SecondaryFg / RowFg / SidebarForeground */
+  --siu-muted: #8b8b94;         /* Alma MutedForeground / --muted */
+  --siu-faint: #56565f;         /* Alma Scrollbar */
+  --siu-border: #333339;        /* Alma Border / --line */
+  --siu-border-strong: #56565f; /* Alma Scrollbar, stronger hairline */
+  --siu-line-2: #2c2c32;        /* Alma CodeBlockEdge / --line-2 */
+  --siu-primary: #c6c8ce;       /* Alma Primary / --accent */
+  --siu-primary-fg: #17181b;    /* Alma PrimaryForeground */
+  --siu-hover: #2d2d33;         /* Alma Muted / --pill */
+  --siu-accent-bg: #36363d;     /* Alma Accent / --pill-hover */
+  --siu-accent-fg: #ededf1;
+  --siu-success: #4ade80;
+  --siu-warning: #fbbf24;
+  --siu-danger: #f28b82;        /* Alma Destructive */
+  --siu-ring: #c6c8ce;          /* Alma Ring */
+  --siu-selection: #2f3035;     /* Alma Sel */
+  --siu-scrollbar: #56565f;     /* Alma Scrollbar */
+  --siu-radius: 10px;
+  --siu-radius-sm: 6px;
+  --siu-radius-md: 8px;
+  --siu-radius-lg: 10px;
+  --siu-radius-xl: 12px;
+  --siu-radius-full: 999px;
+}

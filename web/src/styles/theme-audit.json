@@ -1,0 +1,407 @@
+{
+  "generatedFor": "SuperIU WebUI (Alma-style)",
+  "sources": {
+    "alma": {
+      "repo": "/root/xkfnb/alma",
+      "commit": "cd22de635f0d5c76a67aa2a125507f493523e593",
+      "primaryPalette": "desktop-native/internal/theme/theme.go (Magpie tokens, light/dark/soft-dark)",
+      "geometry": [
+        "desktop-native/internal/app/mg_tokens.go",
+        "desktop-native/internal/app/settings_grid.go",
+        "desktop-native/internal/app/view.go (paletteLightCanvas)",
+        "desktop-native/internal/app/icons.go (Lucide 24x24, stroke 2, currentColor)",
+        "desktop-native/internal/app/lucide_gen.go"
+      ]
+    },
+    "superiu": {
+      "commit": "8d13bda2f2d008d01631224732142188050f522a",
+      "nativeTokens": "cmd/projects/tokens.go (Mygo native app, violet palette)"
+    }
+  },
+  "alma": {
+    "palettes": {
+      "light": {
+        "background": "#f4f4f6",
+        "foreground": "#1c1c21",
+        "card": "#ffffff",
+        "cardForeground": "#1c1c21",
+        "popover": "#ffffff",
+        "popoverForeground": "#1c1c21",
+        "primary": "#45474e",
+        "primaryForeground": "#ffffff",
+        "secondary": "#f1f1f4",
+        "secondaryForeground": "#4b4b53",
+        "muted": "#f1f1f4",
+        "mutedForeground": "#85858d",
+        "accent": "#e9e9ee",
+        "accentForeground": "#1c1c21",
+        "destructive": "#d64545",
+        "border": "#e3e3e8",
+        "input": "#e3e3e8",
+        "ring": "#45474e",
+        "sidebar": "#f4f4f6",
+        "sidebarForeground": "#4b4b53",
+        "sidebarAccent": "#ffffff",
+        "sidebarAccentForeground": "#1c1c21",
+        "sidebarBorder": "#e3e3e8",
+        "chatUserBg": "#ffffff",
+        "chatUserFg": "#1c1c21",
+        "scrollbar": "#b9b9c2",
+        "selection": "#ececef",
+        "cardEdge": "#e3e3e8",
+        "cardShadow": "rgba(20, 22, 30, 0.16)",
+        "rowFg": "#4b4b53",
+        "codeBlockBg": "#f9f9fb",
+        "codeBlockEdge": "#ececf0",
+        "composerBg": "#ffffff",
+        "radius": 10,
+        "fontSize": 13
+      },
+      "dark": {
+        "background": "#1a1a1e",
+        "foreground": "#ededf1",
+        "card": "#232327",
+        "cardForeground": "#ededf1",
+        "popover": "#26262b",
+        "popoverForeground": "#ededf1",
+        "primary": "#c6c8ce",
+        "primaryForeground": "#17181b",
+        "secondary": "#2d2d33",
+        "secondaryForeground": "#b9b9c1",
+        "muted": "#2d2d33",
+        "mutedForeground": "#8b8b94",
+        "accent": "#36363d",
+        "accentForeground": "#ededf1",
+        "destructive": "#f28b82",
+        "border": "#333339",
+        "input": "#333339",
+        "ring": "#c6c8ce",
+        "sidebar": "#1a1a1e",
+        "sidebarForeground": "#b9b9c1",
+        "sidebarAccent": "#232327",
+        "sidebarAccentForeground": "#ededf1",
+        "sidebarBorder": "#333339",
+        "chatUserBg": "#232327",
+        "chatUserFg": "#ededf1",
+        "scrollbar": "#56565f",
+        "selection": "#2f3035",
+        "cardEdge": "#333339",
+        "cardShadow": "rgba(0, 0, 0, 0.55)",
+        "rowFg": "#b9b9c1",
+        "codeBlockBg": "#1f1f23",
+        "codeBlockEdge": "#2c2c32",
+        "composerBg": "#232327",
+        "radius": 10,
+        "fontSize": 13
+      },
+      "softDark": {
+        "background": "#222226",
+        "foreground": "#e2e2e7",
+        "card": "#2a2a2f",
+        "cardForeground": "#e2e2e7",
+        "popover": "#2d2d33",
+        "popoverForeground": "#e2e2e7",
+        "primary": "#c6c8ce",
+        "primaryForeground": "#17181b",
+        "secondary": "#34343a",
+        "secondaryForeground": "#b9b9c1",
+        "muted": "#34343a",
+        "mutedForeground": "#96969f",
+        "accent": "#3c3c43",
+        "accentForeground": "#e2e2e7",
+        "destructive": "#f28b82",
+        "border": "#3a3a41",
+        "input": "#3a3a41",
+        "ring": "#c6c8ce",
+        "sidebar": "#222226",
+        "sidebarForeground": "#b9b9c1",
+        "sidebarAccent": "#2a2a2f",
+        "sidebarAccentForeground": "#e2e2e7",
+        "sidebarBorder": "#3a3a41",
+        "chatUserBg": "#2a2a2f",
+        "chatUserFg": "#e2e2e7",
+        "scrollbar": "#5c5c66",
+        "selection": "#37383e",
+        "cardEdge": "#3a3a41",
+        "cardShadow": "rgba(0, 0, 0, 0.55)",
+        "rowFg": "#b9b9c1",
+        "codeBlockBg": "#26262b",
+        "codeBlockEdge": "#333339",
+        "composerBg": "#2a2a2f",
+        "radius": 10,
+        "fontSize": 13
+      }
+    },
+    "lightConversationCanvas": {
+      "source": "desktop-native/internal/app/view.go paletteLightCanvas",
+      "note": "In light mode Alma's conversation pane sits on a white canvas beside the pale grey sidebar, separated by a hairline; the user bubble becomes --pill #f1f1f4. Dark modes use the palette Background as-is.",
+      "background": "#ffffff",
+      "sidebar": "#f4f4f6",
+      "chatUserBg": "#f1f1f4"
+    },
+    "iconStyle": {
+      "library": "Lucide (ISC)",
+      "viewBox": "0 0 24 24",
+      "strokeWidth": 2,
+      "strokeLinecap": "round",
+      "strokeLinejoin": "round",
+      "fill": "none",
+      "color": "currentColor",
+      "defaultSizePx": 16,
+      "note": "Alma draws icons via desktop-native/internal/app/icons.go lucide(); 11-14px for dense sidebar metadata, 16px for standard controls."
+    },
+    "geometry": {
+      "fontSizesPx": {
+        "micro": 11,
+        "sub": 11.5,
+        "menu": 12.5,
+        "body": 13,
+        "sidebarRow": 13,
+        "title": 16,
+        "heading": 22
+      },
+      "radiiPx": {
+        "navSub": 6,
+        "row": 7,
+        "tabs": 7,
+        "iconButton": 26,
+        "popover": 11,
+        "card": 12,
+        "dialog": 12,
+        "tag": 4,
+        "note": 6
+      },
+      "controlsPx": {
+        "rowHeight": 30,
+        "iconButton": 26,
+        "iconSize": 16,
+        "statusDot": 8,
+        "statusDotSmall": 6,
+        "sidebarWidth": 260,
+        "topBarHeight": 52
+      }
+    }
+  },
+  "superiuNativeTokensGo": {
+    "source": "cmd/projects/tokens.go @ 8d13bda",
+    "note": "Older Mygo native palette: violet-tinted neutrals, not the neutral graphite Magpie palette Alma's Electron/native theme.go uses.",
+    "light": {
+      "background": "#FDFCFE",
+      "sidebar": "#F6F3FB",
+      "sheet": "#FFFFFF",
+      "wash": "#F3EEF9",
+      "pick": "#E9E1F5",
+      "hover": "#0000000B",
+      "line": "#E0DBE7",
+      "rule": "#C8C0D4",
+      "ink": "#2C2138",
+      "body": "#3F364B",
+      "soft": "#62596E",
+      "faint": "#71697C",
+      "main": "#725592",
+      "mainFill": "#5D407B",
+      "onMain": "#FFFFFF",
+      "callFill": "#EBE468",
+      "callTint": "#F2ECFA",
+      "ready": "#1D7390",
+      "bad": "#AB2B51",
+      "badTint": "#FFEDF0",
+      "add": "#DEF3FD",
+      "del": "#FEDEE4"
+    },
+    "dark": {
+      "background": "#16131A",
+      "sidebar": "#1D1922",
+      "sheet": "#1F1B24",
+      "wash": "#27222D",
+      "pick": "#352E3F",
+      "hover": "#FFFFFF12",
+      "line": "#38323F",
+      "rule": "#544B5F",
+      "ink": "#F0EDF5",
+      "body": "#DAD5E0",
+      "soft": "#AEA7B8",
+      "faint": "#90889B",
+      "main": "#CFB8EC",
+      "mainFill": "#CFB8EC",
+      "onMain": "#251932",
+      "callFill": "#EBE468",
+      "callTint": "#2B2433",
+      "ready": "#8FCFE9",
+      "bad": "#F8A1B1",
+      "badTint": "#351E28",
+      "add": "#15323F",
+      "del": "#432131"
+    },
+    "typographyPx": {
+      "title": 22,
+      "heading": 16,
+      "input": 15,
+      "body": 14,
+      "ui": 13,
+      "caption": 12,
+      "micro": 11,
+      "mono": 12
+    },
+    "radiiPx": {
+      "controlCard": 8,
+      "sheet": 12,
+      "full": 999,
+      "hairline": 0.5
+    },
+    "layoutPx": {
+      "sidebarWidth": 272,
+      "topBarHeight": 52,
+      "iconSize": 16,
+      "iconButton": 28,
+      "buttonHeight": 34,
+      "fieldHeight": 40,
+      "focusRingWidth": 2,
+      "wideBreakpoint": 1180,
+      "mediumBreakpoint": 820
+    }
+  },
+  "webuiMappingSuggestions": {
+    "note": "Use Alma's neutral Magpie palette as the WebUI source of truth; keep --siu-* aliases so feature components can consume either name. Values below are light / dark / soft-dark.",
+    "variables": {
+      "--background": {
+        "light": "#f4f4f6",
+        "dark": "#1a1a1e",
+        "softDark": "#222226",
+        "source": "Alma Palette.Background (--bg)",
+        "note": "Light conversation pane may use #ffffff canvas if following view.go paletteLightCanvas; sidebar stays #f4f4f6."
+      },
+      "--foreground": {
+        "light": "#1c1c21",
+        "dark": "#ededf1",
+        "softDark": "#e2e2e7",
+        "source": "Alma Palette.Foreground (--fg)"
+      },
+      "--card": {
+        "light": "#ffffff",
+        "dark": "#232327",
+        "softDark": "#2a2a2f",
+        "source": "Alma Palette.Card (--card)"
+      },
+      "--border": {
+        "light": "#e3e3e8",
+        "dark": "#333339",
+        "softDark": "#3a3a41",
+        "source": "Alma Palette.Border (--line); 1px hairline in cards/sidebar/inputs"
+      },
+      "--siu-bg": {
+        "light": "var(--background, #f4f4f6)",
+        "dark": "var(--background, #1a1a1e)",
+        "softDark": "var(--background, #222226)",
+        "note": "Alias of --background; sidebar shares the same value in Alma."
+      },
+      "--siu-card": {
+        "light": "var(--card, #ffffff)",
+        "dark": "var(--card, #232327)",
+        "softDark": "var(--card, #2a2a2f)",
+        "note": "Alias of --card; also used for the open sidebar row (SidebarAccent) and user bubble in dark."
+      },
+      "--siu-border": {
+        "light": "var(--border, #e3e3e8)",
+        "dark": "var(--border, #333339)",
+        "softDark": "var(--border, #3a3a41)",
+        "note": "Alias of --border; use 0.5-1px hairlines. SuperIU native colorRule (#C8C0D4/#544B5F) is stronger and violet-tinted, not recommended for WebUI hairlines."
+      },
+      "--siu-bg-sidebar": {
+        "light": "#f4f4f6",
+        "dark": "#1a1a1e",
+        "softDark": "#222226"
+      },
+      "--siu-bg-hover": {
+        "light": "#f1f1f4",
+        "dark": "#2d2d33",
+        "softDark": "#34343a",
+        "source": "Alma Muted/Secondary (--pill)"
+      },
+      "--siu-bg-active": {
+        "light": "#e9e9ee",
+        "dark": "#36363d",
+        "softDark": "#3c3c43",
+        "source": "Alma Accent (--pill-hover); open sidebar row uses --card"
+      },
+      "--siu-text-muted": {
+        "light": "#85858d",
+        "dark": "#8b8b94",
+        "softDark": "#96969f",
+        "source": "Alma MutedForeground (--muted)"
+      },
+      "--siu-text-sidebar": {
+        "light": "#4b4b53",
+        "dark": "#b9b9c1",
+        "softDark": "#b9b9c1",
+        "source": "Alma SidebarForeground (--fg-2)"
+      },
+      "--siu-accent": {
+        "light": "#45474e",
+        "dark": "#c6c8ce",
+        "softDark": "#c6c8ce",
+        "source": "Alma Primary (--accent), a quiet graphite, not a saturated brand color"
+      },
+      "--siu-accent-fg": {
+        "light": "#ffffff",
+        "dark": "#17181b",
+        "softDark": "#17181b"
+      },
+      "--siu-danger": {
+        "light": "#d64545",
+        "dark": "#f28b82",
+        "softDark": "#f28b82",
+        "source": "Alma Destructive (--red)"
+      },
+      "--siu-code-bg": {
+        "light": "#f9f9fb",
+        "dark": "#1f1f23",
+        "softDark": "#26262b",
+        "source": "Alma CodeBlockBg (--card-2)"
+      },
+      "--siu-code-border": {
+        "light": "#ececf0",
+        "dark": "#2c2c32",
+        "softDark": "#333339",
+        "source": "Alma CodeBlockEdge (--line-2)"
+      },
+      "--siu-chat-user-bg": {
+        "light": "#ffffff",
+        "dark": "#232327",
+        "softDark": "#2a2a2f",
+        "note": "Light canvas variant uses #f1f1f4 (--pill) per view.go paletteLightCanvas."
+      },
+      "--siu-composer-bg": {
+        "light": "#ffffff",
+        "dark": "#232327",
+        "softDark": "#2a2a2f"
+      }
+    }
+  },
+  "webuiNorms": {
+    "fontSizesPx": {
+      "11": "micro labels, group headers, metadata, badges",
+      "12": "captions, secondary rows, code/mono, compact controls",
+      "13": "default UI text, sidebar rows, body copy, buttons"
+    },
+    "radiiPx": {
+      "6": "small controls, chips, inline code, nav sub-items, tabs",
+      "8": "inputs, buttons, rows, menu items, compact cards",
+      "10": "cards, popovers, composer, conversation bubbles/panels",
+      "12": "large settings cards (Alma sgCardRadius/mgCardRadius)",
+      "999": "pills, status dots, avatars"
+    },
+    "lineHeights": {
+      "11px": "16px (1.45)",
+      "12px": "18px (1.5)",
+      "13px": "20px (1.54)"
+    },
+    "iconSizesPx": {
+      "12": "dense metadata/inline",
+      "14": "compact buttons/menus",
+      "16": "default controls, sidebar rows, top bar",
+      "18": "prominent actions/empty states"
+    },
+    "spacingPx": [2, 4, 6, 8, 10, 12, 16, 20, 24]
+  }
+}
