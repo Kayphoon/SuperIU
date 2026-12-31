@@ -691,3 +691,776 @@ html[data-theme='dark'] .fv-overlay {
   box-shadow: 0 0 0 1.5px var(--background);
   pointer-events: none;
 }
+
+/* ================================================================== */
+/* Alma Borderless pass                                                */
+/*                                                                     */
+/* Layering by surface tint instead of drawn borders: sidebar + right  */
+/* panel on a soft tint, the conversation canvas clean, cards as       */
+/* borderless blocks, thin state-colored progress bars. All rules are  */
+/* appended last so they win over per-component defaults.              */
+/* ================================================================== */
+
+:root {
+  --siu-surface-sidebar: #f5f5f7;
+  --siu-surface-main: #ffffff;
+  --siu-surface-right: #f5f5f7;
+  --siu-surface-card: #ffffff;
+  --siu-surface-hairline: rgba(0, 0, 0, 0.04);
+  --siu-surface-block: rgba(0, 0, 0, 0.04);
+  --siu-surface-block-hover: rgba(0, 0, 0, 0.065);
+  --siu-surface-active: rgba(0, 0, 0, 0.075);
+  --siu-surface-code: rgba(0, 0, 0, 0.05);
+  --siu-surface-table-head: rgba(0, 0, 0, 0.025);
+  --siu-surface-composer: #f4f4f6;
+  --siu-surface-composer-border: rgba(0, 0, 0, 0.05);
+  --siu-progress-todo: #d4d4d8;
+  --siu-progress-running: #2563eb;
+  --siu-progress-review: #7c3aed;
+  --siu-progress-done: #16a34a;
+}
+
+[data-theme='dark'] {
+  --siu-surface-sidebar: #18181b;
+  --siu-surface-main: #1d1d21;
+  --siu-surface-right: #18181b;
+  --siu-surface-card: #222227;
+  --siu-surface-hairline: rgba(255, 255, 255, 0.05);
+  --siu-surface-block: rgba(255, 255, 255, 0.05);
+  --siu-surface-block-hover: rgba(255, 255, 255, 0.085);
+  --siu-surface-active: rgba(255, 255, 255, 0.095);
+  --siu-surface-code: rgba(255, 255, 255, 0.08);
+  --siu-surface-table-head: rgba(255, 255, 255, 0.03);
+  --siu-surface-composer: #27272c;
+  --siu-surface-composer-border: transparent;
+  --siu-progress-todo: #52525b;
+  --siu-progress-running: #60a5fa;
+  --siu-progress-review: #c084fc;
+  --siu-progress-done: #4ade80;
+}
+
+/* ---- Column surfaces ---------------------------------------------- */
+
+.siu-app {
+  background: var(--siu-surface-sidebar);
+}
+
+.siu-sidebar {
+  background: var(--siu-surface-sidebar);
+  border-right: 1px solid var(--siu-surface-hairline);
+}
+
+.siu-app-main {
+  background: var(--siu-surface-main);
+}
+
+.siu-app-right {
+  background: var(--siu-surface-right);
+  border-left: 1px solid var(--siu-surface-hairline);
+}
+
+.siu-app-right .siu-rp,
+.siu-rp {
+  background: transparent;
+  border-left: none;
+}
+
+.siu-app-right-collapsed {
+  background: var(--siu-surface-right);
+  border-left: 1px solid var(--siu-surface-hairline);
+}
+
+.siu-rp,
+.siu-inbox,
+.siu-board {
+  background: var(--siu-surface-sidebar);
+}
+
+/* ---- Top bar: slim, borderless, icon-only actions ----------------- */
+
+.siu-topbar {
+  height: 38px;
+  padding: 0 8px 0 12px;
+  background: var(--siu-surface-sidebar);
+  border-bottom: none;
+}
+
+.siu-topbar-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.siu-topbar-actions {
+  gap: 2px;
+}
+
+.siu-topbar .siu-icon-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.siu-topbar .siu-icon-btn:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover);
+  color: var(--foreground);
+}
+
+.siu-topbar .siu-icon-btn.is-active {
+  background: var(--siu-surface-block);
+  color: var(--foreground);
+}
+
+/* ---- Thread tabs: borderless, subtle fill for active --------------- */
+
+.siu-thread-tabs {
+  height: 34px;
+  background: var(--siu-surface-main);
+  border-bottom: none;
+  color: var(--foreground);
+}
+
+.siu-tabs-track {
+  gap: 2px;
+  padding: 0 8px;
+}
+
+.siu-thread-tab {
+  height: 26px;
+  padding: 0 6px 0 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-weight: 500;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.siu-thread-tab:hover {
+  background: var(--siu-surface-block);
+  border-color: transparent;
+  color: var(--foreground);
+}
+
+.siu-thread-tab.is-active {
+  background: var(--siu-surface-block);
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.siu-thread-tab:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+.siu-tabs-new {
+  width: 28px;
+  border-left: none;
+  color: var(--muted-foreground);
+}
+
+.siu-tabs-new:hover {
+  background: var(--siu-surface-block);
+  color: var(--foreground);
+}
+
+.siu-tabs-arrow.is-left,
+.siu-tabs-arrow.is-right {
+  border-left: none;
+  border-right: none;
+}
+
+.siu-tabs-arrow:hover {
+  background: var(--siu-surface-block);
+}
+
+/* ---- Chat: drop the duplicate in-app header ----------------------- */
+
+.siu-app--int2 .siu-chat-root .siu-chat-header {
+  display: none;
+}
+
+.siu-chat-root.siu-chat,
+.siu-chat-footer {
+  background: var(--siu-surface-main);
+}
+
+.siu-app--int2 .siu-chat-column {
+  padding-top: 16px;
+}
+
+/* ---- Sidebar: no boxes, tinted rows ------------------------------- */
+
+.siu-sidebar-head {
+  height: 40px;
+}
+
+.siu-sidebar .siu-search {
+  border: none;
+  background: var(--siu-surface-block);
+  border-radius: 7px;
+}
+
+.siu-sidebar .siu-search:focus-within {
+  border: none;
+  background: var(--siu-surface-block-hover);
+  box-shadow: none;
+}
+
+.siu-sidebar .siu-kbd {
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  opacity: 0.65;
+}
+
+.siu-sidebar .siu-nav-item,
+.siu-sidebar .siu-project-toggle,
+.siu-sidebar .siu-side-row {
+  border: none;
+}
+
+.siu-sidebar .siu-nav-item:hover,
+.siu-sidebar .siu-project-toggle:hover,
+.siu-sidebar .siu-side-row:hover {
+  background: var(--siu-surface-block);
+}
+
+.siu-sidebar .siu-nav-item.is-active,
+.siu-sidebar .siu-side-row.is-active {
+  background: var(--siu-surface-active);
+  color: var(--foreground);
+  box-shadow: none;
+}
+
+.siu-gtd-pill.is-active {
+  background: var(--siu-surface-active);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.siu-thread-tree {
+  border-left: none;
+  margin-left: 8px;
+  padding-left: 3px;
+}
+
+.siu-machine-tag,
+.siu-task-chip {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+.siu-count-badge {
+  background: var(--siu-surface-block);
+  color: var(--secondary-foreground);
+  font-weight: 600;
+}
+
+.siu-sidebar-footer {
+  border-top: none;
+  background: transparent;
+  padding: 6px 8px 8px;
+}
+
+.siu-new-project-btn {
+  justify-content: flex-start;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.siu-new-project-btn:hover {
+  background: var(--siu-surface-block-hover);
+  border-color: transparent;
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-sidebar-settings {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.siu-sidebar .siu-sidebar-settings:hover {
+  background: var(--siu-surface-block-hover);
+  color: var(--foreground);
+}
+
+/* ---- Right panel: borderless cards, thin state-colored bars ------- */
+
+.siu-rp-head {
+  border-bottom: none;
+  padding: 6px 10px 4px;
+}
+
+.siu-rp-seg {
+  border: none;
+  background: var(--siu-surface-block);
+  border-radius: 8px;
+}
+
+.siu-rp-tab.is-active {
+  background: var(--siu-surface-card);
+  box-shadow: none;
+  color: var(--foreground);
+}
+
+.siu-rp-body {
+  padding: 6px 10px 18px;
+}
+
+.siu-rp-filetree-bar {
+  border-bottom: none;
+  background: transparent;
+  padding: 6px 10px 2px;
+}
+
+.siu-rp-filetree-btn {
+  height: 28px;
+  border: none;
+  background: var(--siu-surface-block);
+  color: var(--secondary-foreground);
+}
+
+.siu-rp-filetree-btn:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover);
+  border-color: transparent;
+}
+
+.siu-rp-toolbar {
+  gap: 4px;
+}
+
+.siu-rp-toolbar .siu-btn-primary {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: var(--siu-surface-block);
+  color: var(--secondary-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.siu-rp-toolbar .siu-btn-primary:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover);
+  border: none;
+  color: var(--foreground);
+  opacity: 1;
+}
+
+.siu-mini-toggle {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+.siu-mini-toggle-btn.is-active {
+  background: var(--siu-surface-card);
+  box-shadow: none;
+}
+
+.siu-task-row {
+  padding: 8px 9px;
+  margin-bottom: 4px;
+  border: none;
+  border-radius: 8px;
+  background: var(--siu-surface-card);
+  box-shadow: none;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.siu-task-row:hover {
+  background: var(--siu-surface-card);
+  border: none;
+  box-shadow: 0 1px 3px rgba(16, 16, 20, 0.06);
+}
+
+.siu-task-row.is-current {
+  border: none;
+  background: color-mix(in srgb, var(--info) 7%, var(--siu-surface-card));
+  box-shadow: none;
+}
+
+.siu-progress-bar {
+  height: 3px;
+  background: var(--siu-surface-block);
+}
+
+.siu-progress-bar > span {
+  background: var(--siu-progress-todo);
+}
+
+.siu-progress-bar.is-running > span {
+  background: var(--siu-progress-running);
+}
+
+.siu-progress-bar.is-review > span {
+  background: var(--siu-progress-review);
+}
+
+.siu-progress-bar.is-done > span {
+  background: var(--siu-progress-done);
+}
+
+.siu-rp-group:has(.siu-status-dot.is-working) .siu-progress-bar > span {
+  background: var(--siu-progress-running);
+}
+
+.siu-rp-group:has(.siu-status-dot.is-review) .siu-progress-bar > span {
+  background: var(--siu-progress-review);
+}
+
+.siu-rp-group:has(.siu-status-dot.is-done) .siu-progress-bar > span {
+  background: var(--siu-progress-done);
+}
+
+.siu-rp-group:has(.siu-status-dot.is-todo) .siu-progress-bar > span {
+  background: var(--siu-progress-todo);
+}
+
+.siu-ctx-section {
+  border-bottom: 1px solid var(--siu-surface-hairline);
+}
+
+.siu-instructions-box {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+.siu-file-card,
+.siu-memory-card {
+  border: none;
+  background: var(--siu-surface-card);
+}
+
+.siu-file-card:hover,
+.siu-memory-card:hover {
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-rp-form {
+  border: none;
+  background: var(--siu-surface-card);
+}
+
+/* ---- Inbox / Board: borderless cards on tinted canvas -------------- */
+
+.siu-inbox-head {
+  border-bottom: none;
+}
+
+.siu-filter-chip.is-active {
+  background: var(--siu-surface-active);
+  border-color: transparent;
+}
+
+.siu-inbox-list {
+  border-right: none;
+  background: transparent;
+}
+
+.siu-inbox-card {
+  border: none;
+}
+
+.siu-inbox-card.is-active {
+  border: none;
+  background: var(--siu-surface-card);
+  box-shadow: none;
+}
+
+.siu-inbox-source-box {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+.siu-option-btn {
+  border: none;
+  background: var(--siu-surface-card);
+}
+
+.siu-option-btn:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-board-col {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+.siu-board-col-count {
+  border: none;
+  background: var(--siu-surface-card);
+}
+
+.siu-board-card {
+  border: none;
+  box-shadow: none;
+  background: var(--siu-surface-card);
+}
+
+.siu-board-card:hover {
+  border: none;
+  box-shadow: 0 1px 3px rgba(16, 16, 20, 0.07);
+}
+
+.siu-board-empty-col {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+/* ---- Composer: soft tinted block, borderless controls -------------- */
+
+.siu-composer {
+  border: 1px solid var(--siu-surface-composer-border);
+  border-radius: 12px;
+  background: var(--siu-surface-composer);
+  box-shadow: none;
+}
+
+.siu-composer.is-focused {
+  border-color: var(--siu-surface-composer-border);
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.siu-composer.is-working {
+  border-color: var(--siu-surface-composer-border);
+}
+
+.siu-model-btn,
+.siu-composer-agent {
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.siu-model-btn:hover,
+.siu-model-btn.is-open {
+  background: var(--siu-surface-block-hover);
+  color: var(--foreground);
+}
+
+.siu-composer-hint kbd {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+.siu-worker-chip {
+  height: 24px;
+  border: none;
+  background: var(--siu-surface-block);
+  color: var(--secondary-foreground);
+}
+
+.siu-worker-chip:hover {
+  border-color: transparent;
+  background: var(--siu-surface-block-hover);
+}
+
+/* ---- Messages, Markdown, tool cards -------------------------------- */
+
+.siu-user-bubble {
+  border: none;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--siu-surface-block);
+  color: var(--foreground);
+}
+
+.siu-msg-model {
+  max-width: none;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.siu-md-inline-code {
+  padding: 1px 5px;
+  border: none;
+  border-radius: 4px;
+  background: var(--siu-surface-code);
+}
+
+.siu-md-table-wrap {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.siu-md-table th {
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid var(--siu-surface-hairline);
+  background: var(--siu-surface-table-head);
+  color: var(--secondary-foreground);
+  font-weight: 600;
+}
+
+.siu-md-table td {
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid var(--siu-surface-hairline);
+  background: transparent;
+}
+
+.siu-md-table tr:last-child td {
+  border-bottom: none;
+}
+
+.siu-md-codeblock {
+  border: none;
+  border-radius: 9px;
+  background: var(--siu-surface-code);
+}
+
+.siu-md-codeblock-header {
+  border-bottom: 1px solid var(--siu-surface-hairline);
+}
+
+.siu-tool {
+  border: none;
+  border-radius: 8px;
+  background: var(--siu-surface-block);
+}
+
+.siu-tool.is-open {
+  border: none;
+  background: var(--siu-surface-block);
+}
+
+.siu-tool-head {
+  padding: 6px 9px;
+}
+
+.siu-tool-head:hover {
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-tool-icon {
+  background: transparent;
+}
+
+.siu-tool-name {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--secondary-foreground);
+  font-weight: 600;
+}
+
+.siu-tool-body {
+  border-top: 1px solid var(--siu-surface-hairline);
+}
+
+.siu-tool-pre {
+  border: none;
+  background: var(--siu-surface-code);
+}
+
+.siu-tool-status--approval {
+  border: none;
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-report {
+  border: none;
+  border-radius: 9px;
+  background: var(--siu-surface-block);
+  box-shadow: none;
+}
+
+.siu-report:hover {
+  border: none;
+  background: var(--siu-surface-block-hover);
+  box-shadow: none;
+}
+
+.siu-progress {
+  border: none;
+  border-radius: 9px;
+  background: var(--siu-surface-block);
+}
+
+.siu-progress.is-open {
+  background: var(--siu-surface-block);
+}
+
+.siu-progress-head:hover {
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-progress-avatar {
+  border-color: var(--siu-surface-main);
+}
+
+.siu-progress-bar-fill {
+  background: var(--siu-progress-running);
+  opacity: 1;
+}
+
+.siu-progress-bar-fill.is-done {
+  background: var(--siu-progress-done);
+}
+
+.siu-progress-items {
+  border-top: 1px solid var(--siu-surface-hairline);
+}
+
+.siu-empty-logo {
+  border: none;
+  background: var(--siu-surface-block);
+  box-shadow: none;
+}
+
+.siu-empty-card {
+  border: none;
+  background: var(--siu-surface-block);
+  box-shadow: none;
+}
+
+.siu-empty-card:hover {
+  border: none;
+  background: var(--siu-surface-block-hover);
+  box-shadow: none;
+  transform: none;
+}
+
+/* ---- Keep merged master additions on the borderless system --------- */
+
+.siu-topbar .siu-usage-badge {
+  border: none;
+  background: var(--siu-surface-block);
+  color: var(--muted-foreground);
+}
+
+.siu-topbar .siu-usage-badge:hover {
+  border-color: transparent;
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-quick-btn {
+  border: none;
+  background: var(--siu-surface-block);
+  color: var(--secondary-foreground);
+}
+
+.siu-quick-btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--siu-surface-block-hover);
+}
