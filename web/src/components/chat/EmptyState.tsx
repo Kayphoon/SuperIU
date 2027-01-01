@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { BrandLogo } from '../shell/BrandLogo';
 
 export interface EmptyStateProps {
   projectName?: string;
@@ -62,15 +63,7 @@ export function EmptyState({ projectName, onPick }: EmptyStateProps) {
   return (
     <div className="siu-empty">
       <div className="siu-empty-inner">
-        <div className="siu-empty-logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-            <path
-              d="M12 3.2l2.2 6.6 6.6 2.2-6.6 2.2L12 20.8l-2.2-6.6L3.2 12l6.6-2.2L12 3.2z"
-              fill="currentColor"
-              fillOpacity="0.9"
-            />
-          </svg>
-        </div>
+        <BrandLogo size={38} className="siu-empty-brand" />
         <h1 className="siu-empty-title">今天想推进什么？</h1>
         <p className="siu-empty-subtitle">
           {projectName ? `在 ${projectName} 里描述目标，SuperIU 会拆解并分派给子线程。` : '描述你的目标，SuperIU 会拆解并分派给子线程。'}

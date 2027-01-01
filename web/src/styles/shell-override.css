@@ -3962,3 +3962,149 @@ html[lang="zh-CN"] .siu-app *,
     box-shadow: var(--shadow-pop);
   }
 }
+
+/* ================================================================== */
+/* Brand Logo & Chrome                                                 */
+/* ================================================================== */
+
+.siu-brand-bar {
+  flex: 0 0 auto;
+  height: 50px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  background: var(--siu-surface-sidebar);
+  border-bottom: 1px solid var(--siu-surface-hairline);
+}
+
+.siu-brand-global {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 38px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.siu-brand-global:hover:not(:disabled) {
+  background: var(--siu-surface-block-hover);
+}
+
+.siu-brand-global:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.siu-brand-name {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.siu-brand-env {
+  margin-left: 1px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.siu-brand-global .siu-conn-dot {
+  margin-left: auto;
+}
+
+.siu-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 27%;
+  background: var(--foreground);
+  color: var(--background);
+  overflow: hidden;
+}
+
+.siu-brand-logo svg {
+  width: 72%;
+  height: 72%;
+  display: block;
+}
+
+.siu-empty-brand {
+  margin-bottom: 18px;
+}
+
+/* Align the three top chrome bars: sidebar brand / main topbar / right tabs */
+.siu-topbar {
+  height: 50px;
+  padding: 0 10px 0 12px;
+}
+
+.siu-rp-head {
+  height: 50px;
+  padding: 0 10px;
+}
+
+.siu-rp-tab {
+  height: 28px;
+}
+
+/* Project tree: geometric project mark + unified status dots on the right */
+.siu-sidebar .siu-project-toggle .siu-project-color {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+}
+
+.siu-sidebar .siu-project-toggle .siu-status-dot {
+  margin-left: 4px;
+}
+
+.siu-status-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.siu-status-spinner {
+  width: 7px;
+  height: 7px;
+  border-width: 1.25px;
+}
+
+.siu-sidebar .siu-worker-row .siu-status-dot,
+.siu-sidebar .siu-worker-row .siu-status-spinner {
+  margin-left: 2px;
+}
+
+@media (max-width: 640px) {
+  .siu-brand-bar {
+    height: 50px;
+  }
+
+  .siu-topbar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .siu-topbar-left {
+    flex: 0 0 auto;
+  }
+
+  .siu-topbar-usage {
+    display: none;
+  }
+
+  .siu-topbar-actions {
+    gap: 0;
+  }
+}

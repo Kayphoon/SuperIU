@@ -2,7 +2,8 @@ import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { ApiBridge, BootstrapData, WorkerThread } from '../../api/types';
-import { AgentIcon, StatusDot, agentLabel, cx, resolveBridge, statusLabel } from './AgentIcon';
+import { StatusDot, agentLabel, cx, resolveBridge, statusLabel } from './AgentIcon';
+import { BrandLogo } from './BrandLogo';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -48,15 +49,6 @@ function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
-function GlobalIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-      <circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <circle cx="8" cy="8" r="2.3" fill="currentColor" />
-    </svg>
-  );
-}
-
 function InboxIcon() {
   return (
     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -90,6 +82,21 @@ function MemoryIcon() {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ConversationIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M2.8 4.5c0-.8.6-1.4 1.4-1.4h7.6c.8 0 1.4.6 1.4 1.4v5.1c0 .8-.6 1.4-1.4 1.4H7.2l-3 2c-.4.3-.9 0-.9-.5V4.5z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
         strokeLinejoin="round"
       />
     </svg>
@@ -295,26 +302,29 @@ export function Sidebar({
 
   return (
     <aside className="siu-sidebar" aria-label="SuperIU 导航">
+      <div className="siu-brand-bar">
+        <button
+          type="button"
+          className={cx('siu-brand-global', globalActive && 'is-active')}
+          onClick={() => globalProject && onSelectChat(globalProject.id)}
+          disabled={!globalProject}
+          title="回到主对话"
+          aria-label="SuperIU 全局"
+          aria-current={globalActive ? 'page' : undefined}
+        >
+          <BrandLogo size={26} />
+          <span className="siu-brand-name">SuperIU</span>
+          <span className="siu-brand-env">全局</span>
+          <span
+            className={cx('siu-conn-dot', connectionOk ? 'is-ok' : 'is-off')}
+            title={`${connectionLabel}${data?.connection.serverName ? ` · ${data.connection.serverName}` : ''}`}
+            role="img"
+            aria-label={connectionLabel}
+          />
+        </button>
+      </div>
       <div className="siu-sidebar-scroll">
         <nav className="siu-nav siu-nav-global" aria-label="全局入口">
-          <button
-            type="button"
-            className={cx('siu-nav-item', 'siu-global-item', globalActive && 'is-active')}
-            onClick={() => globalProject && onSelectChat(globalProject.id)}
-            disabled={!globalProject}
-            title="回到主对话"
-          >
-            <span className="siu-nav-icon">
-              <GlobalIcon />
-            </span>
-            <span className="siu-nav-label">SuperIU 全局</span>
-            <span
-              className={cx('siu-conn-dot', connectionOk ? 'is-ok' : 'is-off')}
-              title={`${connectionLabel}${data?.connection.serverName ? ` · ${data.connection.serverName}` : ''}`}
-              role="img"
-              aria-label={connectionLabel}
-            />
-          </button>
           <button
             type="button"
             className={cx('siu-nav-item', view === 'inbox' && 'is-active')}
@@ -411,7 +421,9 @@ export function Sidebar({
                       onClick={() => onSelectChat(project.id)}
                       title={`主对话 · ${agentLabel(leadAgent)}`}
                     >
-                      <AgentIcon agent={leadAgent} size="xs" />
+                      <span className="siu-row-icon">
+                        <ConversationIcon />
+                      </span>
                       <span className="siu-side-row-title">主对话</span>
                       <span className="siu-row-caption">{agentLabel(leadAgent)}</span>
                     </button>
@@ -468,7 +480,9 @@ export function Sidebar({
                                 onClick={() => onSelectChat(project.id, thread.id)}
                                 title={`${thread.title} · ${statusLabel(thread.status)}`}
                               >
-                                <StatusDot status={thread.status} spinner={thread.status === 'working'} />
+                                <span className="siu-row-icon">
+                                  <ConversationIcon />
+                                </span>
                                 <span className="siu-side-row-title">{thread.title}</span>
                                 {thread.unread && <span className="siu-unread-dot" aria-label="未读" />}
                                 <span className="siu-worker-progress">
@@ -476,6 +490,7 @@ export function Sidebar({
                                     ? `${thread.stepDone ?? 0}/${thread.stepTotal}`
                                     : statusLabel(thread.status)}
                                 </span>
+                                <StatusDot status={thread.status} spinner={thread.status === 'working'} />
                               </button>
                             ))}
                           </div>

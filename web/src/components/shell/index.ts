@@ -7,3 +7,4 @@ export type { RightPanelProps, RightPanelTab } from './RightPanel';
 export { BoardView } from './BoardView';
 export type { BoardViewProps } from './BoardView';
 export { AgentIcon } from './AgentIcon';
+export { BrandLogo } from './BrandLogo';

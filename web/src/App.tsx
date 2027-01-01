@@ -579,13 +579,7 @@ export function App() {
                   </svg>
                 </button>
               )}
-              {view === 'chat' ? (
-                <span className="siu-topbar-brand">SuperIU</span>
-              ) : (
-                <span className="siu-topbar-title">
-                  {view === 'inbox' ? 'Inbox · 待你拍板' : view === 'board' ? '需求看板' : '全局搜索'}
-                </span>
-              )}
+
             </div>
             <div className="siu-topbar-actions">
               {activeProjectId && (
