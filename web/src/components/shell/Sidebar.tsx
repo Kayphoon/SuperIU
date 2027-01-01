@@ -146,6 +146,7 @@ export function Sidebar({
   const [formError, setFormError] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const bootSeqRef = useRef(0);
+  const bootFetchStartRef = useRef(0);
   const liveStore = useLiveStatus(bridge);
 
   useEffect(() => {
@@ -165,8 +166,10 @@ export function Sidebar({
         }
         return;
       }
+      const startedAt = Date.now();
       const pending = fetchVisibleBootstrap(b);
       if (!pending) return;
+      bootFetchStartRef.current = Math.max(bootFetchStartRef.current, startedAt);
       const req = ++bootSeqRef.current;
       try {
         const boot = await pending;
@@ -230,15 +233,19 @@ export function Sidebar({
     };
   }, [bridge, load]);
 
-  // Drop tool signals whenever the authoritative thread/project base status is
-  // no longer working, so an interrupt or reconnect cannot leave stale text.
+  // Reconcile tool signals against bootstrap without letting a stale snapshot
+  // (requested before this turn's signals arrived) drop a newer turn's signals.
   useEffect(() => {
     if (!liveStore || !data) return;
     for (const p of data.projects) {
-      if (p.leadStatus && p.leadStatus !== 'working') liveStore.drop(p.id);
+      if (p.leadStatus && p.leadStatus !== 'working') {
+        liveStore.reconcile(p.id, undefined, p.leadStatus, bootFetchStartRef.current);
+      }
     }
     for (const t of data.threads) {
-      if (t.status !== 'working') liveStore.drop(t.projectId, t.id);
+      if (t.status !== 'working') {
+        liveStore.reconcile(t.projectId, t.id, t.status, bootFetchStartRef.current);
+      }
     }
   }, [data, liveStore]);
 
@@ -428,6 +435,7 @@ export function Sidebar({
               project,
               inbox: data?.inbox,
               signals: liveStore?.getSignals(project.id),
+              baseObservedAt: bootFetchStartRef.current,
             });
             const showMainLive = mainLive.kind !== 'idle';
             return (
@@ -526,6 +534,7 @@ export function Sidebar({
                                 project,
                                 inbox: data?.inbox,
                                 signals: liveStore?.getSignals(project.id, thread.id),
+                                baseObservedAt: bootFetchStartRef.current,
                               });
                               const hasSteps = typeof thread.stepTotal === 'number' && thread.stepTotal > 0;
                               return (

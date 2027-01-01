@@ -57,7 +57,7 @@ function statusLabel(status?: string): string {
     case 'idle':
       return '空闲';
     default:
-      return status || '待办';
+      return '未知';
   }
 }
 

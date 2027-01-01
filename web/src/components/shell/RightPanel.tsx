@@ -31,7 +31,12 @@ import { LiveDot } from './LiveStatus';
 import { computeLiveStatus, liveStatusText, useLiveStatus } from './live-status';
 import { MergeTrainView } from '../mergetrain';
 import { ReviewDiffPanel } from './ReviewDiffPanel';
-import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
+import {
+  fetchVisibleBootstrap,
+  isPageHidden,
+  subscribePageLifecycle,
+  trackLifecycleRequest,
+} from '../../lib/visibility';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -193,6 +198,7 @@ export function RightPanel({
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
   const bootSeqRef = useRef(0);
+  const bootFetchStartRef = useRef(0);
   const contextReqSeqRef = useRef(0);
   const diffReqSeqRef = useRef(0);
   const detailReqSeqRef = useRef(0);
@@ -252,8 +258,10 @@ export function RightPanel({
         if (mountedRef.current && !silent) setBootError('未连接 SuperIU 后端');
         return;
       }
+      const startedAt = Date.now();
       const pending = fetchVisibleBootstrap(b);
       if (!pending) return;
+      bootFetchStartRef.current = Math.max(bootFetchStartRef.current, startedAt);
       const req = ++bootSeqRef.current;
       try {
         const data = await pending;
@@ -281,7 +289,7 @@ export function RightPanel({
       const pid = projectId;
       if (!silent) setCtxLoading(true);
       try {
-        const data = await b.getContext({ projectId });
+        const data = await trackLifecycleRequest(b.getContext({ projectId }), 'context');
         if (
           mountedRef.current &&
           seq === contextReqSeqRef.current &&
@@ -328,7 +336,7 @@ export function RightPanel({
       const pid = projectId;
       if (!silent) setDiffLoading(true);
       try {
-        const data = await b.getProjectDiff({ projectId });
+        const data = await trackLifecycleRequest(b.getProjectDiff({ projectId }), 'diff');
         if (
           mountedRef.current &&
           seq === diffReqSeqRef.current &&
@@ -437,14 +445,18 @@ export function RightPanel({
     };
   }, [bridge, loadBoot, loadContext, loadDiff]);
 
-  // Drop tool signals whenever the authoritative base status leaves working.
+  // Reconcile tool signals without letting a stale snapshot delete newer turn signals.
   useEffect(() => {
     if (!liveStore || !boot) return;
     for (const p of boot.projects) {
-      if (p.leadStatus && p.leadStatus !== 'working') liveStore.drop(p.id);
+      if (p.leadStatus && p.leadStatus !== 'working') {
+        liveStore.reconcile(p.id, undefined, p.leadStatus, bootFetchStartRef.current);
+      }
     }
     for (const t of boot.threads) {
-      if (t.status !== 'working') liveStore.drop(t.projectId, t.id);
+      if (t.status !== 'working') {
+        liveStore.reconcile(t.projectId, t.id, t.status, bootFetchStartRef.current);
+      }
     }
   }, [boot, liveStore]);
 
@@ -517,6 +529,7 @@ export function RightPanel({
     project,
     inbox: boot?.inbox,
     signals: liveStore?.getSignals(projectId),
+    baseObservedAt: bootFetchStartRef.current,
   });
 
   const renderFileLinks = (changesActive: boolean) => (
@@ -822,6 +835,7 @@ export function RightPanel({
                         project,
                         inbox: boot?.inbox,
                         signals: liveStore?.getSignals(projectId, t.id),
+                        baseObservedAt: bootFetchStartRef.current,
                       });
                       return (
                       <button
@@ -1045,6 +1059,7 @@ export function RightPanel({
                         project,
                         inbox: boot?.inbox,
                         signals: liveStore?.getSignals(projectId, t.id),
+                        baseObservedAt: bootFetchStartRef.current,
                       });
                       const fallback = t.title === task.title ? undefined : t.title;
                       const liveText = live.detail

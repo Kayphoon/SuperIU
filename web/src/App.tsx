@@ -479,11 +479,11 @@ export function App() {
     [bootstrap, threadId],
   );
 
+  // Pass all current-project threads to ChatView; WorkingStrip membership is
+  // derived from shared live status so a stale snapshot `status` cannot hide
+  // a worker whose new turn is already streaming tools.
   const activeWorkers = React.useMemo<WorkerThread[]>(
-    () =>
-      (bootstrap?.threads ?? []).filter(
-        (t) => t.projectId === activeProjectId && t.status === 'working',
-      ),
+    () => (bootstrap?.threads ?? []).filter((t) => t.projectId === activeProjectId),
     [bootstrap, activeProjectId],
   );
 

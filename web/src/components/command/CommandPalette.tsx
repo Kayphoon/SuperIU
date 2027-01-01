@@ -376,11 +376,12 @@ const STATUS_LABELS: Record<string, string> = {
   done: '完成',
   error: '错误',
   needs_input: '待确认',
+  unknown: '未知',
 };
 
 function statusLabel(status?: string): string {
   if (!status) return '空闲';
-  return STATUS_LABELS[status] ?? status;
+  return STATUS_LABELS[status] ?? '未知';
 }
 
 function statusModifier(status?: string): string {

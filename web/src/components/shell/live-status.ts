@@ -37,6 +37,18 @@ export interface LiveStatus {
 export interface ConversationSignals {
   messages: ChatMessage[];
   streaming: boolean;
+  /** Identity of the user turn anchoring these signals (last user message id). */
+  turnKey?: string;
+  /** Local ms timestamp when LiveStatusStore last accepted a signal update. */
+  receivedAt?: number;
+  /** Store-maintained flag: signals belong to an unfinished, active turn. */
+  active?: boolean;
+}
+
+interface ConvRecord extends ConversationSignals {
+  turnStart: number;
+  endedTurnKey: string | null;
+  sig: string;
 }
 
 export interface LiveStatusInput {
@@ -47,6 +59,8 @@ export interface LiveStatusInput {
   project?: Project;
   inbox?: InboxItem[];
   signals?: ConversationSignals;
+  /** Local ms timestamp when the current bootstrap snapshot request started. */
+  baseObservedAt?: number;
 }
 
 const MAX_LIVE_MESSAGES = 40;
@@ -66,6 +80,41 @@ function findLastUserIndex(messages: ChatMessage[]): number {
   return -1;
 }
 
+function parseTimeMs(iso?: string): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function turnHasRunningTool(messages?: ChatMessage[]): boolean {
+  if (!messages) return false;
+  for (const m of messages) {
+    for (const part of m.parts ?? []) {
+      if (part.type === 'tool' && part.tool && part.tool.status === 'running') return true;
+    }
+  }
+  return false;
+}
+
+function signalSignature(messages: ChatMessage[], streaming: boolean, active: boolean, turnKey: string): string {
+  const tail = messages
+    .slice(-6)
+    .map((m) => {
+      const parts = (m.parts ?? [])
+        .map((p) =>
+          p.type === 'tool' && p.tool
+            ? `t:${p.tool.name}:${p.tool.status}:${(p.tool.summary || '').length}:${p.tool.filePath || ''}`
+            : p.type === 'text'
+              ? `x:${(p.text || '').length}`
+              : p.type,
+        )
+        .join(',');
+      return `${m.id}:${m.streaming ? 1 : 0}:${parts}`;
+    })
+    .join('|');
+  return `${messages.length}:${tail}#${streaming ? 1 : 0}:${active ? 1 : 0}:${turnKey}`;
+}
+
 function bounded(value: string, max: number): string {
   const chars = Array.from(value);
   return chars.length > max ? chars.slice(0, max).join('') : value;
@@ -75,8 +124,8 @@ function bounded(value: string, max: number): string {
 /* Store: one subscription per bridge, no per-thread polling.          */
 /* ------------------------------------------------------------------ */
 
-class LiveStatusStore {
-  private convs = new Map<string, ConversationSignals>();
+export class LiveStatusStore {
+  private convs = new Map<string, ConvRecord>();
   private listeners = new Set<() => void>();
   private version = 0;
   private attached = false;
@@ -103,6 +152,23 @@ class LiveStatusStore {
   /** Drop stale tool signals once the authoritative base status leaves working. */
   drop(projectId: string, threadId?: string): void {
     if (this.convs.delete(convKey(projectId, threadId))) this.bump();
+  }
+
+  /**
+   * Turn-aware cleanup used by rails. Never drops fresh signals that arrived
+   * after this bootstrap snapshot request started (old snapshot must not wipe
+   * a newer turn). Conversely, an authoritative non-working snapshot requested
+   * AFTER those signals arrived proves prior running-tool signals are stale
+   * and clears them so they cannot resurface on a later `working` snapshot.
+   * Approval/error bases also win directly inside computeLiveStatus.
+   */
+  reconcile(projectId: string, threadId: string | undefined, baseStatus: string | undefined, baseFetchedAt: number): void {
+    const key = convKey(projectId, threadId);
+    const entry = this.convs.get(key);
+    if (!entry) return;
+    if (baseStatus === 'working') return;
+    if (entry.active && entry.receivedAt !== undefined && entry.receivedAt > baseFetchedAt) return;
+    if (this.convs.delete(key)) this.bump();
   }
 
   private bump() {
@@ -154,21 +220,72 @@ class LiveStatusStore {
     if (isPageHidden()) return; // paused while the page is in the background
     if (ev.type !== 'messages') return;
     const key = convKey(ev.projectId, ev.threadId);
-    if (!ev.streaming) {
-      // Interrupt, finished turn or reconnect snapshot: drop stale tool state.
-      if (this.convs.delete(key)) this.bump();
-      return;
-    }
-    const incoming = ev.messages ?? [];
+    const incoming = Array.isArray(ev.messages) ? ev.messages : [];
     if (incoming.length === 0) return;
-    const prev = this.convs.get(key)?.messages ?? [];
-    let next = mergeChatMessages(prev, incoming);
-    // Tool calls before the latest user message belong to a previous turn and
-    // must not resurface as the active step after a retry/recovery.
-    const lastUser = findLastUserIndex(next);
-    if (lastUser > 0) next = next.slice(lastUser);
+
+    const now = Date.now();
+    const cur = this.convs.get(key);
+    const inLastUser = findLastUserIndex(incoming);
+    const inTurnKey = inLastUser >= 0 ? String(incoming[inLastUser].id || '') : '';
+    const inTurnStart = inLastUser >= 0 ? parseTimeMs(incoming[inLastUser].createdAt) : 0;
+
+    let next: ChatMessage[];
+    let isNewTurn = false;
+    if (cur && cur.turnKey && inTurnKey && cur.turnKey !== inTurnKey) {
+      // Late message push from an older turn must never wipe or overwrite the
+      // signals of a newer turn.
+      if (inTurnStart > 0 && cur.turnStart > 0 && inTurnStart < cur.turnStart - 1000) return;
+      isNewTurn = true;
+      next = inLastUser >= 0 ? incoming.slice(inLastUser) : incoming.slice(-8);
+    } else {
+      const prev = cur?.messages ?? [];
+      const merged = mergeChatMessages(prev, incoming);
+      const lastUser = findLastUserIndex(merged);
+      next = lastUser >= 0 ? merged.slice(lastUser) : merged;
+    }
     if (next.length > MAX_LIVE_MESSAGES) next = next.slice(next.length - MAX_LIVE_MESSAGES);
-    this.convs.set(key, { messages: next, streaming: true });
+
+    const lastUserAfter = findLastUserIndex(next);
+    const nextTurnKey =
+      lastUserAfter >= 0
+        ? String(next[lastUserAfter].id || '')
+        : inTurnKey || (cur?.turnKey ?? '');
+    const nextTurnStart =
+      lastUserAfter >= 0
+        ? parseTimeMs(next[lastUserAfter].createdAt)
+        : inTurnStart || cur?.turnStart || 0;
+
+    // Late streaming frame for a turn already observed to finish must not
+    // resurrect a terminal state. A genuinely new turn has a new user message id.
+    if (cur && cur.endedTurnKey && nextTurnKey && cur.endedTurnKey === nextTurnKey) return;
+
+    const hasRunTool = turnHasRunningTool(next);
+    const hasStreamMsg = next.some((m) => Boolean(m.streaming));
+    const pushStreaming = Boolean(ev.streaming) || hasStreamMsg;
+    const freshUserTurn = isNewTurn && nextTurnStart > 0 && Math.abs(now - nextTurnStart) < 30_000;
+
+    let active: boolean;
+    let endedTurnKey: string | null = cur && cur.endedTurnKey !== nextTurnKey ? cur.endedTurnKey : null;
+    if (hasRunTool || pushStreaming || freshUserTurn) {
+      active = true;
+      if (endedTurnKey === nextTurnKey) endedTurnKey = null;
+    } else {
+      active = false;
+      if (nextTurnKey) endedTurnKey = nextTurnKey;
+    }
+
+    const sig = signalSignature(next, pushStreaming, active, nextTurnKey);
+    if (cur && cur.sig === sig) return;
+    this.convs.set(key, {
+      messages: next,
+      streaming: pushStreaming,
+      turnKey: nextTurnKey,
+      turnStart: nextTurnStart,
+      receivedAt: now,
+      active,
+      endedTurnKey,
+      sig,
+    });
     this.bump();
   }
 }
@@ -414,12 +531,37 @@ export function computeLiveStatus(input: LiveStatusInput): LiveStatus {
   const directApproval = mainChat
     ? Boolean(input.project?.leadNeedsApproval)
     : Boolean(input.thread?.needsApproval);
-  // Base status from bootstrap is authoritative: stale tool signals must not
-  // override done/idle/error/needs_input states (e.g. after an SSE reconnect).
   const signalStreaming = Boolean(input.signals?.streaming);
-  const liveActive = base === 'working' || (signalStreaming && base === 'unknown');
   const turn = currentTurnMessages(input.signals);
   const { latestTool, pendingApproval, reportFailed } = scanTurn(turn, input.threadId);
+  const turnActive = input.signals
+    ? (input.signals.active ??
+        (signalStreaming || turnHasRunningTool(turn) || turn.some((m) => Boolean(m.streaming))))
+    : false;
+  // A bootstrap snapshot may predate the new turn (old `done`/`idle` snapshot
+  // fetched before the new turn's streaming/tool frames). Fresh signals that
+  // provably postdate this snapshot override stale done/idle/unknown; approval,
+  // needs_input and error bases are never preempted. Conversely, once signals
+  // for the current turn have settled (active=false) or predate base status,
+  // they never override a terminal snapshot (late old stream protection).
+  const baseSinceMs = mainChat ? 0 : parseTimeMs(input.thread?.updatedAt);
+  const rawSignalMsgs = input.signals?.messages ?? [];
+  const lastUserIdx = findLastUserIndex(rawSignalMsgs);
+  const turnStartMs = lastUserIdx >= 0 ? parseTimeMs(rawSignalMsgs[lastUserIdx].createdAt) : 0;
+  const receivedAfterBoot =
+    input.baseObservedAt !== undefined &&
+    input.signals?.receivedAt !== undefined &&
+    input.signals.receivedAt > input.baseObservedAt;
+  const turnNotAfterBaseSince = turnStartMs > 0 && baseSinceMs > 0 && turnStartMs <= baseSinceMs;
+  const freshSignal =
+    turnActive &&
+    (receivedAfterBoot ||
+      (!turnNotAfterBaseSince &&
+        ((turnStartMs > 0 && baseSinceMs > 0 && turnStartMs > baseSinceMs) ||
+          base === 'unknown' ||
+          (input.baseObservedAt === undefined && (signalStreaming || turnHasRunningTool(turn))))));
+  const liveActive =
+    base === 'working' || (freshSignal && (base === 'done' || base === 'idle' || base === 'unknown'));
 
   // Waiting for approval always wins over any other signal ("待批优先").
   if (approvalInbox || directApproval || (pendingApproval && liveActive)) {
@@ -465,14 +607,33 @@ export function computeLiveStatus(input: LiveStatusInput): LiveStatus {
   }
 
   if (liveActive) {
-    const fromNote = parseStepNote(input.thread?.lastNote);
-    if (fromNote) return fromNote;
+    // P2-1: once current-turn signal messages are available, a finished tool
+    // followed by summary generation must show generic running state, never a
+    // stale lastNote claiming to still edit/test an old file. Only use lastNote
+    // when current-turn signals have not arrived yet (initial bootstrap).
+    if (turn.length === 0) {
+      const fromNote = parseStepNote(input.thread?.lastNote);
+      if (fromNote) return fromNote;
+    }
     return active('running', '运行中');
   }
 
   if (base === 'done') return { kind: 'done', label: '已完成', tone: 'done', animated: false };
   if (base === 'idle') return { kind: 'idle', label: '空闲', tone: 'idle', animated: false };
   return { kind: 'unknown', label: '未知', tone: 'idle', animated: false };
+}
+
+/**
+ * Whether WorkingStrip should show a member chip for this live status: active
+ * running steps only. Approval, needs_input, failure and terminal states hide.
+ */
+export function isWorkingLiveStatus(status: LiveStatus): boolean {
+  return (
+    status.kind === 'reading' ||
+    status.kind === 'editing' ||
+    status.kind === 'testing' ||
+    status.kind === 'running'
+  );
 }
 
 export function liveStatusText(status: LiveStatus, includeDetail = true): string {

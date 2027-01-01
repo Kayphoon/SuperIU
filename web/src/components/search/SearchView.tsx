@@ -101,6 +101,7 @@ const THREAD_STATUS_LABELS: Record<string, string> = {
   done: '完成',
   error: '错误',
   needs_input: '待确认',
+  unknown: '未知',
 };
 
 /* -------------------------------------------------------------------------- */
@@ -176,7 +177,7 @@ function normalizeRole(value: unknown): string {
 }
 
 function threadStatusLabel(status: string): string {
-  return THREAD_STATUS_LABELS[status] ?? status;
+  return THREAD_STATUS_LABELS[status] ?? '未知';
 }
 
 function formatTimestamp(value: string): string {

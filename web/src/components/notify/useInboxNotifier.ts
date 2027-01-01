@@ -7,6 +7,73 @@ export const NOTIFY_SETTINGS_EVENT = 'superiu-settings-changed';
 export const MAX_INLINE_NOTIFICATIONS = 3;
 export const INBOX_POLL_INTERVAL_MS = 20_000;
 export const SNAPSHOT_FALLBACK_INTERVAL_MS = 30_000;
+export const INBOX_BASELINE_CACHE_KEY = 'superiu.inbox.knownIds.v1';
+
+// Page-load clock reference used to separate items created before the page
+// existed from genuinely new items that arrive before initial bootstrap.
+const pageStartedAtMs = typeof Date !== 'undefined' ? Date.now() : 0;
+const BASELINE_CLOCK_SKEW_MS = 2_000;
+
+interface CachedInboxBaseline {
+  ids: string[];
+  savedAt: number;
+}
+
+function readCachedInboxBaseline(): CachedInboxBaseline | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(INBOX_BASELINE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedInboxBaseline>;
+    if (!parsed || !Array.isArray(parsed.ids)) return null;
+    const ids = parsed.ids.filter((x): x is string => typeof x === 'string').slice(-200);
+    const savedAt = typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0;
+    return { ids, savedAt };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedInboxBaseline(ids: ReadonlySet<string>): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    const arr = Array.from(ids).slice(-200);
+    window.sessionStorage.setItem(INBOX_BASELINE_CACHE_KEY, JSON.stringify({ ids: arr, savedAt: Date.now() }));
+  } catch {
+    // Storage unavailable (private mode / sandbox): in-memory baseline still works.
+  }
+}
+
+/**
+ * Pure baseline partition for the FIRST inbox event arriving before initial
+ * bootstrap has initialized our id baseline (e.g. initial hidden tab or
+ * bootstrap in-flight when page hid). Only items provably created after page
+ * load (or absent from a session baseline cache without a timestamp) are
+ * candidates for notification; pre-existing items are never replayed.
+ */
+export function partitionUninitializedInbox(
+  items: readonly InboxItem[],
+  cachedOldIds: ReadonlySet<string> | null,
+  createdAfterMs: number,
+): { oldIds: Set<string>; freshItems: InboxItem[] } {
+  const oldIds = new Set<string>();
+  const freshItems: InboxItem[] = [];
+  const seen = new Set<string>();
+  for (const item of items || []) {
+    if (!item || typeof item.id !== 'string' || seen.has(item.id)) continue;
+    seen.add(item.id);
+    const createdMs = Date.parse(item.createdAt || '');
+    let isOld: boolean;
+    if (Number.isFinite(createdMs)) {
+      isOld = createdMs <= createdAfterMs || Boolean(cachedOldIds?.has(item.id));
+    } else {
+      isOld = cachedOldIds ? cachedOldIds.has(item.id) : true;
+    }
+    if (isOld) oldIds.add(item.id);
+    else freshItems.push(item);
+  }
+  return { oldIds, freshItems };
+}
 
 export interface UseInboxNotifierOptions {
   /** Optional explicit override; when omitted, reads notifyOnInbox from localStorage. */
@@ -131,6 +198,7 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
 
   const prevIdsRef = useRef<Set<string>>(new Set());
   const initializedRef = useRef(false);
+  const lastPushAtRef = useRef(0);
 
   const [settingEnabled, setSettingEnabled] = useState<boolean>(() => readNotifyOnInbox());
   const effectiveEnabled = enabled !== undefined ? enabled : settingEnabled;
@@ -284,19 +352,36 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
   );
 
   const applyInboxItems = useCallback(
-    (rawItems: InboxItem[] | undefined | null) => {
+    (rawItems: InboxItem[] | undefined | null, fromPush = false) => {
       const items = Array.isArray(rawItems)
         ? rawItems.filter((item): item is InboxItem => Boolean(item && typeof item.id === 'string'))
         : [];
+      if (fromPush) lastPushAtRef.current = Date.now();
       setInbox(items);
       const nextIds = new Set(items.map((item) => item.id));
       if (!initializedRef.current) {
+        const cachedBeforeWrite = fromPush ? readCachedInboxBaseline() : null;
         initializedRef.current = true;
         prevIdsRef.current = nextIds;
+        writeCachedInboxBaseline(nextIds);
+        if (fromPush) {
+          // First signal arrives via push before bootstrap baseline exists
+          // (initial hidden page or bootstrap still in-flight when hidden).
+          // Notify ONLY genuinely new arrivals; record all ids as baseline
+          // immediately so neither later pushes nor delayed stale bootstrap
+          // snapshots can replay them.
+          const { freshItems } = partitionUninitializedInbox(
+            items,
+            cachedBeforeWrite ? new Set(cachedBeforeWrite.ids) : null,
+            pageStartedAtMs - BASELINE_CLOCK_SKEW_MS,
+          );
+          if (freshItems.length > 0) notifyNewItems(freshItems);
+        }
         return;
       }
       const newItems = diffNewInbox(prevIdsRef.current, items);
       prevIdsRef.current = nextIds;
+      writeCachedInboxBaseline(nextIds);
       if (newItems.length > 0) notifyNewItems(newItems);
     },
     [notifyNewItems],
@@ -309,6 +394,7 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
 
     initializedRef.current = false;
     prevIdsRef.current = new Set();
+    lastPushAtRef.current = 0;
     let alive = true;
     let lastRefresh = Date.now();
     let loadSeq = 0;
@@ -317,11 +403,17 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
       const pending = fetchVisibleBootstrap(bridge);
       if (!pending) return;
       const req = ++loadSeq;
+      const pushAtStart = lastPushAtRef.current;
       try {
         const boot = await pending;
         if (!alive || req !== loadSeq) return;
+        // If an inbox push arrived while bootstrap was in flight, the push
+        // already applied newer items and advanced the known-id baseline;
+        // applying the older bootstrap snapshot here could regress prevIds
+        // and replay already-notified items on the next push.
+        if (lastPushAtRef.current !== pushAtStart) return;
         lastRefresh = Date.now();
-        applyInboxItems(boot.inbox);
+        applyInboxItems(boot.inbox, false);
       } catch {
         // Transient failure: event push or polling will retry.
       }
@@ -335,7 +427,7 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
         // Inbox notifications are user-facing and stay active while hidden;
         // this path uses the push payload directly (no view refresh request).
         lastRefresh = Date.now();
-        applyInboxItems(ev.items);
+        applyInboxItems(ev.items, true);
       } else if (ev.type === 'snapshot') {
         if (isPageHidden()) return;
         if (Date.now() - lastRefresh > SNAPSHOT_FALLBACK_INTERVAL_MS) {

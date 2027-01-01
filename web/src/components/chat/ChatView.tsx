@@ -20,8 +20,14 @@ import {
 import { InlineApprovalBar } from './InlineApprovalBar';
 import { EmptyState } from './EmptyState';
 import { WorkingStrip } from './WorkingStrip';
+import { computeLiveStatus, isWorkingLiveStatus, useLiveStatus } from '../shell/live-status';
 import { matchesConversationEvent, mergeChatMessages } from './messageMerge';
-import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
+import {
+  fetchVisibleBootstrap,
+  isPageHidden,
+  subscribePageLifecycle,
+  trackLifecycleRequest,
+} from '../../lib/visibility';
 import '../../styles/tokens.css';
 import './ChatView.css';
 
@@ -65,6 +71,7 @@ export function ChatView({
   onOpenInbox,
 }: ChatViewProps) {
   const bridge = getBridge(bridgeProp);
+  const liveStore = useLiveStatus(bridge);
   const currentThreadId = normalizeThread(threadId);
 
   const [bootstrap, setBootstrap] = React.useState<BootstrapData | null>(null);
@@ -84,7 +91,7 @@ export function ChatView({
   const silentSeqRef = React.useRef(0);
   const bootReqRef = React.useRef(0);
   const loadedKeyRef = React.useRef<string | null>(null);
-  const lastResumeRef = React.useRef(0);
+  const bootFetchStartRef = React.useRef(0);
   const mountedRef = React.useRef(true);
   const bootstrapRef = React.useRef<BootstrapData | null>(null);
   const errorSourceRef = React.useRef<'messages' | 'bootstrap' | null>(null);
@@ -135,11 +142,14 @@ export function ChatView({
         // Only the latest silent request is allowed to apply its response.
         const seq = ++silentSeqRef.current;
         try {
-          const res = await bridge.getMessages({
-            projectId,
-            threadId: currentThreadId,
-            limit: 200,
-          });
+          const res = await trackLifecycleRequest(
+            bridge.getMessages({
+              projectId,
+              threadId: currentThreadId,
+              limit: 200,
+            }),
+            'messages',
+          );
           if (!mountedRef.current || seq !== silentSeqRef.current || isPageHidden()) return;
           setMessages((prev) => mergeChatMessages(prev, res.messages ?? [], { replaceAll: true }));
           if (res.title) setFetchedTitle(res.title);
@@ -160,11 +170,14 @@ export function ChatView({
       silentSeqRef.current++;
       setLoading(true);
       try {
-        const res = await bridge.getMessages({
-          projectId,
-          threadId: currentThreadId,
-          limit: 200,
-        });
+        const res = await trackLifecycleRequest(
+          bridge.getMessages({
+            projectId,
+            threadId: currentThreadId,
+            limit: 200,
+          }),
+          'messages',
+        );
         if (!mountedRef.current || reqId !== initialReqRef.current || isPageHidden()) return;
         setMessages((prev) => mergeChatMessages(prev, res.messages ?? []));
         if (res.title) setFetchedTitle(res.title);
@@ -187,8 +200,10 @@ export function ChatView({
   const loadBootstrap = React.useCallback(
     async (silent?: boolean) => {
       if (!bridge) return;
+      const startedAt = Date.now();
       const pending = fetchVisibleBootstrap(bridge);
       if (!pending) return;
+      bootFetchStartRef.current = Math.max(bootFetchStartRef.current, startedAt);
       const req = ++bootReqRef.current;
       try {
         const data = await pending;
@@ -247,17 +262,14 @@ export function ChatView({
           initialReqRef.current += 1;
           silentSeqRef.current += 1;
           bootReqRef.current += 1;
-          lastResumeRef.current = 0;
           return;
         }
-        lastResumeRef.current = Date.now();
         resume();
         return;
       }
       if (ev.type === 'online' && !ev.hidden) {
-        const now = Date.now();
-        if (now - lastResumeRef.current < 180) return;
-        lastResumeRef.current = now;
+        // Central lifecycle already deduplicates online recovery emissions;
+        // never swallow recovery events triggered by a failed resume.
         resume();
       }
     });
@@ -304,9 +316,22 @@ export function ChatView({
     return bootstrap?.threads ?? [];
   }, [activeWorkers, bootstrap]);
 
-  const workingWorkers = React.useMemo(
-    () => allWorkers.filter((w) => w.status === 'working' && (!w.projectId || w.projectId === projectId)),
-    [allWorkers, projectId],
+  // Membership of the composer working strip derives from the exact same
+  // shared live status as left/right rails (not bootstrap status==='working').
+  const workingWorkers = allWorkers.filter(
+    (w) =>
+      (!w.projectId || w.projectId === projectId) &&
+      isWorkingLiveStatus(
+        computeLiveStatus({
+          projectId: w.projectId || projectId,
+          threadId: w.id,
+          thread: w,
+          project,
+          inbox: bootstrap?.inbox,
+          signals: liveStore?.getSignals(w.projectId || projectId, w.id),
+          baseObservedAt: bootFetchStartRef.current,
+        }),
+      ),
   );
 
   const currentWorker = currentThreadId
@@ -606,6 +631,7 @@ export function ChatView({
             bridge={bridge}
             project={project}
             inbox={bootstrap?.inbox}
+            baseObservedAt={bootFetchStartRef.current}
             onOpenThread={onOpenThread}
           />
           <InlineApprovalBar
