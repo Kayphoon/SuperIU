@@ -1470,10 +1470,10 @@ html[data-theme='dark'] .fv-overlay {
 /* ================================================================== */
 
 :root {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, "PingFang SC",
-    "Noto Sans SC", monospace;
+  --font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text',
+    'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'SF Mono', ui-monospace,
+    Menlo, Consolas, 'PingFang SC', 'Noto Sans SC', monospace;
   --siu-tab-font: var(--font-sans);
   --siu-tab-mono: var(--font-mono);
   --siu-focus-outline: #6366f1;
@@ -3597,5 +3597,230 @@ html[lang="zh-CN"] .siu-app *,
 
   .siu-tool-group-body {
     animation: none;
+  }
+}
+
+/* ================================================================== */
+/* Font Refresh & Semantic Hierarchy                                  */
+/* ================================================================== */
+
+/* Page & panel headers: 16-18px 600 */
+.siu-topbar-brand,
+.siu-topbar-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.siu-chat-title,
+.siu-board-head h2,
+.siu-inbox-title-wrap h2,
+.siu-board-modal-head h3 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.siu-inbox-detail-title,
+.siu-settings-title,
+.siu-searchview-title,
+.outputs-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* Empty state & 4 suggestion cards */
+.siu-empty-title {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+}
+
+.siu-empty-subtitle {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+
+.siu-empty-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+
+.siu-empty-card-detail {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+/* Chat body & composer: 15px 400, 1.65 line-height */
+.siu-md,
+.siu-part-text .siu-md,
+.siu-user-text .siu-md {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.65;
+}
+
+.siu-composer-input {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+/* Left sidebar: clear hierarchy between project (14/600), nav/session (13/400-500), and meta (12/400 mono) */
+.siu-sidebar .siu-global-item .siu-nav-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-nav-item:not(.siu-global-item) .siu-nav-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.siu-sidebar .siu-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--muted-foreground);
+}
+
+.siu-sidebar .siu-project-toggle,
+.siu-sidebar .siu-project-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-side-row {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--secondary-foreground);
+}
+
+.siu-sidebar .siu-side-row .siu-side-row-title {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.siu-sidebar .siu-side-row.is-active,
+.siu-sidebar .siu-side-row.is-active .siu-side-row-title {
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.siu-sidebar .siu-task-group-head,
+.siu-sidebar .siu-task-group-title {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.siu-sidebar .siu-row-caption,
+.siu-sidebar .siu-worker-progress {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  opacity: 0.85;
+}
+
+/* Right panel: tabs, task headers, status tags, and bottom file links */
+.siu-app .siu-rp-tab {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.siu-app .siu-rp-tab:hover {
+  color: var(--foreground);
+}
+
+.siu-app .siu-rp-tab.is-active {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.siu-rp-group-head .siu-task-row-title,
+.siu-rp .siu-task-row-title,
+.siu-rp .siu-rp-detail-head h3,
+.siu-rp .siu-ctx-title,
+.siu-board-col-title,
+.siu-board-card-title,
+.siu-rp-mini-card-title,
+.siu-thread-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.siu-rp .siu-status-badge,
+.siu-rp .siu-rp-group-status,
+.siu-rp .siu-rp-group-count,
+.siu-rp .siu-task-row-progress {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.siu-rp .siu-rp-group-count,
+.siu-rp .siu-task-row-progress,
+.siu-rp .siu-count-badge,
+.siu-sidebar .siu-count-badge {
+  font-family: var(--font-mono);
+}
+
+.siu-rp .siu-rp-filelinks-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--muted-foreground);
+}
+
+.siu-rp .siu-rp-filelink {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--secondary-foreground);
+}
+
+.siu-rp .siu-rp-filelink.is-active {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+/* Mobile drawer backdrop & overlay panel */
+.siu-mobile-backdrop {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .siu-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 280;
+    background: var(--siu-overlay, rgba(16, 16, 20, 0.36));
+    border: 0;
+    padding: 0;
+  }
+
+  .siu-app--int2 .siu-rp {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 290;
+    width: min(320px, 88vw);
+    box-shadow: var(--shadow-pop);
   }
 }

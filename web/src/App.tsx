@@ -174,7 +174,23 @@ export function App() {
   const [activeProjectId, setActiveProjectId] = React.useState<string>(INITIAL_QUERY.projectId);
   const [threadId, setThreadId] = React.useState<string | undefined>(INITIAL_QUERY.threadId || undefined);
   const [rightTab, setRightTab] = React.useState<RightPanelTab>(INITIAL_QUERY.rightTab);
-  const [rightOpen, setRightOpen] = React.useState<boolean>(INITIAL_QUERY.rightOpen);
+  const [rightOpen, setRightOpen] = React.useState<boolean>(
+    () => INITIAL_QUERY.rightOpen && (typeof window === 'undefined' || window.innerWidth > 900),
+  );
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 640px)');
+    const onChange = (e: MediaQueryListEvent | MediaQueryList) => {
+      if (e.matches) {
+        setSidebarOpen(false);
+        setRightOpen(false);
+      }
+    };
+    onChange(mq);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
@@ -505,7 +521,14 @@ export function App() {
   return (
     <div className="siu-app siu-app--int2">
       {sidebarOpen && (
-        <Sidebar
+        <>
+          <button
+            type="button"
+            className="siu-mobile-backdrop"
+            aria-label="关闭侧栏"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <Sidebar
           activeProjectId={activeProjectId}
           activeThreadId={threadId}
           view={view}
@@ -516,9 +539,10 @@ export function App() {
             openTabExplicit(projectId, undefined);
             handleOpenPanel('context');
           }}
-          onOpenSettings={() => openSettings('general')}
-          bridge={bridge}
-        />
+            onOpenSettings={() => openSettings('general')}
+            bridge={bridge}
+          />
+        </>
       )}
 
       <main className="siu-app-main">
