@@ -302,5 +302,16 @@ function leftAndRightText(w: WorkerThread, bootAt: number) {
   check('stale_done_snapshot_fetched_after_signal_still_keeps_newer_turn_signals', Boolean(kept) && stillLive.kind === 'editing', { kept: !!kept, kind: stillLive.kind });
 }
 
+// 13. Store's first-ever push for a thread with user prompt at tail and streaming=false (sendMessage initial push) activates turn.
+{
+  push('pNew', 'freshWorker', false, [
+    { ...msg('u-tail-first', 'user', [{ type: 'text', text: '首帧非streaming用户提示' }], -30), createdAt: new Date(Date.now() - 30).toISOString() },
+  ]);
+  const wF = mkWorker('freshWorker', 'pNew', 'done', { lastNote: '改 old_last_note.ts' });
+  const liveF = computeLiveStatus({ projectId: 'pNew', threadId: 'freshWorker', thread: wF, signals: storeA.getSignals('pNew', 'freshWorker'), baseObservedAt: Date.now() - 100 });
+  const htmlF = strip([wF], 'pNew', undefined, Date.now() - 100);
+  check('first_ever_nonstreaming_user_tail_signal_activates_all_three_not_done', liveF.kind === 'running' && liveF.label === '运行中' && htmlF.includes('运行中') && htmlF.includes('siu-worker-chip'), { kind: liveF.kind, text: liveStatusText(liveF) });
+}
+
 unsub1();
 console.log(JSON.stringify({ total: results.length, failed: results.filter((r) => !r.pass).length, results }));

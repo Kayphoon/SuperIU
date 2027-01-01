@@ -273,7 +273,13 @@ export class LiveStatusStore {
     const hasRunTool = turnHasRunningTool(next);
     const hasStreamMsg = next.some((m) => Boolean(m.streaming));
     const pushStreaming = Boolean(ev.streaming) || hasStreamMsg;
-    const freshUserTurn = isNewTurn && nextTurnStart > 0 && Math.abs(now - nextTurnStart) < 30_000;
+    const lastTurnMsg = next[next.length - 1];
+    const userPromptAtTail =
+      lastTurnMsg?.role === 'user' &&
+      nextTurnStart > 0 &&
+      now - nextTurnStart > -10_000 &&
+      now - nextTurnStart < 30_000;
+    const freshUserTurn = (isNewTurn && nextTurnStart > 0 && Math.abs(now - nextTurnStart) < 30_000) || userPromptAtTail;
 
     let active: boolean;
     let endedTurnKey: string | null = cur && cur.endedTurnKey !== nextTurnKey ? cur.endedTurnKey : null;
