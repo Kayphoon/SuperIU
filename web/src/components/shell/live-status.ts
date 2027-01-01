@@ -162,12 +162,23 @@ export class LiveStatusStore {
    * and clears them so they cannot resurface on a later `working` snapshot.
    * Approval/error bases also win directly inside computeLiveStatus.
    */
-  reconcile(projectId: string, threadId: string | undefined, baseStatus: string | undefined, baseFetchedAt: number): void {
+  reconcile(
+    projectId: string,
+    threadId: string | undefined,
+    baseStatus: string | undefined,
+    baseFetchedAt: number,
+    baseUpdatedAt?: string,
+  ): void {
     const key = convKey(projectId, threadId);
     const entry = this.convs.get(key);
     if (!entry) return;
     if (baseStatus === 'working') return;
-    if (entry.active && entry.receivedAt !== undefined && entry.receivedAt > baseFetchedAt) return;
+    // Even if this bootstrap fetch started after the last signal push, its
+    // base `updatedAt` (live state since) may predate the current user turn
+    // (stale snapshot taken before turn state settled). Keep active signals.
+    const baseSinceMs = parseTimeMs(baseUpdatedAt);
+    const turnNewerThanBase = entry.turnStart > 0 && baseSinceMs > 0 && entry.turnStart > baseSinceMs;
+    if (entry.active && (turnNewerThanBase || (entry.receivedAt !== undefined && entry.receivedAt > baseFetchedAt))) return;
     if (this.convs.delete(key)) this.bump();
   }
 

@@ -239,12 +239,12 @@ export function Sidebar({
     if (!liveStore || !data) return;
     for (const p of data.projects) {
       if (p.leadStatus && p.leadStatus !== 'working') {
-        liveStore.reconcile(p.id, undefined, p.leadStatus, bootFetchStartRef.current);
+        liveStore.reconcile(p.id, undefined, p.leadStatus, bootFetchStartRef.current, undefined);
       }
     }
     for (const t of data.threads) {
       if (t.status !== 'working') {
-        liveStore.reconcile(t.projectId, t.id, t.status, bootFetchStartRef.current);
+        liveStore.reconcile(t.projectId, t.id, t.status, bootFetchStartRef.current, t.updatedAt);
       }
     }
   }, [data, liveStore]);

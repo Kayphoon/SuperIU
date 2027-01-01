@@ -285,5 +285,22 @@ function leftAndRightText(w: WorkerThread, bootAt: number) {
   check('authoritative_newer_done_clears_old_running_tool_no_resurface', cleared && afterWorkingAgain.kind === 'running' && afterWorkingAgain.label === '运行中', { cleared, label: liveStatusText(afterWorkingAgain) });
 }
 
+// 12. Active turn signals whose receivedAt precede a stale bootstrap fetch are still kept when turnStart > base.updatedAt.
+{
+  const wLateSig = mkWorker('lateSig', 'pA', 'done', { updatedAt: new Date(Date.now() - 30_000).toISOString() });
+  const bootAt1 = Date.now() - 5;
+  void bootAt1;
+  push('pA', 'lateSig', true, [
+    msg('u-ls', 'user', [{ type: 'text', text: 'fresh turn' }], 0),
+    msg('a-ls', 'assistant', [toolPart('Edit', 'running', 'fresh.ts')], 5, true),
+  ]);
+  // Second stale bootstrap fetch started AFTER signal push, returns old done with old updatedAt.
+  const laterStaleFetchAt = Date.now() + 20;
+  storeA.reconcile('pA', 'lateSig', 'done', laterStaleFetchAt, wLateSig.updatedAt);
+  const kept = storeA.getSignals('pA', 'lateSig');
+  const stillLive = computeLiveStatus({ projectId: 'pA', threadId: 'lateSig', thread: wLateSig, signals: kept, baseObservedAt: laterStaleFetchAt });
+  check('stale_done_snapshot_fetched_after_signal_still_keeps_newer_turn_signals', Boolean(kept) && stillLive.kind === 'editing', { kept: !!kept, kind: stillLive.kind });
+}
+
 unsub1();
 console.log(JSON.stringify({ total: results.length, failed: results.filter((r) => !r.pass).length, results }));
