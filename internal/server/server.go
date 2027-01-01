@@ -49,13 +49,14 @@ type Server struct {
 	// Command starts superiud in a shell, for the main chat to dispatch with.
 	Command string
 
-	store      *projects.Store
-	run        Runner
-	live       liveState
-	calls      calls
-	queueIDs   sync.Mutex // serializes sent-queue ID ownership/dedup across targets
-	background sync.WaitGroup
-	tidier     tidyState
+	store       *projects.Store
+	run         Runner
+	live        liveState
+	calls       calls
+	queueIDs    sync.Mutex        // guards queueClaims and short in-memory ID ownership checks only (never IO)
+	queueClaims map[string]string // in-flight item ID -> threadID target claim
+	background  sync.WaitGroup
+	tidier      tidyState
 }
 
 func New(store *projects.Store, run Runner) *Server {
@@ -106,9 +107,10 @@ func (s *Server) snapshot() rpc.Response {
 	cursor := s.live.cursor()
 	view := make(map[string]rpc.Live, len(s.live.records))
 	for id, r := range s.live.records {
-		if r.view.Thread != "" {
+		if r.view.Thread != "" || r.recoverErr != "" {
 			v := r.view
 			v.Todos = slices.Clone(v.Todos)
+			v.QueueRecoverError = r.recoverErr
 			view[id] = v
 		}
 	}
@@ -157,7 +159,7 @@ func (s *Server) snapshot() rpc.Response {
 					m.Text = body
 				}
 			}
-			if v.Queue = t.Queue; ok || t.Progress != nil {
+			if v.Queue = t.Queue; ok || t.Progress != nil || v.QueueRecoverError != "" {
 				v.QueuePaused = t.QueuePaused
 				view[t.ID] = withProgress(v, *t)
 			}

@@ -342,16 +342,31 @@ func (s *Server) flush(p projects.Project, all map[string]news, now int64) {
 }
 
 func (s *Server) stop(t projects.Thread) error {
+	return s.stopWithSource(t, "manual")
+}
+
+func (s *Server) stopWithSource(t projects.Thread, source string) error {
 	when := time.Now().UnixMilli()
-	hadPaused := t.QueuePaused
-	// Interrupt can block while the next sweep already sees an idle CLI.
+	fresh := s.thread(t.ID)
+	hadPaused, hadSource, hadStopped, hadBusyAt, hadPane := fresh.QueuePaused, fresh.QueuePauseSource, fresh.StoppedAt, fresh.BusyAt, fresh.Pane
+	if fresh.ID == "" {
+		hadPaused, hadSource, hadStopped, hadBusyAt, hadPane = t.QueuePaused, t.QueuePauseSource, t.StoppedAt, t.BusyAt, t.Pane
+	}
+	if source == "" {
+		source = "manual"
+	}
+	// Interrupt can block while the next sweep already sees an idle CLI. Global
+	// queueIDs is never held across Interrupt; source="project" never downgrades
+	// a manual stop source on A.
 	if err := s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
-		if current.Busy && current.BusyAt == t.BusyAt && current.Pane == t.Pane {
+		if current.Busy && current.BusyAt == hadBusyAt && current.Pane == hadPane {
 			current.StoppedAt = when
 		}
-		// Stopping a turn must never silently deliver the next queued message.
 		if len(current.Queue) > 0 {
 			current.QueuePaused = true
+			if current.QueuePauseSource != "manual" || source == "manual" {
+				current.QueuePauseSource = source
+			}
 		}
 		return nil
 	}); err != nil {
@@ -360,10 +375,11 @@ func (s *Server) stop(t projects.Thread) error {
 	err := s.run.Interrupt(t.Pane)
 	if err != nil {
 		s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
-			if current.Busy && current.StoppedAt == when {
-				current.StoppedAt = t.StoppedAt
+			if current.StoppedAt == when {
+				current.StoppedAt = hadStopped
 			}
 			current.QueuePaused = hadPaused
+			current.QueuePauseSource = hadSource
 			return nil
 		})
 	}
@@ -384,7 +400,7 @@ func (s *Server) hold(p projects.Project, why string) error {
 			return
 		}
 		count++
-		go func(t projects.Thread) { failed <- s.stop(t) != nil }(*t)
+		go func(t projects.Thread) { failed <- s.stopWithSource(t, "project") != nil }(*t)
 	})
 	bad := false
 	for range count {
@@ -399,7 +415,16 @@ func (s *Server) hold(p projects.Project, why string) error {
 func (s *Server) resume(p projects.Project) error {
 	return s.store.Change(p.ID, func(p *projects.Project) error {
 		p.Held, p.Loops = "", 0
-		p.EachThread(func(t *projects.Thread) { t.QueuePaused = false })
+		// Project resume clears only project-level pause (or legacy unlabeled
+		// pause). A manual Stop on A stays paused on A until A itself resumes,
+		// across project hold/resume, restart and concurrent B resumes.
+		p.EachThread(func(t *projects.Thread) {
+			if t.QueuePaused && t.QueuePauseSource == "manual" {
+				return
+			}
+			t.QueuePaused = false
+			t.QueuePauseSource = ""
+		})
 		return nil
 	})
 }

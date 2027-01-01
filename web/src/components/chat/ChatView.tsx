@@ -27,6 +27,7 @@ import {
   deliveryToLocalState,
   errorText,
   isUnknownDeliveryError,
+  queueResultError,
   loadLocalQueue,
   mergeQueueForDisplay,
   queueForTarget,
@@ -121,6 +122,9 @@ export function ChatView({
   const bootstrapVersionRef = React.useRef(0);
   const serverQueueRef = React.useRef<QueueItem[]>([]);
   const queueInFlightRef = React.useRef<Set<string>>(new Set());
+  const autoVerifyRunningRef = React.useRef(false);
+  const autoVerifyLastRef = React.useRef(0);
+  const [autoVerifyTick, setAutoVerifyTick] = React.useState(0);
   const applyLocalQueue = React.useCallback(
     (updater: (prev: LocalQueueItem[]) => LocalQueueItem[]) => {
       const next = updater(localQueueRef.current);
@@ -554,9 +558,8 @@ export function ChatView({
           model,
           ...(mode === 'steer' ? { confirmInterrupt } : {}),
         });
-        if (!res || res.ok === false) {
-          throw new Error(res?.error || '发送失败，请重试');
-        }
+        const submitErr = queueResultError(res, '发送失败，请重试');
+        if (submitErr) throw submitErr;
         const serverId = res.id || itemId;
         const delivery = res.delivery || '';
         if (delivery === 'sent' || delivery === 'delivered' || delivery === 'discarded') {
@@ -723,6 +726,7 @@ export function ChatView({
       applyLocalQueue((prev) =>
         prev.filter((it) => !(it.id === id && it.targetKey === key)),
       );
+      setQueueError(null);
       await loadBootstrap(true);
       if (delivery === 'delivered') {
         if (context === 'edit') setQueueNotice('消息已送达，无法修改');
@@ -891,7 +895,7 @@ export function ChatView({
         if (delivery === 'absent') {
           applyVerifiedLocal(key, id, verified, fallback);
           await loadBootstrap(true);
-          setQueueError('服务端当前无此消息记录且历史不完整，无法确认状态；修改未保存，内容已保留');
+          setQueueError('服务端当前无此消息记录且历史不完整，修改未保存；内容已保留，也可选择「仅本地移除」');
           return false;
         }
         if (delivery === 'sending') {
@@ -914,9 +918,8 @@ export function ChatView({
             text: next,
             requestId,
           });
-          if (!res || res.ok === false) {
-            throw new Error(res?.error || '修改失败，请重试');
-          }
+          const editErr = queueResultError(res, '修改失败，请重试');
+          if (editErr) throw editErr;
           if (res.delivery === 'delivered' || res.delivery === 'discarded') {
             return await settleQueueTerminal(key, id, res.delivery, 'edit');
           }
@@ -957,6 +960,10 @@ export function ChatView({
           await loadBootstrap(true);
           return true;
         } catch (e) {
+          const errDelivery = (e as { delivery?: string } | null)?.delivery;
+          if (errDelivery === 'delivered' || errDelivery === 'discarded') {
+            return await settleQueueTerminal(key, id, errDelivery, 'edit');
+          }
           if (!isUnknownDeliveryError(e)) {
             const msg = errorText(e, '修改失败，请重试');
             setQueueError(msg);
@@ -1128,7 +1135,7 @@ export function ChatView({
         if (delivery === 'absent') {
           applyVerifiedLocal(key, id, verified, fallback);
           await loadBootstrap(true);
-          setQueueError('服务端当前无此消息记录且历史不完整，无法确认状态；未撤回，内容已保留');
+          setQueueError('服务端当前无此消息记录且历史不完整，未撤回；内容已保留，也可选择「仅本地移除」');
           return false;
         }
         if (delivery === 'sending') {
@@ -1150,15 +1157,18 @@ export function ChatView({
             itemId: id,
             requestId,
           });
-          if (!res || res.ok === false) {
-            throw new Error(res?.error || '撤回失败，请重试');
-          }
+          const discardErr = queueResultError(res, '撤回失败，请重试');
+          if (discardErr) throw discardErr;
           if (res.delivery === 'delivered' || res.delivery === 'discarded') {
             return await settleQueueTerminal(key, id, res.delivery, 'discard');
           }
           setQueueError('撤回结果未确认，内容已保留');
           return false;
         } catch (e) {
+          const errDelivery = (e as { delivery?: string } | null)?.delivery;
+          if (errDelivery === 'delivered' || errDelivery === 'discarded') {
+            return await settleQueueTerminal(key, id, errDelivery, 'discard');
+          }
           if (!isUnknownDeliveryError(e)) {
             const msg = errorText(e, '撤回失败，请重试');
             let again: QueueOpResult | null = null;
@@ -1221,7 +1231,7 @@ export function ChatView({
               return false;
             }
             if (d === 'absent') {
-              setQueueError('服务端无此消息记录且历史不完整，无法确认撤回结果；内容已保留');
+              setQueueError('服务端无此消息记录且历史不完整，未确认撤回；内容已保留，也可选择「仅本地移除」');
               return false;
             }
             if (d === 'waiting' || d === 'queued' || d === 'uncertain' || d === 'unknown') {
@@ -1341,9 +1351,8 @@ export function ChatView({
               agent: localItem?.agent,
               model: localItem?.model,
             });
-            if (!res || res.ok === false) {
-              throw new Error(res?.error || '重试失败，请重试');
-            }
+            const retryErr = queueResultError(res, '重试失败，请重试');
+            if (retryErr) throw retryErr;
             if (res.delivery === 'delivered' || res.delivery === 'discarded') {
               return await settleQueueTerminal(key, id, res.delivery, 'resend');
             }
@@ -1360,6 +1369,10 @@ export function ChatView({
             }
             return true;
           } catch (e) {
+            const errDelivery = (e as { delivery?: string } | null)?.delivery;
+            if (errDelivery === 'delivered' || errDelivery === 'discarded') {
+              return await settleQueueTerminal(key, id, errDelivery, 'resend');
+            }
             if (!isUnknownDeliveryError(e)) {
               const msg = errorText(e, '重试失败，请重试');
               try {
@@ -1428,9 +1441,8 @@ export function ChatView({
               itemId: id,
               requestId,
             });
-            if (!res || res.ok === false) {
-              throw new Error(res?.error || '重试失败，请重试');
-            }
+            const retryErr = queueResultError(res, '重试失败，请重试');
+            if (retryErr) throw retryErr;
             if (res.delivery === 'delivered' || res.delivery === 'discarded') {
               return await settleQueueTerminal(key, id, res.delivery, 'resend');
             }
@@ -1448,6 +1460,10 @@ export function ChatView({
             }
             return true;
           } catch (e) {
+            const errDelivery = (e as { delivery?: string } | null)?.delivery;
+            if (errDelivery === 'delivered' || errDelivery === 'discarded') {
+              return await settleQueueTerminal(key, id, errDelivery, 'resend');
+            }
             if (!isUnknownDeliveryError(e)) {
               const msg = errorText(e, '重试失败，请重试');
               try {
@@ -1527,6 +1543,98 @@ export function ChatView({
     ],
   );
 
+  const handleQueueRemoveLocal = React.useCallback(
+    async (id: string): Promise<boolean> => {
+      const key = queueTargetKey(projectId, currentThreadId);
+      applyLocalQueue((prev) => prev.filter((it) => !(it.id === id && it.targetKey === key)));
+      setQueueError(null);
+      setQueueNotice('已从本地列表移除；未执行服务端撤回，不撤销已送达的内容');
+      void loadBootstrap(true);
+      return true;
+    },
+    [projectId, currentThreadId, applyLocalQueue, loadBootstrap],
+  );
+
+  // Automatic read-only convergence after reconnect / late-arriving receipts.
+  // Only calls verifyQueuedMessage (queueStatus on server). Never auto-resends,
+  // never deletes server items, and pauses while the page is hidden.
+  React.useEffect(() => {
+    if (!bridge?.verifyQueuedMessage || !bootstrap) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    let retryTimer: number | undefined;
+    const target = { projectId, threadId: currentThreadId };
+    const key = queueTargetKey(projectId, currentThreadId);
+    const candidates = localQueueRef.current.filter(
+      (it) =>
+        it.targetKey === key &&
+        !it.confirmed &&
+        (it.state === 'uncertain' ||
+          it.state === 'absent' ||
+          it.state === 'never' ||
+          it.state === 'sending'),
+    );
+    if (candidates.length === 0 || autoVerifyRunningRef.current) {
+      return;
+    }
+    retryTimer = window.setTimeout(() => {
+      setAutoVerifyTick((v) => v + 1);
+    }, 4000);
+    const now = Date.now();
+    const hasLongTail = candidates.some((c) => c.state === 'absent' || c.state === 'never');
+    const minInterval = hasLongTail ? 8000 : 2000;
+    if (now - autoVerifyLastRef.current < minInterval) {
+      return () => window.clearTimeout(retryTimer);
+    }
+    autoVerifyLastRef.current = now;
+    autoVerifyRunningRef.current = true;
+    void (async () => {
+      try {
+        let deliveredAny = false;
+        for (const it of candidates.slice(0, 8)) {
+          try {
+            const out = await bridge.verifyQueuedMessage!({
+              projectId: target.projectId,
+              threadId: target.threadId,
+              itemId: it.id,
+            });
+            if (!out || !out.delivery) continue;
+            if (out.delivery === 'delivered' || out.delivery === 'discarded') {
+              applyLocalQueue((prev) =>
+                prev.filter((p) => !(p.id === it.id && p.targetKey === key)),
+              );
+              if (out.delivery === 'delivered') deliveredAny = true;
+            } else {
+              applyVerifiedLocal(key, it.id, out, {
+                text: it.text,
+                agent: it.agent,
+                model: it.model,
+              });
+            }
+          } catch {
+            // Query unreachable: keep local text, ID and state unchanged.
+          }
+        }
+        if (deliveredAny) {
+          await loadBootstrap(true);
+          void loadMessages({ silent: true });
+        }
+      } finally {
+        autoVerifyRunningRef.current = false;
+      }
+    })();
+    return () => window.clearTimeout(retryTimer);
+  }, [
+    bootstrap,
+    autoVerifyTick,
+    projectId,
+    currentThreadId,
+    bridge,
+    applyLocalQueue,
+    applyVerifiedLocal,
+    loadBootstrap,
+    loadMessages,
+  ]);
+
   const handleQueueVerify = React.useCallback(
     async (id: string): Promise<boolean> => {
       if (!beginQueueOp(id, 'verify')) return false;
@@ -1560,7 +1668,7 @@ export function ChatView({
             setQueueError(null);
             setQueueNotice('服务端确认尚未收到这条消息，可安全重试');
           } else if (delivery === 'absent') {
-            setQueueError('服务端当前无此消息记录且历史不完整，无法确认是否已送达；内容已保留');
+            setQueueError('服务端当前无此消息记录且历史不完整，未确认是否送达；不会自动重试，内容已保留');
           } else if (delivery === 'uncertain' || delivery === 'unknown') {
             setQueueError('状态未知：仍未确认是否已送达；请核对对话后再决定是否重试');
           } else if (delivery === 'sending') {
@@ -1612,7 +1720,8 @@ export function ChatView({
         threadId: currentThreadId,
         requestId: createQueueRequestId(),
       });
-      if (!res || res.ok === false) throw new Error(res?.error || '继续发送失败，请重试');
+      const resumeErr = queueResultError(res, '继续发送失败，请重试');
+      if (resumeErr) throw resumeErr;
       await loadBootstrap(true);
       return true;
     } catch (e) {
@@ -1836,12 +1945,13 @@ export function ChatView({
             busyId={queueBusy.id}
             busyAction={queueBusy.action}
             error={queueError}
-            notice={queueNotice}
+            notice={queueNotice || targetQueue.recoverError || null}
             onEdit={handleQueueEdit}
             onDiscard={handleQueueDiscard}
             onResend={handleQueueResend}
             onResume={handleResumeQueue}
             onVerify={handleQueueVerify}
+            onRemoveLocal={handleQueueRemoveLocal}
           />
           <Composer
             ref={composerRef}

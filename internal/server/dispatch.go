@@ -273,13 +273,50 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 }
 
 // reviveLocked is revive with the caller already holding the thread lock.
-// Queue operations use it so revival and enqueue are one serialized action.
 func (s *Server) reviveLocked(p projects.Project, t projects.Thread, q rpc.Request) error {
+	return s.reviveSessionLocked(p, t, q, false)
+}
+
+// reviveForQueueLocked revives an ended thread for queued/user continuation.
+// Unlike manual revive, it refuses to guess or open a fresh blank session when
+// the original session record is unknown, unreadable, empty or mismatched.
+func (s *Server) reviveForQueueLocked(p projects.Project, t projects.Thread, q rpc.Request) error {
+	return s.reviveSessionLocked(p, t, q, true)
+}
+
+func (s *Server) reviveSessionLocked(p projects.Project, t projects.Thread, q rpc.Request, requireOriginal bool) error {
+	if fresh := s.project(p.ID); fresh.ID != "" {
+		p = fresh
+	}
+	if cur, ok := p.Thread(t.ID); ok {
+		t = cur
+	}
 	if q.Model != "" || q.Effort != "" {
 		t.Model, t.Effort = q.Model, q.Effort
 	}
 	spec := specOf(p, t, t.N == 0)
-	if t.Record != "" {
+	if requireOriginal {
+		if t.Record == "" {
+			return errors.New("原会话身份尚未确认，已保留原会话上下文与待发队列")
+		}
+		if s.run.Messages == nil {
+			return errors.New("原会话记录暂不可读，已保留原会话上下文与待发队列")
+		}
+		page, err := s.run.Messages(spec.Root, t.Agent, "", t.Record, "")
+		if err != nil || len(page.Messages) == 0 {
+			return errors.New("原会话记录暂时不可读或为空，已保留原会话上下文与待发队列")
+		}
+		for _, m := range page.Messages {
+			if m.ID == "" || !strings.Contains(m.ID, ":") {
+				continue
+			}
+			if !strings.HasPrefix(m.ID, t.Record+":") {
+				return errors.New("原会话记录与线程身份不匹配，已保留原会话上下文与待发队列")
+			}
+			break
+		}
+		spec.Resume = t.Record
+	} else if t.Record != "" && s.run.Messages != nil {
 		// A session that never got a message was not saved by its CLI.
 		if page, err := s.run.Messages(spec.Root, t.Agent, "", t.Record, ""); err == nil && len(page.Messages) > 0 {
 			spec.Resume = t.Record
@@ -324,7 +361,7 @@ func (s *Server) reviveLocked(p projects.Project, t projects.Thread, q rpc.Reque
 			// A new program replaces the old one, so an old Stop marker no
 			// longer describes its turn.
 			kept.StoppedAt = 0
-			if spec.Resume == "" {
+			if spec.Resume == "" && !requireOriginal {
 				kept.Record, kept.Briefs = "", nil
 			}
 		})

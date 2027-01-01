@@ -15,6 +15,7 @@ export interface SendQueueTrayProps {
   onResend: (id: string) => Promise<boolean>;
   onResume: () => Promise<boolean>;
   onVerify: (id: string) => Promise<boolean>;
+  onRemoveLocal: (id: string) => Promise<boolean>;
 }
 
 export function SendQueueTray({
@@ -29,6 +30,7 @@ export function SendQueueTray({
   onResend,
   onResume,
   onVerify,
+  onRemoveLocal,
 }: SendQueueTrayProps) {
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editDraft, setEditDraft] = React.useState('');
@@ -57,6 +59,7 @@ export function SendQueueTray({
   }, [items, editingId, retryConfirmId]);
 
   if (items.length === 0 && !paused && !error && !notice) return null;
+  const hasAbsent = items.some((it) => it.state === 'absent');
 
   const startEdit = (item: DisplayQueueItem) => {
     setEditingId(item.id);
@@ -121,6 +124,7 @@ export function SendQueueTray({
               item.state !== 'sending' && item.state !== 'absent' && item.state !== 'unknown';
             const canRetry =
               item.state === 'uncertain' || item.state === 'error' || item.state === 'never';
+            const canRemoveLocal = item.state === 'absent';
             const canVerify =
               item.state === 'uncertain' || item.state === 'absent' || item.state === 'unknown';
             const confirmingRetry = retryConfirmId === item.id;
@@ -224,6 +228,18 @@ export function SendQueueTray({
                             {busy && busyAction === 'verify' ? '核实中…' : '核实'}
                           </button>
                         )}
+                        {canRemoveLocal && (
+                          <button
+                            type="button"
+                            className="siu-queue-btn is-primary"
+                            disabled={busy}
+                            title="仅从本地列表移除，不执行服务端撤回，也不撤销已送达的内容"
+                            onClick={() => void onRemoveLocal(item.id)}
+                            aria-label={`仅本地移除（不撤销已送达内容）：${item.text.slice(0, 24)}`}
+                          >
+                            仅本地移除
+                          </button>
+                        )}
                         {canRetry && (
                           <button
                             type="button"
@@ -267,6 +283,11 @@ export function SendQueueTray({
         </div>
       )}
 
+      {hasAbsent && (
+        <div className="siu-queue-notice" role="status">
+          部分消息因回执历史不完整无法确认状态，系统不会自动重试或删除；「仅本地移除」只清理本地列表，不会撤销已送达内容。
+        </div>
+      )}
       {notice && (
         <div className="siu-queue-notice" role="status">
           {notice}

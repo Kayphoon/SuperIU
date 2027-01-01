@@ -22,19 +22,20 @@ import (
 // add a wrapper object around parts.
 
 type Project struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	Path        string      `json:"path"`
-	Machine     string      `json:"machine,omitempty"`
-	Remote      bool        `json:"remote,omitempty"`
-	Color       string      `json:"color,omitempty"`
-	Archived    bool        `json:"archived,omitempty"`
-	LeadAgent   string      `json:"leadAgent,omitempty"`
-	LeadModel   string      `json:"leadModel,omitempty"`
-	LeadStatus  string      `json:"leadStatus,omitempty"`
-	Queue       []QueueItem `json:"queue,omitempty"`
-	QueuePaused bool        `json:"queuePaused,omitempty"`
-	NativeSteer bool        `json:"nativeSteer"`
+	ID                string      `json:"id"`
+	Name              string      `json:"name"`
+	Path              string      `json:"path"`
+	Machine           string      `json:"machine,omitempty"`
+	Remote            bool        `json:"remote,omitempty"`
+	Color             string      `json:"color,omitempty"`
+	Archived          bool        `json:"archived,omitempty"`
+	LeadAgent         string      `json:"leadAgent,omitempty"`
+	LeadModel         string      `json:"leadModel,omitempty"`
+	LeadStatus        string      `json:"leadStatus,omitempty"`
+	Queue             []QueueItem `json:"queue,omitempty"`
+	QueuePaused       bool        `json:"queuePaused,omitempty"`
+	QueueRecoverError string      `json:"queueRecoverError,omitempty"`
+	NativeSteer       bool        `json:"nativeSteer"`
 }
 
 // QueueItem is one durable outgoing message waiting for a thread's CLI.
@@ -50,29 +51,30 @@ type StepItem struct {
 }
 
 type WorkerThread struct {
-	ID             string      `json:"id"`
-	ProjectID      string      `json:"projectId"`
-	TaskID         string      `json:"taskId,omitempty"`
-	Batch          string      `json:"batch,omitempty"`
-	Title          string      `json:"title"`
-	Agent          string      `json:"agent"`
-	Model          string      `json:"model,omitempty"`
-	Status         string      `json:"status"`
-	Gtd            string      `json:"gtd,omitempty"`
-	Summary        string      `json:"summary,omitempty"`
-	Steps          []StepItem  `json:"steps,omitempty"`
-	StepDone       int         `json:"stepDone,omitempty"`
-	StepTotal      int         `json:"stepTotal,omitempty"`
-	LastNote       string      `json:"lastNote,omitempty"`
-	Worktree       string      `json:"worktree,omitempty"`
-	Branch         string      `json:"branch,omitempty"`
-	ContextPercent int         `json:"contextPercent,omitempty"`
-	CostUsd        float64     `json:"costUsd,omitempty"`
-	UpdatedAt      string      `json:"updatedAt"`
-	Unread         bool        `json:"unread,omitempty"`
-	Queue          []QueueItem `json:"queue,omitempty"`
-	QueuePaused    bool        `json:"queuePaused,omitempty"`
-	NativeSteer    bool        `json:"nativeSteer"`
+	ID                string      `json:"id"`
+	ProjectID         string      `json:"projectId"`
+	TaskID            string      `json:"taskId,omitempty"`
+	Batch             string      `json:"batch,omitempty"`
+	Title             string      `json:"title"`
+	Agent             string      `json:"agent"`
+	Model             string      `json:"model,omitempty"`
+	Status            string      `json:"status"`
+	Gtd               string      `json:"gtd,omitempty"`
+	Summary           string      `json:"summary,omitempty"`
+	Steps             []StepItem  `json:"steps,omitempty"`
+	StepDone          int         `json:"stepDone,omitempty"`
+	StepTotal         int         `json:"stepTotal,omitempty"`
+	LastNote          string      `json:"lastNote,omitempty"`
+	Worktree          string      `json:"worktree,omitempty"`
+	Branch            string      `json:"branch,omitempty"`
+	ContextPercent    int         `json:"contextPercent,omitempty"`
+	CostUsd           float64     `json:"costUsd,omitempty"`
+	UpdatedAt         string      `json:"updatedAt"`
+	Unread            bool        `json:"unread,omitempty"`
+	Queue             []QueueItem `json:"queue,omitempty"`
+	QueuePaused       bool        `json:"queuePaused,omitempty"`
+	QueueRecoverError string      `json:"queueRecoverError,omitempty"`
+	NativeSteer       bool        `json:"nativeSteer"`
 }
 
 type FeatureTask struct {
@@ -912,10 +914,24 @@ func BridgeScript() string {
     }).then(function (r) {
       return r.text().then(function (t) {
         var data = {};
+        var parseFailed = false;
         if (t) {
-          try { data = JSON.parse(t); } catch (e) { data = { error: t }; }
+          try { data = JSON.parse(t); } catch (e) { parseFailed = true; }
+        } else {
+          parseFailed = true;
         }
-        if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
+        var strictQueue = method.indexOf('Queue') >= 0 || method === 'enqueueMessage' || method === 'steerMessage';
+        if (r.ok && parseFailed && (t || strictQueue)) {
+          var perr = new Error('incomplete or invalid response body');
+          perr.uncertain = true;
+          throw perr;
+        }
+        if (!r.ok) {
+          var err = new Error(data.error || ('HTTP ' + r.status));
+          if (data && data.businessError) err.businessRejected = true;
+          if (data && data.uncertain) err.uncertain = true;
+          throw err;
+        }
         return data;
       });
     });

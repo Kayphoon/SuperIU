@@ -43,6 +43,9 @@ type record struct {
 	stillSince       int64
 	retryAt          int64
 	recoverAt        int64
+	recoverFails     int
+	recoverStopped   bool
+	recoverErr       string
 	endedAt          int64
 	delivering       bool
 	recovering       bool
@@ -265,7 +268,7 @@ func (s *Server) sweep() {
 				deliver = append(deliver, t)
 			}
 		case "ended":
-			if !kept.recovering && kept.endedAt != 0 && now-kept.endedAt >= recoverSettleMS && now >= kept.recoverAt && s.canAutoRecoverEnded(byThread[t.ID], t, view.State) {
+			if !kept.recovering && !kept.recoverStopped && kept.endedAt != 0 && now-kept.endedAt >= recoverSettleMS && now >= kept.recoverAt && s.canAutoRecoverEnded(byThread[t.ID], t, view.State) {
 				kept.recovering = true
 				kept.recoverAt = now + retryMS
 				recover = append(recover, t)
@@ -310,7 +313,7 @@ func (s *Server) canAutoRecoverEnded(p *projects.Project, t projects.Thread, sta
 	if p == nil || p.Archived || p.Held != "" || p.NextID != "" || state != "ended" {
 		return false
 	}
-	if t.Pane == "" || t.QueuePaused || t.StoppedAt != 0 || len(t.Queue) == 0 {
+	if t.Pane == "" || t.QueuePaused || t.StoppedAt != 0 || t.Record == "" || len(t.Queue) == 0 {
 		return false
 	}
 	head := t.Queue[0]
@@ -318,8 +321,9 @@ func (s *Server) canAutoRecoverEnded(p *projects.Project, t projects.Thread, sta
 }
 
 // autoRecoverEndedQueue reopens one ended thread in place after a queued item
-// was left behind by an unexpected exit. The thread lock and queue lock make
-// concurrent sweeps/user requests revive the same thread only once.
+// was left behind by an unexpected exit. Thread lock serializes same-thread
+// revival; no global queueIDs lock is held across Start/IO. Failures back off
+// (5s, 20s) and stop after 3 tries with a visible recoverable QueueRecoverError.
 func (s *Server) autoRecoverEndedQueue(projectID string, scheduled projects.Thread) {
 	defer func() {
 		s.live.mu.Lock()
@@ -328,8 +332,6 @@ func (s *Server) autoRecoverEndedQueue(projectID string, scheduled projects.Thre
 		s.live.mu.Unlock()
 		s.live.poke()
 	}()
-	s.queueIDs.Lock()
-	defer s.queueIDs.Unlock()
 	lock := s.live.thread(scheduled.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -344,9 +346,30 @@ func (s *Server) autoRecoverEndedQueue(projectID string, scheduled projects.Thre
 	if s.view(t.ID).State != "ended" || !s.canAutoRecoverEnded(&p, t, "ended") {
 		return
 	}
-	if err := s.reviveLocked(p, t, rpc.Request{}); err != nil {
+	if err := s.reviveForQueueLocked(p, t, rpc.Request{}); err != nil {
+		now := time.Now().UnixMilli()
+		s.live.mu.Lock()
+		r := s.live.record(t.ID)
+		r.recoverFails++
+		r.recoverErr = err.Error() + "（原会话与队列已保留，可点击继续发送重试）"
+		switch r.recoverFails {
+		case 1:
+			r.recoverAt = now + 5000
+		case 2:
+			r.recoverAt = now + 20000
+		default:
+			r.recoverStopped = true
+			r.recoverAt = now
+		}
+		s.live.bumpLocked()
+		s.live.mu.Unlock()
 		return
 	}
+	s.live.mu.Lock()
+	r := s.live.record(t.ID)
+	r.recoverFails, r.recoverErr, r.recoverStopped = 0, "", false
+	s.live.bumpLocked()
+	s.live.mu.Unlock()
 	s.live.bump()
 	s.live.poke()
 }

@@ -38,16 +38,16 @@ export function queueTargetKey(projectId: string, threadId?: string): string {
 export function queueForTarget(
   boot: BootstrapData | null | undefined,
   target: QueueTarget,
-): { items: QueueItem[]; paused: boolean } {
+): { items: QueueItem[]; paused: boolean; recoverError?: string } {
   if (!boot) return { items: [], paused: false };
   if (target.threadId && target.threadId.trim() !== '') {
     const thread = (boot.threads ?? []).find(
       (t) => t.id === target.threadId && (!t.projectId || t.projectId === target.projectId),
     );
-    return { items: thread?.queue ?? [], paused: !!thread?.queuePaused };
+    return { items: thread?.queue ?? [], paused: !!thread?.queuePaused, recoverError: thread?.queueRecoverError };
   }
   const project = (boot.projects ?? []).find((p) => p.id === target.projectId);
-  return { items: project?.queue ?? [], paused: !!project?.queuePaused };
+  return { items: project?.queue ?? [], paused: !!project?.queuePaused, recoverError: project?.queueRecoverError };
 }
 
 export function loadLocalQueue(): LocalQueueItem[] {
@@ -190,16 +190,75 @@ export function errorText(e: unknown, fallback: string): string {
   return fallback;
 }
 
+interface ClassifiedError extends Error {
+  businessRejected?: boolean;
+  businessError?: boolean;
+  uncertain?: boolean;
+  delivery?: string;
+}
+
+/** Build a classified Error from a structured QueueOpResult without losing flags. */
+export function queueResultError(
+  res: { ok?: boolean; error?: string; businessError?: boolean; uncertain?: boolean; delivery?: string } | undefined | null,
+  fallback: string,
+): Error | null {
+  if (res && res.ok !== false) return null;
+  const err = new Error((res && res.error) || fallback) as ClassifiedError;
+  if (res?.uncertain) err.uncertain = true;
+  if (res?.businessError) {
+    err.businessRejected = true;
+    err.businessError = true;
+  }
+  if (res?.delivery) err.delivery = res.delivery;
+  return err;
+}
+
+/**
+ * True only for ambiguous transport/receipt-loss failures (EOF, truncated or
+ * invalid response body, timeout, connection reset/broken pipe, SSH 255) where
+ * the server may already have applied the mutation. Explicit business
+ * rejections and parameter errors always return false.
+ */
 export function isUnknownDeliveryError(e: unknown): boolean {
+  if (e && typeof e === 'object') {
+    const ce = e as ClassifiedError;
+    if (ce.businessRejected || ce.businessError || ce.uncertain === false) return false;
+    if (ce.uncertain === true) return true;
+  }
   const msg = errorText(e, '').toLowerCase();
+  if (!msg) return true; // empty thrown failure on a fetch/mutation is unconfirmed
   return (
+    /\beof\b/.test(msg) ||
     msg.includes('result unknown') ||
+    msg.includes('incomplete or oversized') ||
+    msg.includes('incomplete response') ||
+    msg.includes('empty reply') ||
+    msg.includes('empty superiud response') ||
+    msg.includes('empty response') ||
+    msg.includes('incomplete or invalid response') ||
+    msg.includes('invalid superiud response') ||
+    msg.includes('unexpected end of json') ||
+    msg.includes('exit status 255') ||
+    msg.includes('ssh') ||
     msg.includes('timeout') ||
     msg.includes('timed out') ||
+    msg.includes('deadline exceeded') ||
+    msg.includes('broken pipe') ||
+    msg.includes('connection reset') ||
+    msg.includes('connection refused') ||
+    msg.includes('connection closed') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('epipe') ||
+    msg.includes('etimedout') ||
     msg.includes('failed to fetch') ||
-    msg.includes('network') ||
-    msg.includes('connection') ||
-    msg.includes('econn')
+    msg.includes('networkerror') ||
+    msg.includes('network error') ||
+    msg.includes('load failed') ||
+    msg.includes('http 502') ||
+    msg.includes('http 503') ||
+    msg.includes('http 504') ||
+    msg.includes('http 408')
   );
 }
 
@@ -230,7 +289,7 @@ export function queueStateLabel(state: string, source: 'server' | 'local'): stri
   if (state === 'sending') return '发送中…';
   if (state === 'uncertain' || state === 'unknown') return '状态未知';
   if (state === 'never') return '未送达';
-  if (state === 'absent') return '不存在';
+  if (state === 'absent') return '未确认';
   if (state === 'error') return '未发送';
   if (state === 'queued') return source === 'local' ? '提交中…' : '排队中';
   if (state === 'delivered') return '已发送';

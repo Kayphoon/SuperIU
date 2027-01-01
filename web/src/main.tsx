@@ -57,8 +57,26 @@ function makeFallbackBridge(): ApiBridge {
       body: JSON.stringify(args === undefined ? {} : args),
     }).then(async (res) => {
       const text = await res.text();
-      const data = text ? JSON.parse(text) : {};
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      let data: Record<string, unknown> = {};
+      let parseFailed = false;
+      if (text) {
+        try { data = JSON.parse(text) as Record<string, unknown>; } catch { parseFailed = true; }
+      } else {
+        parseFailed = true;
+      }
+      const strictQueue = method.includes('Queue') || method === 'enqueueMessage' || method === 'steerMessage';
+      if (res.ok && parseFailed && (text || strictQueue)) {
+        throw Object.assign(new Error('incomplete or invalid response body'), { uncertain: true });
+      }
+      if (!res.ok) {
+        const err = new Error((data.error as string) || `HTTP ${res.status}`) as Error & {
+          businessRejected?: boolean;
+          uncertain?: boolean;
+        };
+        if (data.businessError) err.businessRejected = true;
+        if (data.uncertain) err.uncertain = true;
+        throw err;
+      }
       return data as T;
     });
   };

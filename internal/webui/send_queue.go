@@ -60,6 +60,36 @@ type QueueOpResult struct {
 	At       int64  `json:"at,omitempty"`
 	Text     string `json:"text,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// BusinessError marks an explicit superiud/param rejection. Uncertain marks
+	// an ambiguous transport/receipt failure (EOF, truncated body, timeout,
+	// SSH 255): the mutation may have taken effect, so the client must verify
+	// read-only with the original item ID and never assume rejection or resend.
+	BusinessError bool `json:"businessError,omitempty"`
+	Uncertain     bool `json:"uncertain,omitempty"`
+}
+
+// explicitQueueRejection reports errors that provably did not reach or were
+// explicitly refused by superiud before queue mutation (local param checks,
+// unknown target, unknown op, 4xx HTTP refusal).
+func explicitQueueRejection(err error) bool {
+	var be rpcBusinessError
+	if errors.As(err, &be) {
+		return true
+	}
+	var he httpStatusError
+	if errors.As(err, &he) {
+		return he.code >= 400 && he.code < 500
+	}
+	msg := err.Error()
+	if errors.Is(err, errQueueUnsupported) || isUnknownOpError(err) {
+		return true
+	}
+	for _, prefix := range []string{"消息内容为空", "缺少待发消息 ID", "unknown project:", "unknown thread in project:", "thread not found", "消息 ID 无效", "invalid prompt"} {
+		if strings.Contains(msg, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func queueResult(out rpc.Response) QueueOpResult {
@@ -148,11 +178,28 @@ func (s *HTTPServer) handleSendQueueAPI(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		var be rpcBusinessError
+		if errors.As(err, &be) {
+			res := queueResult(be.resp)
+			res.Ok = false
+			res.BusinessError = true
+			res.Error = be.msg
+			writeJSON(w, http.StatusOK, res)
+			return
+		}
+		if explicitQueueRejection(err) {
+			writeJSON(w, http.StatusOK, QueueOpResult{Ok: false, BusinessError: true, Error: err.Error()})
+			return
+		}
+		// Transport / receipt-loss failure: never report as a clean refusal.
+		writeJSON(w, http.StatusOK, QueueOpResult{Ok: false, Uncertain: true, Error: err.Error()})
 		return
 	}
-	if result.Error != "" && !result.Ok {
-		writeError(w, http.StatusBadGateway, result.Error)
+	if result.Error != "" {
+		if !result.Ok {
+			result.BusinessError = true
+		}
+		writeJSON(w, http.StatusOK, result)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

@@ -77,6 +77,15 @@ func (t *Thread) AddQueueReceipt(id, state string, at int64) {
 	}
 	t.Receipts = append(t.Receipts, QueueReceipt{ID: id, State: state, At: at})
 	if extra := len(t.Receipts) - keptQueueReceipts; extra > 0 {
+		floor := int64(1)
+		for _, r := range t.Receipts[:extra] {
+			if r.At >= floor {
+				floor = r.At
+			}
+		}
+		if floor > t.ReceiptsFloorAt {
+			t.ReceiptsFloorAt = floor
+		}
 		t.Receipts = slices.Delete(t.Receipts, 0, extra)
 		t.ReceiptsOverflow = true
 	}

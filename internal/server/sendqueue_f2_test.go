@@ -12,6 +12,20 @@ import (
 	"github.com/Kayphoon/SuperIU/internal/rpc"
 )
 
+func giveF2Record(t *testing.T, s *Server, f *fakeRun, id string) {
+	t.Helper()
+	rec := "rec-" + id
+	f.Lock()
+	f.pages[rec] = []harness.Message{{ID: rec + ":1:0", Role: "user", Text: "earlier"}}
+	f.Unlock()
+	if err := s.store.ChangeThread(id, func(th *projects.Thread) error {
+		th.Record = rec
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func fastReviveSettle(t *testing.T) {
 	t.Helper()
 	oldRecover, oldRevive := recoverSettleMS, reviveSettleMS
@@ -153,6 +167,7 @@ func TestF2EndedQueueRecoveryHonorsPauseUnknownAndRunsOnce(t *testing.T) {
 	fastReviveSettle(t)
 	// Unexpected exit with a known queued item: recover and deliver once.
 	s, f, p, id := workingMain(t)
+	giveF2Record(t, s, f, id)
 	if out := s.call(rpc.Request{Op: "enqueue", Project: p, Thread: id, Item: "q-exit", Text: "队列恢复", RequestID: "f2-q1"}); out.Error != "" {
 		t.Fatal(out)
 	}
@@ -176,6 +191,7 @@ func TestF2EndedQueueRecoveryHonorsPauseUnknownAndRunsOnce(t *testing.T) {
 
 	// Explicit pause/stop: exiting must not auto-start or deliver.
 	s2, f2, p2, id2 := workingMain(t)
+	giveF2Record(t, s2, f2, id2)
 	if out := s2.call(rpc.Request{Op: "enqueue", Project: p2, Thread: id2, Item: "q-paused", Text: "暂停恢复", RequestID: "f2-q2"}); out.Error != "" {
 		t.Fatal(out)
 	}
@@ -257,6 +273,7 @@ func TestF2EndedQueueRecoveryWaitsForTerminalSettle(t *testing.T) {
 	fastReviveSettle(t)
 	recoverSettleMS = 50
 	s, f, p, id := workingMain(t)
+	giveF2Record(t, s, f, id)
 	if out := s.call(rpc.Request{Op: "enqueue", Project: p, Thread: id, Item: "q-settle", Text: "等待终端释放", RequestID: "f2-s1"}); out.Error != "" {
 		t.Fatal(out)
 	}
@@ -278,6 +295,7 @@ func TestF2EndedQueueRecoveryWaitsForTerminalSettle(t *testing.T) {
 func TestF2EndedConcurrentAndSteerTargetSameThread(t *testing.T) {
 	fastReviveSettle(t)
 	s, f, p, id := workingMain(t)
+	giveF2Record(t, s, f, id)
 	f.set("pane-pi", harness.Observation{Ended: true}, ">")
 	s.settle()
 	specsBefore := len(f.specs)

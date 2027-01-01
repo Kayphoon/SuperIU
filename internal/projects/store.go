@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 type State struct {
@@ -20,7 +21,7 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 7
+const stateVersion = 8
 
 // ContextFile is a reference relative to the project's root.
 type ContextFile struct {
@@ -237,6 +238,9 @@ type Thread struct {
 	Seen        int64      `json:",omitempty"`
 	Queue       []Outgoing `json:",omitempty"`
 	QueuePaused bool       `json:",omitempty"`
+	// QueuePauseSource distinguishes a user's manual Stop ("manual") from a
+	// project hold ("project"). Project hold/resume never clears manual pause.
+	QueuePauseSource string `json:",omitempty"`
 	// Receipts are bounded terminal outcomes for sent-queue item IDs. They
 	// keep no message body: the body exists only in Queue until it is typed or
 	// discarded. Older receipts fall out once the bounded history is full.
@@ -245,6 +249,11 @@ type Thread struct {
 	// incomplete (older state format or pruned receipts), so absence cannot be
 	// reported as proven non-delivery.
 	ReceiptsOverflow bool `json:",omitempty"`
+	// ReceiptsFloorAt is the server timestamp below which receipt history may
+	// be incomplete on this thread (pruning watermark or v5 upgrade time).
+	// Receipt history is scoped per thread; an overflow on one thread never
+	// makes another thread's unseen ID look absent.
+	ReceiptsFloorAt int64 `json:",omitempty"`
 }
 
 // Outgoing is a message on its way into a thread's terminal. Its state is on
@@ -405,13 +414,35 @@ func (state *State) upgrade() {
 	state.Version = stateVersion
 	for i := range state.Projects {
 		p := &state.Projects[i]
-		if previous < 7 {
-			// Version 6 and earlier kept no overflow marker, and older formats
-			// kept no receipt history at all. Only keep "never seen" provable
-			// when the old history was clearly smaller than the bound.
+		if previous < 8 {
+			now := time.Now().UnixMilli()
+			heldProject := p.Held != ""
 			p.EachThread(func(t *Thread) {
-				if previous < 6 || len(t.Receipts) >= keptQueueReceipts {
+				if previous < 6 {
+					// v5 and earlier kept no receipts at all: only IDs newer than
+					// the upgrade time (with clock-skew margin) can be proven unseen.
 					t.ReceiptsOverflow = true
+					if now > t.ReceiptsFloorAt {
+						t.ReceiptsFloorAt = now
+					}
+				} else if t.ReceiptsOverflow || len(t.Receipts) >= keptQueueReceipts {
+					// Pruned v6/v7 history: floor is the oldest retained receipt
+					// timestamp (or now when nothing was retained).
+					t.ReceiptsOverflow = true
+					floor := now
+					if len(t.Receipts) > 0 && t.Receipts[0].At > 0 && t.Receipts[0].At < floor {
+						floor = t.Receipts[0].At
+					}
+					if floor > t.ReceiptsFloorAt {
+						t.ReceiptsFloorAt = floor
+					}
+				}
+				if t.QueuePaused && t.QueuePauseSource == "" {
+					if heldProject {
+						t.QueuePauseSource = "project"
+					} else {
+						t.QueuePauseSource = "manual"
+					}
 				}
 			})
 		}

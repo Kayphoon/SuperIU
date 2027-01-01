@@ -115,7 +115,9 @@ type Live struct {
 	Terminal    bool                `json:",omitempty"`
 	Queue       []projects.Outgoing `json:",omitempty"`
 	QueuePaused bool                `json:",omitempty"`
-	Todos       []harness.Todo      `json:",omitempty"`
+	// QueueRecoverError explains a blocked queue recovery that needs explicit retry.
+	QueueRecoverError string         `json:",omitempty"`
+	Todos             []harness.Todo `json:",omitempty"`
 	// Size grows with the session record: fetch messages again when it moves.
 	Size int64 `json:",omitempty"`
 }

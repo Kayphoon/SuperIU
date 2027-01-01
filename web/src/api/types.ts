@@ -18,6 +18,7 @@ export interface Project {
   leadStatus?: 'idle' | 'working' | 'needs_input' | 'error';
   queue?: QueueItem[];
   queuePaused?: boolean;
+  queueRecoverError?: string;
   nativeSteer?: boolean;
 }
 
@@ -50,6 +51,7 @@ export interface WorkerThread {
   unread?: boolean;
   queue?: QueueItem[];
   queuePaused?: boolean;
+  queueRecoverError?: string;
   nativeSteer?: boolean;
 }
 
@@ -271,6 +273,8 @@ export interface QueueOpResult {
   at?: number;
   text?: string;
   error?: string;
+  businessError?: boolean;
+  uncertain?: boolean;
 }
 
 export interface WorkerDetail {
