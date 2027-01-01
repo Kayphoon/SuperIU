@@ -34,6 +34,7 @@ type Project struct {
 	LeadStatus        string      `json:"leadStatus,omitempty"`
 	Queue             []QueueItem `json:"queue,omitempty"`
 	QueuePaused       bool        `json:"queuePaused,omitempty"`
+	QueueProjectHeld  bool        `json:"queueProjectHeld,omitempty"`
 	QueueRecoverError string      `json:"queueRecoverError,omitempty"`
 	NativeSteer       bool        `json:"nativeSteer"`
 }
@@ -73,6 +74,7 @@ type WorkerThread struct {
 	Unread            bool        `json:"unread,omitempty"`
 	Queue             []QueueItem `json:"queue,omitempty"`
 	QueuePaused       bool        `json:"queuePaused,omitempty"`
+	QueueProjectHeld  bool        `json:"queueProjectHeld,omitempty"`
 	QueueRecoverError string      `json:"queueRecoverError,omitempty"`
 	NativeSteer       bool        `json:"nativeSteer"`
 }

@@ -228,6 +228,9 @@ func (s *Server) sweep() {
 	news := make(map[string]news, len(all))
 	for i, t := range all {
 		known[t.ID] = true
+		if len(t.Queue) > 0 {
+			s.pruneDoneAskHeads(byThread[t.ID].ID, t.ID)
+		}
 		// Judge a copy, because reading a screen can take seconds. Only this
 		// function writes the fields that it copies back.
 		s.live.mu.Lock()
@@ -590,19 +593,25 @@ func (s *Server) setQueued(thread, item, state string) error {
 }
 
 func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
+	if p == nil || len(t.Queue) == 0 {
+		return false
+	}
+	// Pause gates apply to EVERY kind of queued item (user, Ask, Report, task
+	// continuation), not only to user prompts.
+	if t.QueuePaused || p.Held == "user" {
+		return false
+	}
 	m := t.Queue[0]
 	if a := p.Ask(m.ID); a != nil {
 		// A busy CLI may defer the relay until after its current reply.
 		// Wait here so BusyAt belongs to the turn that answers the relay.
+		// Completed/answered Asks are stale and never (re)delivered.
 		return !a.Done && (resting(state) || state == "error") && p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID
 	}
 	if p.Report(m.ID) != nil {
 		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)
 	}
-	if t.QueuePaused {
-		return false
-	}
-	allowed := p.Held != "user" || t.ID == p.PrimaryID
+	allowed := p.Held != "user"
 	switch m.Mode {
 	case "user", "steer":
 		// User-queued messages stay on disk (editable/withdrawable) until the
@@ -614,9 +623,45 @@ func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
 	}
 }
 
+// pruneDoneAskHeads drops leading completed Ask relays without sending them so
+// a stale/resolved Ask can never block later valid user messages or be redone.
+func (s *Server) pruneDoneAskHeads(pid, tid string) {
+	t := s.thread(tid)
+	if len(t.Queue) == 0 {
+		return
+	}
+	proj := s.project(pid)
+	a := proj.Ask(t.Queue[0].ID)
+	if a == nil || !a.Done {
+		return
+	}
+	now := time.Now().UnixMilli()
+	s.store.Change(pid, func(p *projects.Project) error {
+		return p.ChangeThread(tid, func(th *projects.Thread) {
+			for len(th.Queue) > 0 {
+				qa := p.Ask(th.Queue[0].ID)
+				if qa == nil || !qa.Done {
+					break
+				}
+				th.AddQueueReceipt(th.Queue[0].ID, "discarded", now)
+				th.Queue = th.Queue[1:]
+			}
+			if len(th.Queue) == 0 && th.QueuePauseSource != "manual" {
+				th.QueuePaused = false
+				th.QueuePauseSource = ""
+				th.QueuePauseGen++
+			}
+		})
+	})
+	s.live.bump()
+}
+
 // deliver types the first queued message once. Only a refusal before typing
 // puts it back. Everything else that fails waits for the user.
 func (s *Server) deliver(project string, t projects.Thread) {
+	if len(t.Queue) == 0 {
+		return
+	}
 	m := t.Queue[0]
 	lock := s.live.thread(t.ID)
 	lock.Lock()
@@ -631,12 +676,18 @@ func (s *Server) deliver(project string, t projects.Thread) {
 	// The user can stop or replace the main chat between a sweep and
 	// delivery. A transferred report needs the new chat's own hand-over.
 	p := s.project(project)
-	var brief string
-	if l := p.Lead(); l != nil && !l.Briefed && t.ID == p.PrimaryID {
+	// A system brief is attached at delivery time and consumed ONLY when Send
+	// confirms it was typed. Queue items always keep the user's raw text.
+	wireText := m.Text
+	briefID := ""
+	if m.Mode == "user" || m.Mode == "steer" {
+		freshT, _ := p.Thread(t.ID)
+		wireText, briefID = s.attach(p, freshT, m.Text)
+	} else if l := p.Lead(); l != nil && !l.Briefed && t.ID == p.PrimaryID {
 		if report := p.Report(m.ID); report != nil {
-			m.Text, brief = s.attach(p, t, reportText(*report))
+			wireText, briefID = s.attach(p, t, reportText(*report))
 		} else if a := p.Ask(m.ID); a != nil {
-			m.Text, brief = s.attach(p, t, relayText(*a))
+			wireText, briefID = s.attach(p, t, relayText(*a))
 		}
 	}
 	state := s.view(t.ID).State
@@ -646,9 +697,12 @@ func (s *Server) deliver(project string, t projects.Thread) {
 			current.Queue[0] != t.Queue[0] || !canDeliver(p, current, state) {
 			return errors.New("queue changed")
 		}
-		briefed(p, t.ID, brief)
 		return p.ChangeThread(t.ID, func(t *projects.Thread) {
-			t.Queue[0].State, t.Queue[0].Text = "sending", m.Text
+			// User-visible queue text stays pure user text while sending.
+			t.Queue[0].State = "sending"
+			if t.Queue[0].Mode != "user" && t.Queue[0].Mode != "steer" && wireText != t.Queue[0].Text {
+				t.Queue[0].Text = wireText
+			}
 		})
 	}); err != nil {
 		return
@@ -656,15 +710,18 @@ func (s *Server) deliver(project string, t projects.Thread) {
 	began := time.Now().UnixMilli()
 	s.live.startDelivery(t.ID, state, s.thread(t.ID).Turn)
 	defer s.live.endDelivery(t.ID)
-	err := s.run.Send(t.Pane, m.Text)
+	err := s.run.Send(t.Pane, wireText)
 	switch {
 	case err == nil:
 		s.markSent(t.ID)
-		// The evidence for the next turn and the acknowledgement must
-		// survive a restart together.
-		s.store.ChangeThread(t.ID, func(t *projects.Thread) error {
-			recordDelivery(t, began, s.live.ackTurn(t.ID, *t))
-			return finishQueueItem(t, m.ID, "delivered", time.Now().UnixMilli())
+		// The evidence for the next turn, brief consumption and the
+		// acknowledgement must survive a restart together, after Send succeeded.
+		s.store.Change(project, func(p *projects.Project) error {
+			briefed(p, t.ID, briefID)
+			return p.ChangeThread(t.ID, func(t *projects.Thread) {
+				recordDelivery(t, began, s.live.ackTurn(t.ID, *t))
+				_ = finishQueueItem(t, m.ID, "delivered", time.Now().UnixMilli())
+			})
 		})
 	case errors.Is(err, harness.ErrNotSent):
 		s.live.refused(t.ID, s.thread(t.ID).Turn)
@@ -736,30 +793,39 @@ func (s *Server) deliverText(p projects.Project, t projects.Thread, text string)
 	case state == "ended" || t.Pane == "" && !s.live.isStarting(t.ID):
 		return rpc.Response{Error: "thread ended"}
 	}
-	if current := s.thread(t.ID); state == "starting" || len(current.Queue) > 0 || t.Pane == "" {
-		if err := s.enqueue(p.ID, t.ID, text); err != nil {
+	freshP := s.project(p.ID)
+	if freshP.ID != "" {
+		p = freshP
+	}
+	if current := s.thread(t.ID); current.QueuePaused {
+		return rpc.Response{Error: "发送已暂停，请先点击「继续发送」恢复队列后再发消息"}
+	} else if p.Held == "user" {
+		return rpc.Response{Error: "项目已暂停，请先恢复项目后再发消息"}
+	} else if state == "starting" || len(current.Queue) > 0 || t.Pane == "" {
+		qid, _ := queueItemIDOf("")
+		_, _, err := s.appendQueued(p, t, qid, text, "user", false)
+		if err != nil {
 			return rpc.Response{Error: err.Error()}
 		}
 		s.live.bump()
 		s.live.poke()
 		return rpc.Response{Delivery: "waiting"}
 	}
-	if fresh := s.project(p.ID); fresh.ID != "" {
-		p = fresh
-	}
-	text, brief := s.attach(p, t, text)
+	wireText, brief := s.attach(p, t, text)
 	began := time.Now().UnixMilli()
 	s.live.startDelivery(t.ID, state, s.thread(t.ID).Turn)
 	defer s.live.endDelivery(t.ID)
-	err := s.run.Send(t.Pane, text)
+	err := s.run.Send(t.Pane, wireText)
 	if errors.Is(err, harness.ErrNotSent) {
 		s.live.refused(t.ID, s.thread(t.ID).Turn)
 		return rpc.Response{Error: "message not sent"}
 	}
-	s.store.Change(p.ID, func(p *projects.Project) error {
-		briefed(p, t.ID, brief)
-		return p.ChangeThread(t.ID, func(t *projects.Thread) { recordDelivery(t, began, s.live.ackTurn(t.ID, *t)) })
-	})
+	if err == nil {
+		s.store.Change(p.ID, func(p *projects.Project) error {
+			briefed(p, t.ID, brief)
+			return p.ChangeThread(t.ID, func(t *projects.Thread) { recordDelivery(t, began, s.live.ackTurn(t.ID, *t)) })
+		})
+	}
 	if err != nil {
 		return rpc.Response{Error: "send failed", Delivery: "uncertain"}
 	}

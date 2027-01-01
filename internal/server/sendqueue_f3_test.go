@@ -91,10 +91,21 @@ func TestF3ReceiptPruneScopedAndBounded(t *testing.T) {
 	if st := s.call(rpc.Request{Op: "queueStatus", Project: pA, Thread: tidC, Item: "plain-fresh-id-on-c"}); st.Error != "" || st.Delivery != "never" {
 		t.Errorf("new thread C fresh ID polluted by A overflow: %+v", st)
 	}
-	// On overflowed thread A, a post-floor wq- ID proves never; a pre-floor ID or
-	// a non-timestamp ID with pruned history stays absent (never pretend never).
-	if st := s.call(rpc.Request{Op: "queueStatus", Project: pA, Thread: tidA, Item: f3WqID(freshMs, "a-new")}); st.Error != "" || st.Delivery != "never" {
-		t.Errorf("overflowed thread A post-floor fresh ID should be never: %+v", st)
+	// F4 conflict resolution (see F4 evidence): a client wq- timestamp never proves
+	// never on an overflowed thread. Unknown stays absent; new enqueue on A still
+	// works idempotently and server queue/receipts prove the real state.
+	if st := s.call(rpc.Request{Op: "queueStatus", Project: pA, Thread: tidA, Item: f3WqID(freshMs, "a-new")}); st.Error != "" || st.Delivery != "absent" {
+		t.Errorf("overflowed thread A unknown post-floor wq- ID must be absent, not never: %+v", st)
+	}
+	aFresh := f3WqID(freshMs, "a-new-server-evidence")
+	if enq := s.call(rpc.Request{Op: "enqueue", Project: pA, Thread: tidA, Item: aFresh, Text: "F3保留目标：溢出线程新消息用服务端证据核实"}); enq.Error != "" {
+		t.Fatalf("new enqueue on overflowed thread A must stay usable: %+v", enq)
+	}
+	if st := s.call(rpc.Request{Op: "queueStatus", Project: pA, Thread: tidA, Item: aFresh}); st.Error != "" || st.Delivery != "waiting" {
+		t.Errorf("real enqueue on overflowed thread A must be proven by server queue (waiting): %+v", st)
+	}
+	if enq2 := s.call(rpc.Request{Op: "enqueue", Project: pA, Thread: tidA, Item: aFresh, Text: "F3保留目标：溢出线程新消息用服务端证据核实"}); enq2.Error != "" {
+		t.Errorf("idempotent retry on overflowed thread A failed: %+v", enq2)
 	}
 	if st := s.call(rpc.Request{Op: "queueStatus", Project: pA, Thread: tidA, Item: "evict-a-000"}); st.Error != "" || st.Delivery != "absent" {
 		t.Errorf("evicted old ID must stay absent, got: %+v", st)
@@ -689,9 +700,19 @@ func TestF3V5UpgradeFloorBoundaryAndLateIDs(t *testing.T) {
 	if st := s.call(rpc.Request{Op: "queueStatus", Project: "pv5", Thread: "tA", Item: "legacy-id-xyz"}); st.Delivery != "absent" {
 		t.Errorf("v5 non-timestamp unknown ID should be absent, got %+v", st)
 	}
-	// Post-floor fresh wq- ID on upgraded tA: never.
-	if st := s.call(rpc.Request{Op: "queueStatus", Project: "pv5", Thread: "tA", Item: f3WqID(afterFloor, "post-v5")}); st.Delivery != "never" {
-		t.Errorf("v5 post-floor fresh ID should be never, got %+v", st)
+	// F4 conflict resolution: upgraded tA lacks complete history, so even a post-floor
+	// wq- ID is conservatively absent; server-side enqueue/status proves real state.
+	postID := f3WqID(afterFloor, "post-v5")
+	if st := s.call(rpc.Request{Op: "queueStatus", Project: "pv5", Thread: "tA", Item: postID}); st.Delivery != "absent" {
+		t.Errorf("v5 incomplete-history unknown post-floor ID must be absent, got %+v", st)
+	}
+	pv5p := s.project("pv5")
+	tAv := s.thread("tA")
+	if _, _, err := s.appendQueued(pv5p, tAv, postID, "v5线程可信服务端入队证据", "user", false); err != nil {
+		t.Fatalf("v5 incomplete thread new appendQueued failed: %+v", err)
+	}
+	if st := s.call(rpc.Request{Op: "queueStatus", Project: "pv5", Thread: "tA", Item: postID}); st.Delivery != "waiting" {
+		t.Errorf("v5 real enqueued item must report server waiting, got %+v", st)
 	}
 	// Sibling thread tB was never upgraded/pruned individually? Both v5 threads got floor; a fresh v6-style thread tNew created later is complete:
 	s.store.ChangeThread("tB", func(th *projects.Thread) error {

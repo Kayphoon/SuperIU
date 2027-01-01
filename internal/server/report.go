@@ -347,41 +347,52 @@ func (s *Server) stop(t projects.Thread) error {
 
 func (s *Server) stopWithSource(t projects.Thread, source string) error {
 	when := time.Now().UnixMilli()
-	fresh := s.thread(t.ID)
-	hadPaused, hadSource, hadStopped, hadBusyAt, hadPane := fresh.QueuePaused, fresh.QueuePauseSource, fresh.StoppedAt, fresh.BusyAt, fresh.Pane
-	if fresh.ID == "" {
-		hadPaused, hadSource, hadStopped, hadBusyAt, hadPane = t.QueuePaused, t.QueuePauseSource, t.StoppedAt, t.BusyAt, t.Pane
-	}
 	if source == "" {
 		source = "manual"
 	}
-	// Interrupt can block while the next sweep already sees an idle CLI. Global
-	// queueIDs is never held across Interrupt; source="project" never downgrades
-	// a manual stop source on A.
+	// Pause state is committed before Interrupt. The thread lock is NOT held
+	// across Interrupt IO, so concurrent resumeQueue/other-thread queue ops do
+	// not block on a slow Interrupt. Generation token protects the rollback.
+	var gen int64
+	var hadPaused bool
+	var hadSource string
+	var hadStopped int64
 	if err := s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
-		if current.Busy && current.BusyAt == hadBusyAt && current.Pane == hadPane {
+		hadPaused, hadSource, hadStopped = current.QueuePaused, current.QueuePauseSource, current.StoppedAt
+		if current.Busy && current.Pane == t.Pane {
 			current.StoppedAt = when
 		}
-		if len(current.Queue) > 0 {
+		// A manual stop pauses the queue even when it is currently empty, so
+		// Ask/Report/user items arriving after the stop cannot slip through.
+		if source == "manual" || len(current.Queue) > 0 {
 			current.QueuePaused = true
 			if current.QueuePauseSource != "manual" || source == "manual" {
 				current.QueuePauseSource = source
 			}
 		}
+		current.QueuePauseGen++
+		gen = current.QueuePauseGen
 		return nil
 	}); err != nil {
 		return err
 	}
+	s.live.bump()
 	err := s.run.Interrupt(t.Pane)
 	if err != nil {
+		// Never overwrite a newer pause/resume (or another stop) that completed
+		// while this Interrupt was in flight.
 		s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
-			if current.StoppedAt == when {
-				current.StoppedAt = hadStopped
+			if current.QueuePauseGen == gen {
+				current.QueuePaused = hadPaused
+				current.QueuePauseSource = hadSource
+				if current.StoppedAt == when {
+					current.StoppedAt = hadStopped
+				}
+				current.QueuePauseGen++
 			}
-			current.QueuePaused = hadPaused
-			current.QueuePauseSource = hadSource
 			return nil
 		})
+		s.live.bump()
 	}
 	s.live.poke()
 	return err
@@ -424,6 +435,7 @@ func (s *Server) resume(p projects.Project) error {
 			}
 			t.QueuePaused = false
 			t.QueuePauseSource = ""
+			t.QueuePauseGen++
 		})
 		return nil
 	})

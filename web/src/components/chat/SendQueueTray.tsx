@@ -6,6 +6,7 @@ import './ChatView.css';
 export interface SendQueueTrayProps {
   items: DisplayQueueItem[];
   paused: boolean;
+  projectHeld?: boolean;
   busyId: string | null;
   busyAction: 'edit' | 'discard' | 'resend' | 'resume' | 'verify' | null;
   error: string | null;
@@ -21,6 +22,7 @@ export interface SendQueueTrayProps {
 export function SendQueueTray({
   items,
   paused,
+  projectHeld,
   busyId,
   busyAction,
   error,
@@ -58,7 +60,7 @@ export function SendQueueTray({
     }
   }, [items, editingId, retryConfirmId]);
 
-  if (items.length === 0 && !paused && !error && !notice) return null;
+  if (items.length === 0 && !paused && !projectHeld && !error && !notice) return null;
   const hasAbsent = items.some((it) => it.state === 'absent');
 
   const startEdit = (item: DisplayQueueItem) => {
@@ -93,15 +95,24 @@ export function SendQueueTray({
 
   return (
     <section className="siu-queue-tray" aria-label="待发送消息">
-      {(items.length > 0 || paused) && (
+      {(items.length > 0 || paused || projectHeld) && (
         <div className="siu-queue-head">
           <span className="siu-queue-title">
             待发消息{items.length > 0 ? ` · ${items.length}` : ''}
           </span>
-          {paused && items.length > 0 && (
-            <span className="siu-queue-pause-note">已停止，待发消息已暂停，不会自动发送</span>
+          {paused && (
+            <span className="siu-queue-pause-note">
+              {items.length > 0
+                ? '已停止，待发消息已暂停，不会自动发送'
+                : '已停止，队列已暂停（新到的消息也不会自动发送）'}
+            </span>
           )}
-          {paused && items.length > 0 && (
+          {!paused && projectHeld && (
+            <span className="siu-queue-pause-note">
+              项目仍处于暂停状态，队列不会自动发送；请先在项目中恢复
+            </span>
+          )}
+          {paused && (
             <button
               type="button"
               className="siu-queue-resume"

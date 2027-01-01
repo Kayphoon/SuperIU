@@ -53,7 +53,7 @@ type Server struct {
 	run         Runner
 	live        liveState
 	calls       calls
-	queueIDs    sync.Mutex        // guards queueClaims and short in-memory ID ownership checks only (never IO)
+	queueIDs    sync.Mutex        // guards only in-memory queueClaims map (microseconds; never disk, locks or IO)
 	queueClaims map[string]string // in-flight item ID -> threadID target claim
 	background  sync.WaitGroup
 	tidier      tidyState
@@ -159,8 +159,9 @@ func (s *Server) snapshot() rpc.Response {
 					m.Text = body
 				}
 			}
-			if v.Queue = t.Queue; ok || t.Progress != nil || v.QueueRecoverError != "" {
+			if v.Queue = t.Queue; ok || t.Progress != nil || v.QueueRecoverError != "" || p.Held != "" {
 				v.QueuePaused = t.QueuePaused
+				v.QueueProjectHeld = p.Held != ""
 				view[t.ID] = withProgress(v, *t)
 			}
 			// These stay on this machine, or travel in the live view.

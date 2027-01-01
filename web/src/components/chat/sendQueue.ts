@@ -38,16 +38,18 @@ export function queueTargetKey(projectId: string, threadId?: string): string {
 export function queueForTarget(
   boot: BootstrapData | null | undefined,
   target: QueueTarget,
-): { items: QueueItem[]; paused: boolean; recoverError?: string } {
+): { items: QueueItem[]; paused: boolean; projectHeld?: boolean; recoverError?: string } {
   if (!boot) return { items: [], paused: false };
   if (target.threadId && target.threadId.trim() !== '') {
     const thread = (boot.threads ?? []).find(
       (t) => t.id === target.threadId && (!t.projectId || t.projectId === target.projectId),
     );
-    return { items: thread?.queue ?? [], paused: !!thread?.queuePaused, recoverError: thread?.queueRecoverError };
+    const proj = (boot.projects ?? []).find((p) => p.id === target.projectId);
+    const projHeld = !!(thread?.queueProjectHeld ?? proj?.queueProjectHeld);
+    return { items: thread?.queue ?? [], paused: !!thread?.queuePaused, projectHeld: projHeld, recoverError: thread?.queueRecoverError };
   }
   const project = (boot.projects ?? []).find((p) => p.id === target.projectId);
-  return { items: project?.queue ?? [], paused: !!project?.queuePaused, recoverError: project?.queueRecoverError };
+  return { items: project?.queue ?? [], paused: !!project?.queuePaused, projectHeld: !!project?.queueProjectHeld, recoverError: project?.queueRecoverError };
 }
 
 export function loadLocalQueue(): LocalQueueItem[] {

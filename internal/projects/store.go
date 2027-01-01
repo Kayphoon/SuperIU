@@ -241,6 +241,9 @@ type Thread struct {
 	// QueuePauseSource distinguishes a user's manual Stop ("manual") from a
 	// project hold ("project"). Project hold/resume never clears manual pause.
 	QueuePauseSource string `json:",omitempty"`
+	// QueuePauseGen increases on every pause/resume mutation. A failed Interrupt
+	// rollback only reverts if its own generation is still current.
+	QueuePauseGen int64 `json:",omitempty"`
 	// Receipts are bounded terminal outcomes for sent-queue item IDs. They
 	// keep no message body: the body exists only in Queue until it is typed or
 	// discarded. Older receipts fall out once the bounded history is full.
@@ -249,10 +252,8 @@ type Thread struct {
 	// incomplete (older state format or pruned receipts), so absence cannot be
 	// reported as proven non-delivery.
 	ReceiptsOverflow bool `json:",omitempty"`
-	// ReceiptsFloorAt is the server timestamp below which receipt history may
-	// be incomplete on this thread (pruning watermark or v5 upgrade time).
-	// Receipt history is scoped per thread; an overflow on one thread never
-	// makes another thread's unseen ID look absent.
+	// ReceiptsFloorAt is audit-only eviction metadata. It never proves an ID
+	// unseen (client clocks can be wrong). Receipt history is scoped per thread.
 	ReceiptsFloorAt int64 `json:",omitempty"`
 }
 
@@ -419,15 +420,13 @@ func (state *State) upgrade() {
 			heldProject := p.Held != ""
 			p.EachThread(func(t *Thread) {
 				if previous < 6 {
-					// v5 and earlier kept no receipts at all: only IDs newer than
-					// the upgrade time (with clock-skew margin) can be proven unseen.
+					// v5 and earlier kept no receipts at all: history incomplete.
 					t.ReceiptsOverflow = true
 					if now > t.ReceiptsFloorAt {
 						t.ReceiptsFloorAt = now
 					}
 				} else if t.ReceiptsOverflow || len(t.Receipts) >= keptQueueReceipts {
-					// Pruned v6/v7 history: floor is the oldest retained receipt
-					// timestamp (or now when nothing was retained).
+					// Pruned v6/v7 history: record audit floor timestamp only.
 					t.ReceiptsOverflow = true
 					floor := now
 					if len(t.Receipts) > 0 && t.Receipts[0].At > 0 && t.Receipts[0].At < floor {

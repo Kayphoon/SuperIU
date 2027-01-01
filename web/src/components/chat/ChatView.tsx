@@ -124,6 +124,7 @@ export function ChatView({
   const queueInFlightRef = React.useRef<Set<string>>(new Set());
   const autoVerifyRunningRef = React.useRef(false);
   const autoVerifyLastRef = React.useRef(0);
+  const autoVerifyTimerRef = React.useRef<number | null>(null);
   const [autoVerifyTick, setAutoVerifyTick] = React.useState(0);
   const applyLocalQueue = React.useCallback(
     (updater: (prev: LocalQueueItem[]) => LocalQueueItem[]) => {
@@ -1557,11 +1558,38 @@ export function ChatView({
 
   // Automatic read-only convergence after reconnect / late-arriving receipts.
   // Only calls verifyQueuedMessage (queueStatus on server). Never auto-resends,
-  // never deletes server items, and pauses while the page is hidden.
+  // never deletes server items, pauses while the page is hidden, and never stalls:
+  // timers live in autoVerifyTimerRef (cleared on unmount / when converged, NOT on
+  // ordinary bootstrap updates while a verify request is in flight), and the
+  // in-flight completion always re-arms a follow-up check when items remain.
+  const scheduleAutoVerify = React.useCallback((delayMs: number) => {
+    if (autoVerifyTimerRef.current !== null) return;
+    autoVerifyTimerRef.current = window.setTimeout(() => {
+      autoVerifyTimerRef.current = null;
+      setAutoVerifyTick((v) => v + 1);
+    }, Math.max(50, delayMs));
+  }, []);
+
   React.useEffect(() => {
-    if (!bridge?.verifyQueuedMessage || !bootstrap) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
-    let retryTimer: number | undefined;
+    return () => {
+      if (autoVerifyTimerRef.current !== null) {
+        window.clearTimeout(autoVerifyTimerRef.current);
+        autoVerifyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const onVis = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        setAutoVerifyTick((v) => v + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  React.useEffect(() => {
     const target = { projectId, threadId: currentThreadId };
     const key = queueTargetKey(projectId, currentThreadId);
     const candidates = localQueueRef.current.filter(
@@ -1573,19 +1601,35 @@ export function ChatView({
           it.state === 'never' ||
           it.state === 'sending'),
     );
-    if (candidates.length === 0 || autoVerifyRunningRef.current) {
+    const clearScheduled = () => {
+      if (autoVerifyTimerRef.current !== null) {
+        window.clearTimeout(autoVerifyTimerRef.current);
+        autoVerifyTimerRef.current = null;
+      }
+    };
+    if (!bridge?.verifyQueuedMessage || !bootstrap || candidates.length === 0) {
+      clearScheduled();
       return;
     }
-    retryTimer = window.setTimeout(() => {
-      setAutoVerifyTick((v) => v + 1);
-    }, 4000);
-    const now = Date.now();
+    if (typeof document !== 'undefined' && document.hidden) {
+      clearScheduled();
+      return;
+    }
     const hasLongTail = candidates.some((c) => c.state === 'absent' || c.state === 'never');
     const minInterval = hasLongTail ? 8000 : 2000;
-    if (now - autoVerifyLastRef.current < minInterval) {
-      return () => window.clearTimeout(retryTimer);
+    if (autoVerifyRunningRef.current) {
+      // A verify request is in flight (e.g. bootstrap just refreshed): ensure a
+      // follow-up tick is scheduled so completion cannot leave the pump idle.
+      scheduleAutoVerify(Math.min(2000, minInterval));
+      return;
     }
-    autoVerifyLastRef.current = now;
+    const sinceLast = Date.now() - autoVerifyLastRef.current;
+    if (sinceLast < minInterval) {
+      scheduleAutoVerify(minInterval - sinceLast);
+      return;
+    }
+    clearScheduled();
+    autoVerifyLastRef.current = Date.now();
     autoVerifyRunningRef.current = true;
     void (async () => {
       try {
@@ -1620,15 +1664,29 @@ export function ChatView({
         }
       } finally {
         autoVerifyRunningRef.current = false;
+        if (mountedRef.current && !(typeof document !== 'undefined' && document.hidden)) {
+          const remaining = localQueueRef.current.some(
+            (it) =>
+              it.targetKey === key &&
+              !it.confirmed &&
+              (it.state === 'uncertain' || it.state === 'absent' || it.state === 'never' || it.state === 'sending'),
+          );
+          if (remaining) {
+            const longTailNow = localQueueRef.current.some(
+              (it) => it.targetKey === key && (it.state === 'absent' || it.state === 'never'),
+            );
+            scheduleAutoVerify(longTailNow ? 8000 : 2000);
+          }
+        }
       }
     })();
-    return () => window.clearTimeout(retryTimer);
   }, [
     bootstrap,
     autoVerifyTick,
     projectId,
     currentThreadId,
     bridge,
+    scheduleAutoVerify,
     applyLocalQueue,
     applyVerifiedLocal,
     loadBootstrap,
@@ -1941,7 +1999,8 @@ export function ChatView({
           />
           <SendQueueTray
             items={displayQueue}
-            paused={targetQueue.paused && displayQueue.length > 0}
+            paused={targetQueue.paused}
+            projectHeld={targetQueue.projectHeld}
             busyId={queueBusy.id}
             busyAction={queueBusy.action}
             error={queueError}

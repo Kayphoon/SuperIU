@@ -1014,19 +1014,6 @@ func (m *MockBridge) mockThreadStatusLocked(projectID, threadID string) (string,
 	return "", false
 }
 
-func wqMockTimestamp(id string) (int64, bool) {
-	if !strings.HasPrefix(id, "wq-") {
-		return 0, false
-	}
-	rest := id[3:]
-	i := strings.IndexByte(rest, '-')
-	if i <= 0 {
-		return 0, false
-	}
-	ms, err := strconv.ParseInt(rest[:i], 36, 64)
-	return ms, err == nil && ms > 0
-}
-
 func (m *MockBridge) addQueueReceiptLocked(key, id, state string) {
 	if id == "" {
 		return
@@ -1045,11 +1032,6 @@ func (m *MockBridge) addQueueReceiptLocked(key, id, state string) {
 		if oldest == "" || r.At < oldestAt {
 			oldest, oldestAt = rid, r.At
 		}
-	}
-	if at, ok := m.queueReceipts[key][oldest]; ok && at.At > m.receiptFloor[key] {
-		m.receiptFloor[key] = at.At
-	} else if m.receiptFloor[key] == 0 {
-		m.receiptFloor[key] = oldestAt
 	}
 	delete(m.queueReceipts[key], oldest)
 	m.receiptOverflow[key] = true
@@ -1393,11 +1375,6 @@ func (m *MockBridge) VerifyQueuedMessage(ctx context.Context, p QueueItemParams)
 		// overflow never pollutes this thread's unseen ID.
 		if m.receiptOverflow[key] {
 			delivery = "absent"
-			if floor := m.receiptFloor[key]; floor > 0 {
-				if ts, ok := wqMockTimestamp(id); ok && ts-5*60*1000 > floor {
-					delivery = "never"
-				}
-			}
 		}
 		return QueueOpResult{Ok: true, ID: id, Delivery: delivery}, nil
 	}

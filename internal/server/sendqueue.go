@@ -1,10 +1,10 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,61 +15,46 @@ import (
 
 var queueItemID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 
-// wqTimestampID matches client-generated sent-queue IDs ("wq-<base36 ms>-...").
-var wqTimestampID = regexp.MustCompile(`^wq-([0-9a-z]+)-`)
-
-// queueReceiptClockSkewMS tolerates modest browser/server clock differences.
-const queueReceiptClockSkewMS = int64(5 * 60 * 1000)
-
 var errForeignQueueID = errors.New("消息属于其他项目或线程")
 
-func queueIDTimestamp(id string) (int64, bool) {
-	m := wqTimestampID.FindStringSubmatch(id)
-	if m == nil {
-		return 0, false
-	}
-	ms, err := strconv.ParseInt(m[1], 36, 64)
-	if err != nil || ms <= 0 {
-		return 0, false
-	}
-	return ms, true
+// threadCanProveNever is true only when this thread's receipt history is
+// provably complete. Client IDs can carry arbitrary timestamps (fast/slow clock
+// or custom IDs), so ID timestamps NEVER prove a message was never delivered.
+// Overflowed/v5 threads return absent for unknown IDs while real enqueue and
+// server queue/receipts still prove actual state idempotently.
+func threadCanProveNever(t projects.Thread, _ string) bool {
+	return t.ReceiptsComplete()
 }
 
-// threadCanProveNever reports whether absence of id from this thread's queue
-// and receipts proves the item was never delivered to this thread. Receipt
-// history is per thread; unrelated threads' pruned receipts never affect it.
-func threadCanProveNever(t projects.Thread, id string) bool {
-	if t.ReceiptsComplete() {
-		return true
+// claimQueueID serializes in-flight requests for one item ID across all targets.
+// It touches only the in-memory queueClaims map under queueIDs (microseconds per
+// critical section) and honors ctx cancellation while waiting, so a stuck Send
+// or revive cannot create unbounded sleep-loop waiters.
+func (s *Server) claimQueueID(ctx context.Context, id, target string) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	ts, ok := queueIDTimestamp(id)
-	return ok && t.ReceiptsFloorAt > 0 && ts-queueReceiptClockSkewMS > t.ReceiptsFloorAt
-}
-
-// claimQueueID serializes in-flight requests for one item ID across targets
-// using an in-memory claim map guarded by queueIDs for nanoseconds only. It
-// never holds queueIDs while waiting and is always safe with thread locks.
-func (s *Server) claimQueueID(id, target string) func() {
 	created := false
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		s.queueIDs.Lock()
 		if s.queueClaims == nil {
 			s.queueClaims = map[string]string{}
 		}
-		cur, busy := s.queueClaims[id]
+		_, busy := s.queueClaims[id]
 		if !busy {
 			s.queueClaims[id] = target
 			created = true
 			s.queueIDs.Unlock()
 			break
 		}
-		if cur == target {
-			// Same target requests serialize on the target thread lock anyway.
-			s.queueIDs.Unlock()
-			break
-		}
 		s.queueIDs.Unlock()
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
 	}
 	return func() {
 		if !created {
@@ -80,7 +65,7 @@ func (s *Server) claimQueueID(id, target string) func() {
 			delete(s.queueClaims, id)
 		}
 		s.queueIDs.Unlock()
-	}
+	}, nil
 }
 
 func (s *Server) setQueueRecoverError(threadID, msg string, stopAuto bool) {
@@ -185,56 +170,65 @@ func queueOutcome(id string, owner queueOwner) rpc.Response {
 // Cross-target ID uniqueness and the insert are one atomic critical section
 // under s.queueIDs (in-memory scan + store transaction, never terminal IO).
 // Callers hold the target thread lock. Returns (id, alreadyPresent, err).
+// appendQueued atomically checks global ownership and appends the item inside
+// ONE store transaction (ChangeState) without holding queueIDs over disk IO or
+// locks. User queue text is stored verbatim (never pre-attached system briefs).
+// Returns (id, alreadyPresent, err). Callers hold the target thread lock.
 func (s *Server) appendQueued(p projects.Project, t projects.Thread, id, text, mode string, front bool) (string, bool, error) {
-	if fresh := s.project(p.ID); fresh.ID != "" {
-		p = fresh
-		if cur, ok := p.Thread(t.ID); ok {
-			t = cur
-		}
-	}
 	if id == "" {
 		id = rand.Text()
 	}
-	attached, brief := s.attach(p, t, text)
-	s.queueIDs.Lock()
-	defer s.queueIDs.Unlock()
-	owner := findQueueOwner(s.store.Snapshot(), id)
-	if owner.found() {
-		if !owner.same(p.ID, t.ID) {
-			return id, false, errForeignQueueID
+	alreadyPresent := false
+	err := s.store.ChangeState(func(state *projects.State) error {
+		owner := findQueueOwner(*state, id)
+		if owner.found() {
+			if !owner.same(p.ID, t.ID) {
+				return errForeignQueueID
+			}
+			alreadyPresent = true
+			return nil
 		}
-		return id, true, nil
-	}
-	existing := false
-	err := s.store.Change(p.ID, func(p *projects.Project) error {
-		if t.ID == p.PrimaryID {
-			p.MarkTidyDue(time.Now().UnixMilli())
+		var targetP *projects.Project
+		for i := range state.Projects {
+			if state.Projects[i].ID == p.ID {
+				targetP = &state.Projects[i]
+				break
+			}
 		}
-		return p.ChangeThread(t.ID, func(t *projects.Thread) {
-			if t.QueueReceipt(id) != nil {
-				existing = true
+		if targetP == nil {
+			return errors.New("项目不存在")
+		}
+		if t.ID == targetP.PrimaryID {
+			targetP.MarkTidyDue(time.Now().UnixMilli())
+		}
+		return targetP.ChangeThread(t.ID, func(cur *projects.Thread) {
+			if cur.QueueReceipt(id) != nil {
+				alreadyPresent = true
 				return
 			}
-			for _, m := range t.Queue {
+			for _, m := range cur.Queue {
 				if m.ID == id {
-					existing = true
+					alreadyPresent = true
 					return
 				}
 			}
-			briefed(p, t.ID, brief)
-			if mode != "steer" && len(t.Queue) == 0 {
-				t.QueuePaused = false
-				t.QueuePauseSource = ""
+			if mode != "steer" && len(cur.Queue) == 0 && cur.QueuePauseSource != "manual" {
+				cur.QueuePaused = false
+				cur.QueuePauseSource = ""
+				cur.QueuePauseGen++
 			}
-			item := projects.Outgoing{ID: id, Text: attached, State: "queued", Mode: mode}
+			item := projects.Outgoing{ID: id, Text: text, State: "queued", Mode: mode}
 			if front {
-				t.Queue = append([]projects.Outgoing{item}, t.Queue...)
+				cur.Queue = append([]projects.Outgoing{item}, cur.Queue...)
 			} else {
-				t.Queue = append(t.Queue, item)
+				cur.Queue = append(cur.Queue, item)
 			}
 		})
 	})
-	return id, existing, err
+	if err != nil && errors.Is(err, errForeignQueueID) {
+		return id, false, err
+	}
+	return id, alreadyPresent, err
 }
 
 // finishQueueItem removes a pending item and records its terminal outcome in
@@ -246,9 +240,10 @@ func finishQueueItem(t *projects.Thread, id, state string, at int64) error {
 		}
 		t.Queue = append(t.Queue[:i:i], t.Queue[i+1:]...)
 		t.AddQueueReceipt(id, state, at)
-		if len(t.Queue) == 0 {
+		if len(t.Queue) == 0 && t.QueuePauseSource != "manual" {
 			t.QueuePaused = false
 			t.QueuePauseSource = ""
+			t.QueuePauseGen++
 		}
 		return nil
 	}
@@ -277,7 +272,12 @@ func (s *Server) enqueueMessage(p projects.Project, t projects.Thread, q rpc.Req
 	if err != nil {
 		return rpc.Response{Error: err.Error()}
 	}
-	release := s.claimQueueID(id, t.ID)
+	claimCtx, cancelClaim := context.WithTimeout(context.Background(), 15*time.Second)
+	release, claimErr := s.claimQueueID(claimCtx, id, t.ID)
+	cancelClaim()
+	if claimErr != nil {
+		return rpc.Response{Error: "同一消息 ID 的处理超时，本次请求未重复入队；请先核实原消息状态"}
+	}
 	defer release()
 	lock := s.live.thread(t.ID)
 	lock.Lock()
@@ -300,7 +300,7 @@ func (s *Server) enqueueMessage(p projects.Project, t projects.Thread, q rpc.Req
 			s.setQueueRecoverError(t.ID, err.Error(), false)
 			s.live.bump()
 			s.live.poke()
-			return rpc.Response{Error: "无法恢复线程：" + err.Error() + "（内容与队列已保留）"}
+			return rpc.Response{Error: "无法恢复线程：" + err.Error() + "（队列中原有消息已保留；本条消息尚未入队，文字已保留在输入框）"}
 		}
 	}
 	_, existing, err := s.appendQueued(p, t, id, text, "user", false)
@@ -334,7 +334,12 @@ func (s *Server) steerMessage(p projects.Project, t projects.Thread, q rpc.Reque
 	if err != nil {
 		return rpc.Response{Error: err.Error()}
 	}
-	release := s.claimQueueID(id, t.ID)
+	claimCtx, cancelClaim := context.WithTimeout(context.Background(), 15*time.Second)
+	release, claimErr := s.claimQueueID(claimCtx, id, t.ID)
+	cancelClaim()
+	if claimErr != nil {
+		return rpc.Response{Error: "同一消息 ID 的处理超时，本次请求未重复入队；请先核实原消息状态"}
+	}
 	defer release()
 	lock := s.live.thread(t.ID)
 	lock.Lock()
@@ -358,7 +363,7 @@ func (s *Server) steerMessage(p projects.Project, t projects.Thread, q rpc.Reque
 			s.setQueueRecoverError(t.ID, err.Error(), false)
 			s.live.bump()
 			s.live.poke()
-			return rpc.Response{Error: "无法恢复线程：" + err.Error() + "（内容与队列已保留）"}
+			return rpc.Response{Error: "无法恢复线程：" + err.Error() + "（队列中原有消息已保留；本条消息尚未入队，文字已保留在输入框）"}
 		}
 		current = s.thread(t.ID)
 		state = s.view(t.ID).State
@@ -430,11 +435,16 @@ func (s *Server) deliverSteerLocked(project, threadID, id string) rpc.Response {
 		return rpc.Response{Error: "待发消息不存在"}
 	}
 	m := t.Queue[0]
+	pFresh := s.project(project)
+	if pFresh.Held == "user" || t.QueuePaused {
+		return rpc.Response{Delivery: "waiting", ID: id}
+	}
 	state := s.view(threadID).State
+	wireText, briefID := s.attach(pFresh, t, m.Text)
 	if err := s.store.Change(project, func(p *projects.Project) error {
 		cur, ok := p.Thread(threadID)
-		if !ok || len(cur.Queue) == 0 || cur.Queue[0].ID != id {
-			return errors.New("待发消息不存在")
+		if !ok || p.Held == "user" || cur.QueuePaused || len(cur.Queue) == 0 || cur.Queue[0].ID != id || cur.Queue[0].State != "queued" {
+			return errors.New("发送已暂停或队列已变化")
 		}
 		return p.ChangeThread(threadID, func(t *projects.Thread) {
 			t.Queue[0].State = "sending"
@@ -445,13 +455,16 @@ func (s *Server) deliverSteerLocked(project, threadID, id string) rpc.Response {
 	began := time.Now().UnixMilli()
 	s.live.startDelivery(threadID, state, s.thread(threadID).Turn)
 	defer s.live.endDelivery(threadID)
-	err := s.run.Send(t.Pane, m.Text)
+	err := s.run.Send(t.Pane, wireText)
 	switch {
 	case err == nil:
 		s.markSent(threadID)
-		s.store.ChangeThread(threadID, func(t *projects.Thread) error {
-			recordDelivery(t, began, s.live.ackTurn(threadID, *t))
-			return finishQueueItem(t, id, "delivered", time.Now().UnixMilli())
+		s.store.Change(project, func(p *projects.Project) error {
+			briefed(p, threadID, briefID)
+			return p.ChangeThread(threadID, func(t *projects.Thread) {
+				recordDelivery(t, began, s.live.ackTurn(threadID, *t))
+				_ = finishQueueItem(t, id, "delivered", time.Now().UnixMilli())
+			})
 		})
 		return rpc.Response{Delivery: "sent", ID: id}
 	case errors.Is(err, harness.ErrNotSent):
@@ -552,9 +565,10 @@ func (s *Server) discardQueuedMessage(p projects.Project, t projects.Thread, q r
 				}
 				current.Queue = append(current.Queue[:i:i], current.Queue[i+1:]...)
 				current.AddQueueReceipt(id, "discarded", now)
-				if len(current.Queue) == 0 {
+				if len(current.Queue) == 0 && current.QueuePauseSource != "manual" {
 					current.QueuePaused = false
 					current.QueuePauseSource = ""
+					current.QueuePauseGen++
 				}
 				return
 			}
@@ -652,17 +666,22 @@ func (s *Server) resumeQueueMessage(p projects.Project, t projects.Thread) rpc.R
 	lock := s.live.thread(t.ID)
 	lock.Lock()
 	defer lock.Unlock()
+	p = s.project(p.ID)
+	if p.Held != "" {
+		return rpc.Response{Error: "项目仍处于暂停状态，请先恢复项目后再继续发送"}
+	}
 	before := s.thread(t.ID)
 	hadPaused, hadSource, hadStopped := before.QueuePaused, before.QueuePauseSource, before.StoppedAt
 	if err := s.store.ChangeThread(t.ID, func(current *projects.Thread) error {
 		current.QueuePaused = false
 		current.QueuePauseSource = ""
 		current.StoppedAt = 0
+		current.QueuePauseGen++
 		return nil
 	}); err != nil {
 		return rpc.Response{Error: err.Error()}
 	}
-	p = s.project(p.ID)
+	s.pruneDoneAskHeads(p.ID, t.ID)
 	current := s.thread(t.ID)
 	state := s.view(t.ID).State
 	if p.ID != "" && len(current.Queue) > 0 && !p.Archived && p.Held == "" &&
@@ -672,6 +691,7 @@ func (s *Server) resumeQueueMessage(p projects.Project, t projects.Thread) rpc.R
 				restored.QueuePaused = hadPaused
 				restored.QueuePauseSource = hadSource
 				restored.StoppedAt = hadStopped
+				restored.QueuePauseGen++
 				return nil
 			})
 			s.setQueueRecoverError(t.ID, err.Error(), false)
@@ -688,8 +708,8 @@ func (s *Server) resumeQueueMessage(p projects.Project, t projects.Thread) rpc.R
 
 // queueStatus verifies an item ID against durable queue entries and receipts.
 // Receipts/history completeness is scoped to the target thread. "never" is
-// returned only when this thread's own history (or its floor timestamp) proves
-// the ID was never seen here; otherwise it returns "absent" so the caller can
+// returned only when this thread's own history is complete (never from client
+// ID timestamps); otherwise it returns "absent" so the caller can
 // offer explicit local removal without ever auto-retrying or auto-deleting.
 func (s *Server) queueStatus(p projects.Project, t projects.Thread, q rpc.Request) rpc.Response {
 	id := strings.TrimSpace(q.Item)
