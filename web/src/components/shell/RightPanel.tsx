@@ -37,6 +37,7 @@ import {
   subscribePageLifecycle,
   trackLifecycleRequest,
 } from '../../lib/visibility';
+import { ViewRecovery } from '../../lib/view-recovery';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -277,19 +278,66 @@ export function RightPanel({
     [bridge],
   );
 
+  const viewRecoveryRef = useRef<ViewRecovery | null>(null);
+  const loadContextRef = useRef<(opts?: boolean | { silent?: boolean; fromRetry?: boolean }) => void>(null);
+
+  useEffect(() => {
+    return () => {
+      viewRecoveryRef.current?.dispose();
+      viewRecoveryRef.current = null;
+    };
+  }, []);
+
+  const getViewRecovery = useCallback((): ViewRecovery => {
+    if (!viewRecoveryRef.current) {
+      viewRecoveryRef.current = new ViewRecovery({
+        isTargetCurrent: (kind, targetKey) =>
+          kind === 'context' && targetKey === projectIdRef.current && activeTabRef.current === 'context',
+        onRetry: (kind, targetKey) => {
+          if (kind !== 'context' || targetKey !== projectIdRef.current) return;
+          void loadContextRef.current?.({ silent: true, fromRetry: true });
+        },
+        onChange: () => {
+          if (!mountedRef.current || isPageHidden()) return;
+          if (activeTabRef.current !== 'context') return;
+          const info = viewRecoveryRef.current?.getEntry('context', projectIdRef.current);
+          if (!info) return;
+          if (info.failed) {
+            setCtxError(
+              info.exhausted
+                ? 'Context 加载多次失败，请检查服务状态后点击重试'
+                : 'Context 加载失败，已保留上次内容，正在自动重试…',
+            );
+          } else {
+            setCtxError(null);
+          }
+        },
+      });
+    }
+    return viewRecoveryRef.current;
+  }, []);
+
   const loadContext = useCallback(
-    async (silent = false) => {
+    async (silentOrOpts: boolean | { silent?: boolean; fromRetry?: boolean } = false) => {
+      const silent = typeof silentOrOpts === 'boolean' ? silentOrOpts : !!silentOrOpts.silent;
+      const fromRetry = typeof silentOrOpts === 'boolean' ? false : !!silentOrOpts.fromRetry;
       const b = resolveBridge(bridge);
       if (!b) {
         if (!silent) setCtxError('未连接 SuperIU 后端');
         return;
       }
       if (isPageHidden()) return;
-      const seq = ++contextReqSeqRef.current;
       const pid = projectId;
+      const vr = getViewRecovery();
+      if (!fromRetry && vr.shouldDeferExternal('context', pid)) {
+        return;
+      }
+      const seq = ++contextReqSeqRef.current;
       if (!silent) setCtxLoading(true);
       try {
-        const data = await trackLifecycleRequest(b.getContext({ projectId }), 'context');
+        const data = await vr.run('context', pid, () =>
+          trackLifecycleRequest(b.getContext({ projectId: pid }), 'context'),
+        );
         if (
           mountedRef.current &&
           seq === contextReqSeqRef.current &&
@@ -300,29 +348,39 @@ export function RightPanel({
           setCtxError(null);
         }
       } catch (e) {
+        // Silent and non-silent failures surface Chinese failure + retry state
+        // while preserving any previously loaded context data. seq guard
+        // prevents late old-project responses from touching current project.
         if (
           mountedRef.current &&
-          !silent &&
           seq === contextReqSeqRef.current &&
           projectIdRef.current === pid &&
           !isPageHidden()
         ) {
-          setCtxError(e instanceof Error ? e.message : '加载 Context 失败');
+          const info = vr.getEntry('context', pid);
+          setCtxError(info?.exhausted ? 'Context 加载多次失败，请检查服务状态后点击重试' : 'Context 加载失败，已保留上次内容，正在自动重试…');
         }
       } finally {
         if (
           mountedRef.current &&
-          !silent &&
           seq === contextReqSeqRef.current &&
-          projectIdRef.current === pid &&
-          !isPageHidden()
+          projectIdRef.current === pid
         ) {
           setCtxLoading(false);
         }
       }
     },
-    [bridge, projectId],
+    [bridge, projectId, getViewRecovery],
   );
+
+  useEffect(() => {
+    loadContextRef.current = loadContext;
+  }, [loadContext]);
+
+  const retryContextManual = useCallback(async () => {
+    viewRecoveryRef.current?.resetForManual('context', projectIdRef.current);
+    await loadContext();
+  }, [loadContext]);
 
   const loadDiff = useCallback(
     async (silent = false) => {
@@ -467,6 +525,7 @@ export function RightPanel({
     diffReqSeqRef.current += 1;
     detailReqSeqRef.current += 1;
     lastAutoOpenedRef.current = null;
+    viewRecoveryRef.current?.cancelAll(false);
     setContext(null);
     setCtxError(null);
     setCtxLoading(false);
@@ -489,7 +548,8 @@ export function RightPanel({
 
   useEffect(() => {
     if (activeTab === 'context') void loadContext();
-  }, [activeTab, loadContext]);
+    else viewRecoveryRef.current?.cancelTarget('context', projectIdRef.current, false);
+  }, [activeTab, loadContext, projectId]);
 
   useEffect(() => {
     if (activeTab === 'diff') void loadDiff();
@@ -1108,9 +1168,9 @@ export function RightPanel({
     }
     if (ctxError && !context) {
       return (
-        <div className="siu-rp-state">
+        <div className="siu-rp-state" role="alert">
           <span>{ctxError}</span>
-          <button type="button" className="siu-btn siu-btn-sm" onClick={() => void loadContext()}>
+          <button type="button" className="siu-btn siu-btn-sm" onClick={() => void retryContextManual()}>
             重试
           </button>
         </div>
@@ -1123,6 +1183,14 @@ export function RightPanel({
 
     return (
       <div className="siu-rp-context">
+        {ctxError ? (
+          <div className="siu-rp-state siu-rp-context-error" role="alert">
+            <span>{ctxError}</span>
+            <button type="button" className="siu-btn siu-btn-sm" onClick={() => void retryContextManual()}>
+              重试
+            </button>
+          </div>
+        ) : null}
         <section className="siu-ctx-section">
           <button
             type="button"

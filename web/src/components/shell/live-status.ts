@@ -49,6 +49,13 @@ interface ConvRecord extends ConversationSignals {
   turnStart: number;
   endedTurnKey: string | null;
   sig: string;
+  priorTurnKeys?: string[];
+}
+
+interface TurnTombstone {
+  lastTurnKey: string;
+  lastTurnStart: number;
+  endedTurnKeys: string[];
 }
 
 export interface LiveStatusInput {
@@ -126,6 +133,9 @@ function bounded(value: string, max: number): string {
 
 export class LiveStatusStore {
   private convs = new Map<string, ConvRecord>();
+  /** Ended-turn and last-turn tombstones survive visible resume clearSignals
+   *  and reconcile cleanup so replayed old streams cannot resurrect turns. */
+  private tombstones = new Map<string, TurnTombstone>();
   private listeners = new Set<() => void>();
   private version = 0;
   private attached = false;
@@ -221,9 +231,34 @@ export class LiveStatusStore {
     this.offLifecycle = undefined;
   }
 
+  private recordTombstone(key: string, turnKey: string, turnStart: number, ended: boolean) {
+    if (!turnKey) return;
+    let tb = this.tombstones.get(key);
+    if (!tb) {
+      tb = { lastTurnKey: turnKey, lastTurnStart: turnStart, endedTurnKeys: [] };
+      this.tombstones.set(key, tb);
+      if (this.tombstones.size > 256) {
+        const first = this.tombstones.keys().next().value;
+        if (first && first !== key) this.tombstones.delete(first);
+      }
+    }
+    if (turnStart >= tb.lastTurnStart) {
+      tb.lastTurnStart = turnStart;
+      if (turnKey !== tb.lastTurnKey) {
+        tb.lastTurnKey = turnKey;
+      }
+    }
+    if (ended && !tb.endedTurnKeys.includes(turnKey)) {
+      tb.endedTurnKeys.push(turnKey);
+      if (tb.endedTurnKeys.length > 16) tb.endedTurnKeys.shift();
+    }
+  }
+
   private clearSignals() {
     if (this.convs.size === 0) return;
     this.convs.clear();
+    // Note: tombstones intentionally retained across resume so late old frames
+    // replayed right after show are still rejected by turn identity.
     this.bump();
   }
 
@@ -236,17 +271,37 @@ export class LiveStatusStore {
 
     const now = Date.now();
     const cur = this.convs.get(key);
+    const tb = this.tombstones.get(key);
     const inLastUser = findLastUserIndex(incoming);
     const inTurnKey = inLastUser >= 0 ? String(incoming[inLastUser].id || '') : '';
     const inTurnStart = inLastUser >= 0 ? parseTimeMs(incoming[inLastUser].createdAt) : 0;
 
+    // Reject frames belonging to a turn already observed to finish (even after
+    // visible-resume clearSignals cleared active records).
+    if (inTurnKey && tb && tb.endedTurnKeys.includes(inTurnKey) && cur?.turnKey !== inTurnKey) return;
+    if (!cur && inTurnKey && inTurnKey !== tb?.lastTurnKey && inTurnStart > 0 && (tb?.lastTurnStart ?? 0) > inTurnStart) return;
+    // Assistant-only partial stream without a user-turn anchor arriving after
+    // resume (cur cleared) must never invent an active turn over a tombstone.
+    if (!cur && inLastUser < 0 && tb) return;
+
     let next: ChatMessage[];
     let isNewTurn = false;
+    let priorTurnKeys = cur?.priorTurnKeys ?? [];
     if (cur && cur.turnKey && inTurnKey && cur.turnKey !== inTurnKey) {
-      // Late message push from an older turn must never wipe or overwrite the
-      // signals of a newer turn.
-      if (inTurnStart > 0 && cur.turnStart > 0 && inTurnStart < cur.turnStart - 1000) return;
+      // Never roll back a newer turn to an older or same-timestamp turn, even
+      // for 200ms (or 0ms) gaps or frames arriving after a resume.
+      if (priorTurnKeys.includes(inTurnKey)) return;
+      if (inTurnStart > 0 && cur.turnStart > 0) {
+        // Strictly older turns are always rejected. Equal-ms timestamps are
+        // allowed ONLY for a never-before-seen turn id; priorTurnKeys above
+        // already rejects late frames from the earlier turn (same-ms u1/u2).
+        if (inTurnStart < cur.turnStart) return;
+      } else if (cur.active) {
+        // Missing timestamps cannot displace an active established turn.
+        return;
+      }
       isNewTurn = true;
+      priorTurnKeys = [...priorTurnKeys, cur.turnKey].slice(-32);
       next = inLastUser >= 0 ? incoming.slice(inLastUser) : incoming.slice(-8);
     } else {
       const prev = cur?.messages ?? [];
@@ -302,7 +357,9 @@ export class LiveStatusStore {
       active,
       endedTurnKey,
       sig,
+      priorTurnKeys,
     });
+    this.recordTombstone(key, nextTurnKey, nextTurnStart, !active && Boolean(endedTurnKey));
     this.bump();
   }
 }
@@ -569,14 +626,17 @@ export function computeLiveStatus(input: LiveStatusInput): LiveStatus {
     input.baseObservedAt !== undefined &&
     input.signals?.receivedAt !== undefined &&
     input.signals.receivedAt > input.baseObservedAt;
-  const turnNotAfterBaseSince = turnStartMs > 0 && baseSinceMs > 0 && turnStartMs <= baseSinceMs;
+  const turnNotAfterBaseSince = turnStartMs > 0 && baseSinceMs > 0 && turnStartMs < baseSinceMs;
+  // A signal from a turn whose user prompt predates the non-working snapshot's
+  // status timestamp (thread.updatedAt = Live.Since) is an older-turn stream;
+  // a fresh local receipt time must NOT let it override terminal done/idle.
   const freshSignal =
     turnActive &&
+    !turnNotAfterBaseSince &&
     (receivedAfterBoot ||
-      (!turnNotAfterBaseSince &&
-        ((turnStartMs > 0 && baseSinceMs > 0 && turnStartMs > baseSinceMs) ||
-          base === 'unknown' ||
-          (input.baseObservedAt === undefined && (signalStreaming || turnHasRunningTool(turn))))));
+      (turnStartMs > 0 && baseSinceMs > 0 && turnStartMs > baseSinceMs) ||
+      base === 'unknown' ||
+      (input.baseObservedAt === undefined && (signalStreaming || turnHasRunningTool(turn))));
   const liveActive =
     base === 'working' || (freshSignal && (base === 'done' || base === 'idle' || base === 'unknown'));
 

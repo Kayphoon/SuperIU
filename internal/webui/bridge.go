@@ -161,6 +161,9 @@ type InboxItem struct {
 	Detail      string   `json:"detail,omitempty"`
 	Options     []string `json:"options,omitempty"`
 	CreatedAt   string   `json:"createdAt"`
+	// InboxSeq is a bridge-local monotonic first-seen sequence per item ID.
+	// Clients use it (and the per-connection baseline) instead of cross-machine clocks.
+	InboxSeq uint64 `json:"inboxSeq,omitempty"`
 }
 
 type MemoryNote struct {
@@ -239,6 +242,11 @@ type GetMessagesResult struct {
 	Messages []ChatMessage `json:"messages"`
 	HasMore  bool          `json:"hasMore"`
 	Title    string        `json:"title,omitempty"`
+	Session  string        `json:"session,omitempty"`
+	// Streaming and Active mirror the aligned SSE `messages` push fields so HTTP
+	// recovery and live pushes share one message source and turn activity state.
+	Streaming bool  `json:"streaming,omitempty"`
+	Active    *bool `json:"active,omitempty"`
 }
 
 type WorkerDetailParams struct {
@@ -367,12 +375,17 @@ type TaskDetailResult struct {
 // snapshot/threads/tasks only have type; context has projectId; messages has
 // messages; inbox has items (even when empty).
 type PushEvent struct {
-	Type      string        `json:"type"`
-	ProjectID string        `json:"projectId,omitempty"`
-	ThreadID  string        `json:"threadId,omitempty"`
-	Messages  []ChatMessage `json:"messages,omitempty"`
-	Streaming bool          `json:"streaming,omitempty"`
-	Items     []InboxItem   `json:"items,omitempty"`
+	Type          string        `json:"type"`
+	ProjectID     string        `json:"projectId,omitempty"`
+	ThreadID      string        `json:"threadId,omitempty"`
+	Messages      []ChatMessage `json:"messages,omitempty"`
+	Streaming     bool          `json:"streaming,omitempty"`
+	Session       string        `json:"session,omitempty"`
+	Active        *bool         `json:"active,omitempty"`
+	Items         []InboxItem   `json:"items,omitempty"`
+	InboxBaseline bool          `json:"inboxBaseline,omitempty"`
+	InboxEpoch    string        `json:"inboxEpoch,omitempty"`
+	InboxMaxSeq   uint64        `json:"inboxMaxSeq,omitempty"`
 }
 
 func (e PushEvent) MarshalJSON() ([]byte, error) {
@@ -390,8 +403,12 @@ func (e PushEvent) MarshalJSON() ([]byte, error) {
 		if e.ThreadID != "" {
 			m["threadId"] = e.ThreadID
 		}
-		if e.Streaming {
-			m["streaming"] = true
+		m["streaming"] = e.Streaming
+		if e.Session != "" {
+			m["session"] = e.Session
+		}
+		if e.Active != nil {
+			m["active"] = *e.Active
 		}
 	case "inbox":
 		items := e.Items
@@ -399,6 +416,15 @@ func (e PushEvent) MarshalJSON() ([]byte, error) {
 			items = []InboxItem{}
 		}
 		m["items"] = items
+		if e.InboxBaseline {
+			m["inboxBaseline"] = true
+		}
+		if e.InboxEpoch != "" {
+			m["inboxEpoch"] = e.InboxEpoch
+		}
+		if e.InboxMaxSeq != 0 {
+			m["inboxMaxSeq"] = e.InboxMaxSeq
+		}
 	}
 	return json.Marshal(m)
 }
@@ -808,6 +834,16 @@ func (s *HTTPServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
+	// Capture the current structured Inbox baseline BEFORE subscribing so any
+	// change push delivered after subscribe cannot already be part of baseline.
+	// Written only to this SSE connection (never a client view RPC request).
+	var baselineEv *PushEvent
+	if provider, ok := s.Bridge.(interface{ InboxBaselineEvent() PushEvent }); ok {
+		bev := provider.InboxBaselineEvent()
+		bev.Type = "inbox"
+		bev.InboxBaseline = true
+		baselineEv = &bev
+	}
 	events := make(chan PushEvent, 32)
 	unsub, err := s.Bridge.OnEvent(func(ev PushEvent) {
 		select {
@@ -827,6 +863,11 @@ func (s *HTTPServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, "retry: 2000\n\n")
+	if baselineEv != nil {
+		if data, merr := json.Marshal(*baselineEv); merr == nil {
+			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", data)
+		}
+	}
 	flusher.Flush()
 
 	ctx := r.Context()

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,9 +34,23 @@ func (b *RPCBridge) transcriptMessages(resp rpc.Response, p *projects.Project, t
 	if err != nil || file == "" {
 		return nil, false
 	}
-	parsed, err := transcript.ParseFile(t.Agent, file)
-	if err != nil || len(parsed) == 0 {
-		return nil, false
+	var parsed []transcript.Message
+	cacheKey := ""
+	if st, statErr := os.Stat(file); statErr == nil {
+		cacheKey = t.Agent + "|" + file + "|" + strconv.FormatInt(st.Size(), 10) + "|" + strconv.FormatInt(st.ModTime().UnixNano(), 10)
+		if cached, ok := b.tpCache.get(cacheKey); ok {
+			parsed = cached
+		}
+	}
+	if len(parsed) == 0 {
+		var err error
+		parsed, err = transcript.ParseFile(t.Agent, file)
+		if err != nil || len(parsed) == 0 {
+			return nil, false
+		}
+		if cacheKey != "" {
+			b.tpCache.put(cacheKey, parsed)
+		}
 	}
 	input := chatmerge.Input{Raw: stripReportBriefs(rawFromTranscript(parsed), p)}
 	if group, ok := b.batchGroup(resp, p, t); ok {

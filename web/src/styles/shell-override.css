@@ -3621,3 +3621,73 @@ html[data-siu-hidden='true'] *::after {
 .siu-worker-chip-note {
   max-width: 210px;
 }
+
+/* ---------- Static live status: zero infinite animations or shadow spread (F5) ----------
+   State is communicated by warm dot color, weight and static ring/halo only.
+   No infinite spin/pulse/breathe/shimmer, no per-frame box-shadow spread, and
+   no blur or filter. One-shot 100-220ms opacity/transform reveals remain intact
+   and are still disabled under prefers-reduced-motion below. */
+.siu-live-dot.is-active::after {
+  animation: none;
+  transform: none;
+  opacity: 0.18;
+}
+
+.siu-status-dot.is-working,
+.siu-status-dot[data-status='working'],
+.siu-status-dot[data-status='running'] {
+  animation: none;
+  box-shadow: none;
+}
+
+.siu-tab-status.is-working {
+  animation: none;
+  box-shadow: none;
+}
+
+.siu-status-spinner,
+.siu-spinner,
+.siu-icon[data-icon='loader'],
+.siu-filetree-spinner,
+.fv-spinner,
+.siu-searchview-spinner,
+.outputs-spin {
+  animation: none;
+  box-shadow: none;
+}
+
+.siu-stream-cursor {
+  animation: none;
+}
+
+.siu-mt-pill.is-running .siu-mt-pill-dot,
+.siu-mt-detail-dot {
+  animation: none;
+  box-shadow: none;
+}
+
+.outputs-skeleton-block {
+  animation: none;
+}
+
+.siu-rp-context-error {
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 0 0 10px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--siu-accent-text, #8a5a36);
+  background: var(--siu-surface-block, rgba(194, 109, 61, 0.08));
+  border-radius: 8px;
+  border: 0;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siu-rp-context-error {
+    transition: none;
+  }
+}
