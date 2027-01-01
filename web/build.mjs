@@ -34,7 +34,6 @@ await build({
     '.jpeg': 'dataurl',
     '.gif': 'dataurl',
     '.webp': 'dataurl',
-    '.woff2': 'dataurl',
   },
   define: {
     'process.env.NODE_ENV': JSON.stringify(production ? 'production' : 'development'),

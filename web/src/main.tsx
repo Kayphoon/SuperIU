@@ -9,7 +9,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ApiBridge, PushEvent } from './api/types';
-import './styles/fonts.css';
 import App from './App';
 // Imported after App so the integration token overrides land last in app.css.
 import './styles/shell-override.css';
