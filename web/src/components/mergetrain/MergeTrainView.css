@@ -117,7 +117,7 @@
   background: transparent;
   color: var(--mt-fg-soft);
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -185,7 +185,7 @@
   color: var(--mt-fg);
   font-family: inherit;
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -248,7 +248,7 @@
   background: transparent;
   color: var(--mt-muted-fg);
   font-family: inherit;
-  font-size: 17px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
 }
@@ -582,7 +582,7 @@
 .siu-mt-empty-title {
   color: var(--mt-fg-soft);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .siu-mt-empty-sub {
@@ -879,7 +879,7 @@
   color: var(--mt-fg);
   font-family: var(--mt-mono);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

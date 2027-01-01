@@ -307,7 +307,7 @@ export interface TerminalDrawerProps {
   height?: number | string;
 }
 
-type FontSize = 11 | 12 | 13;
+type FontSize = 12 | 13 | 14;
 
 const FUNCTION_KEYS: Array<{ label: string; key: string; title: string }> = [
   { label: 'Enter', key: 'enter', title: '发送 Enter' },
@@ -335,7 +335,7 @@ export function TerminalDrawer({
 }: TerminalDrawerProps) {
   const [screen, setScreen] = React.useState('');
   const [autoFollow, setAutoFollow] = React.useState(true);
-  const [fontSize, setFontSize] = React.useState<FontSize>(12);
+  const [fontSize, setFontSize] = React.useState<FontSize>(13);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
@@ -660,7 +660,7 @@ export function TerminalDrawer({
             复制全部
           </button>
           <div className="term-font-group" role="group" aria-label="终端字号">
-            {([11, 12, 13] as FontSize[]).map((size) => (
+            {([12, 13, 14] as FontSize[]).map((size) => (
               <button
                 key={size}
                 type="button"

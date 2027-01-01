@@ -922,7 +922,7 @@ export function RightPanel({
                       </span>
                       <AgentIcon agent={leadAgent} size="xs" />
                       <span className="siu-feature-agent-name">Chief</span>
-                      <span className="siu-feature-agent-sub">{agentLabel(leadAgent)}</span>
+                      <span className="siu-feature-agent-sub siu-feature-agent-tag">{agentLabel(leadAgent)}</span>
                       <StatusDot status={leadStatus} />
                     </button>
                     {threads.map((t, i) => (

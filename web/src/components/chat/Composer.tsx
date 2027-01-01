@@ -255,7 +255,19 @@ export function ModelSelect({ models, value, onChange }: ModelSelectProps) {
         title="选择模型"
       >
         <span className="siu-model-btn-dot" aria-hidden="true" />
-        <span className="siu-model-btn-label">{selected?.label ?? 'Model'}</span>
+        <span className="siu-model-btn-label">
+          {(() => {
+            const raw = selected?.label ?? 'Model';
+            const sep = raw.indexOf(' · ');
+            if (sep === -1) return <span className="siu-model-btn-name">{raw}</span>;
+            return (
+              <>
+                <span className="siu-model-btn-name">{raw.slice(0, sep)}</span>
+                <span className="siu-model-btn-desc"> · {raw.slice(sep + 3)}</span>
+              </>
+            );
+          })()}
+        </span>
         <svg className="siu-model-btn-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" aria-hidden="true">
           <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
         </svg>

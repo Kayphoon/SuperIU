@@ -105,8 +105,8 @@
   background: #232329;
   border: 1px solid #2f2f37;
   color: #7cc4ff;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   letter-spacing: 0.02em;
   flex: 0 0 auto;
 }
@@ -121,7 +121,7 @@
 
 .term-subtitle {
   color: #a1a1aa;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -135,7 +135,7 @@
   background: #1e293b;
   color: #93c5fd;
   border: 1px solid #2a3a55;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
   text-transform: lowercase;
 }
@@ -147,7 +147,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #fca5a5;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .term-actions {
@@ -169,7 +169,7 @@
   background: #1b1b1f;
   color: #d4d4d8;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -236,7 +236,7 @@
   background: transparent;
   color: #a1a1aa;
   font-family: inherit;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -323,7 +323,7 @@
 }
 
 .term-bold {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .term-empty {
@@ -351,7 +351,7 @@
   background: rgba(28, 28, 33, 0.94);
   color: #e4e4e7;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   transition: background 0.15s ease, border-color 0.15s ease;
@@ -369,7 +369,7 @@
   background: #1f1f24;
   border-top: 1px solid #2a2a30;
   color: #fcd34d;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* Send bar */
@@ -401,7 +401,7 @@
   background: #1f1f24;
   color: #d4d4d8;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -474,7 +474,7 @@
 
 .term-preview-page h1 {
   margin: 0 0 8px;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   color: #f4f4f5;
 }

@@ -170,15 +170,15 @@
 
 .siu-sidebar-title {
   color: var(--siu-text, #18181b);
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .siu-sidebar-subtitle {
   margin-top: 2px;
   color: var(--siu-text-faint, #a1a1aa);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.02em;
 }
 
@@ -200,7 +200,7 @@
   background: transparent;
   color: var(--siu-text-muted, #71717a);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -244,7 +244,7 @@
 .siu-nav-en {
   flex: none;
   color: var(--siu-text-faint, #a1a1aa);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 400;
   letter-spacing: 0.01em;
 }
@@ -276,8 +276,8 @@
 .siu-settings-title {
   margin: 0;
   color: var(--siu-text, #18181b);
-  font-size: 18px;
-  font-weight: 650;
+  font-size: 20px;
+  font-weight: 600;
   letter-spacing: -0.015em;
   line-height: 1.25;
 }
@@ -285,7 +285,7 @@
 .siu-settings-subtitle {
   margin: 4px 0 0;
   color: var(--siu-text-muted, #71717a);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -359,7 +359,7 @@
 .siu-group-head h3 {
   margin: 0;
   color: var(--siu-text-muted, #71717a);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
 }
@@ -367,7 +367,7 @@
 .siu-group-head p {
   margin: 2px 0 0;
   color: var(--siu-text-faint, #a1a1aa);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -407,8 +407,8 @@
 
 .siu-setting-title {
   color: var(--siu-text, #18181b);
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1.4;
 }
 
@@ -416,7 +416,7 @@
   max-width: 520px;
   margin-top: 3px;
   color: var(--siu-text-muted, #71717a);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -433,7 +433,7 @@
   margin: 0;
   padding: 0 0 14px;
   color: var(--siu-text-muted, #71717a);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -545,7 +545,7 @@
 
 .siu-segmented-hint {
   color: var(--siu-text-faint, #a1a1aa);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -595,13 +595,13 @@
 }
 
 .siu-theme-card-label {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
 .siu-theme-card-hint {
   color: var(--siu-text-faint, #a1a1aa);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .siu-theme-swatch {
@@ -712,7 +712,7 @@
   background: var(--siu-primary, #18181b);
   color: var(--siu-primary-fg, #fafafa);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .siu-live-preview-copy {
@@ -722,7 +722,7 @@
 
 .siu-live-title {
   color: var(--siu-text, #18181b);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -730,7 +730,7 @@
 .siu-live-subtitle {
   margin-top: 1px;
   color: var(--siu-text-muted, #71717a);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .siu-live-badge {
@@ -739,14 +739,14 @@
   border-radius: var(--siu-radius-full, 9999px);
   background: var(--siu-success-soft, rgba(22, 163, 74, 0.12));
   color: var(--siu-success, #16a34a);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
 .siu-live-text {
   margin: 0;
   color: var(--siu-text, #18181b);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.55;
 }
 
@@ -774,7 +774,7 @@
   border-radius: var(--siu-radius-full, 9999px);
   background: var(--siu-surface-2, #f7f7f8);
   color: var(--siu-text-muted, #71717a);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -792,7 +792,7 @@
   background: var(--siu-surface, #ffffff);
   color: var(--siu-text, #18181b);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
@@ -879,7 +879,7 @@
   background: var(--siu-surface, #ffffff);
   color: var(--siu-text, #18181b);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.3;
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -932,14 +932,14 @@
 
 .siu-field-label {
   color: var(--siu-text-muted, #71717a);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
 .siu-field-hint {
   margin: 10px 0 0;
   color: var(--siu-text-muted, #71717a);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -963,7 +963,7 @@
   background: var(--siu-surface, #ffffff);
   color: var(--siu-text, #18181b);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -1040,7 +1040,7 @@
   border-radius: var(--siu-radius-lg, 12px);
   background: var(--siu-surface-2, #f7f7f8);
   color: var(--siu-text-muted, #71717a);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
 }
 
@@ -1055,7 +1055,7 @@
   background: var(--siu-surface-3, #f1f1f3);
   color: var(--siu-text, #18181b);
   font-family: var(--siu-font-mono, ui-monospace, monospace);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 /* Memory overview */
@@ -1078,8 +1078,8 @@
 
 .siu-memory-count {
   color: var(--siu-text, #18181b);
-  font-size: 22px;
-  font-weight: 650;
+  font-size: 20px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.1;
 }
@@ -1146,7 +1146,7 @@ button.siu-memory-item.is-clickable:focus-visible {
   align-items: center;
   gap: 6px;
   color: var(--siu-text-faint, #a1a1aa);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .siu-memory-pin {
@@ -1154,7 +1154,7 @@ button.siu-memory-item.is-clickable:focus-visible {
   border-radius: var(--siu-radius-full, 9999px);
   background: var(--siu-warning-soft, rgba(217, 119, 6, 0.12));
   color: var(--siu-warning, #d97706);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -1220,14 +1220,14 @@ button.siu-memory-item.is-clickable:focus-visible {
   background: var(--siu-surface, #ffffff);
   color: var(--siu-text-muted, #71717a);
   font-family: var(--siu-font-mono, ui-monospace, monospace);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
 .siu-connection-label {
   margin-top: 2px;
   color: var(--siu-text-muted, #71717a);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -1241,7 +1241,7 @@ button.siu-memory-item.is-clickable:focus-visible {
   border: 1px solid var(--siu-border, #e7e7ea);
   border-radius: var(--siu-radius-md, 8px);
   background: var(--siu-surface, #ffffff);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -1297,7 +1297,7 @@ button.siu-memory-item.is-clickable:focus-visible {
   border-top: 1px solid var(--siu-border, #e7e7ea);
   background: var(--siu-surface-2, #f7f7f8);
   color: var(--siu-text-muted, #71717a);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .siu-footer-check {
@@ -1334,7 +1334,7 @@ button.siu-memory-item.is-clickable:focus-visible {
 
 .siu-preview-eyebrow {
   color: var(--siu-text-faint, #a1a1aa);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1343,8 +1343,8 @@ button.siu-memory-item.is-clickable:focus-visible {
 .siu-preview-shell h1 {
   margin: 8px 0 0;
   color: var(--siu-text, #18181b);
-  font-size: 24px;
-  font-weight: 650;
+  font-size: 20px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
 }
@@ -1377,7 +1377,7 @@ button.siu-memory-item.is-clickable:focus-visible {
   border-radius: var(--siu-radius-full, 9999px);
   background: var(--siu-surface-2, #f7f7f8);
   color: var(--siu-text-muted, #71717a);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .siu-preview-actions {
@@ -1390,7 +1390,7 @@ button.siu-memory-item.is-clickable:focus-visible {
 .siu-preview-hint {
   margin-top: 16px;
   color: var(--siu-text-faint, #a1a1aa);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.6;
 }
 
@@ -1400,7 +1400,7 @@ button.siu-memory-item.is-clickable:focus-visible {
   background: var(--siu-surface-3, #f1f1f3);
   color: var(--siu-text-muted, #71717a);
   font-family: var(--siu-font-mono, ui-monospace, monospace);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 /* Responsive */

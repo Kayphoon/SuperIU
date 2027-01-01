@@ -91,7 +91,7 @@
 
 .siu-chat-title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--foreground);
@@ -104,7 +104,7 @@
 .siu-chat-model-pill {
   flex-shrink: 0;
   max-width: 190px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted-foreground);
   background: var(--muted);
@@ -134,7 +134,7 @@
   background: transparent;
   color: var(--muted-foreground);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -201,7 +201,7 @@
   border-radius: 9px;
   background: var(--card);
   color: var(--destructive);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .siu-chat-error > span {
@@ -216,7 +216,7 @@
   background: var(--muted);
   color: var(--foreground);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   border-radius: 6px;
   padding: 2px 8px;
@@ -271,7 +271,7 @@
   gap: 10px;
   margin: 2px 0 -4px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.03em;
 }
@@ -335,7 +335,7 @@
 }
 
 .siu-user-time {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -347,7 +347,7 @@
 }
 
 .siu-system-note {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   background: var(--muted);
   border-radius: var(--radius-full);
@@ -397,7 +397,7 @@
 
 .siu-msg-model {
   max-width: 190px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
   background: var(--muted);
   border: 1px solid var(--border);
@@ -409,7 +409,7 @@
 }
 
 .siu-msg-streaming-tag {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--info);
   background: var(--muted);
@@ -441,7 +441,7 @@
   gap: 8px;
   min-height: 22px;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -499,7 +499,7 @@
   background: transparent;
   color: var(--muted-foreground);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -566,7 +566,7 @@
 }
 
 .siu-report-kicker-label {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -577,7 +577,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -602,7 +602,7 @@
 }
 
 .siu-report-summary {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--muted-foreground);
   display: -webkit-box;
@@ -671,7 +671,7 @@
   padding: 8px 11px;
   border-left: 2px solid var(--border);
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.6;
   max-height: 260px;
   overflow-y: auto;
@@ -733,7 +733,7 @@
 .siu-tool-name {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--foreground);
@@ -759,7 +759,7 @@
   gap: 5px;
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -768,7 +768,7 @@
 
 .siu-tool-duration {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -778,7 +778,7 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -835,7 +835,7 @@
 }
 
 .siu-tool-section-label {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -850,7 +850,7 @@
   background: var(--code-bg);
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
@@ -869,7 +869,7 @@
   background: transparent;
   color: var(--foreground);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -960,13 +960,13 @@
 }
 
 .siu-progress-avatar--more {
-  font-size: 9.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted-foreground);
 }
 
 .siu-progress-summary {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--foreground);
   white-space: nowrap;
@@ -998,7 +998,7 @@
 
 .siu-progress-count {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -1036,7 +1036,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 2px 4px 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--foreground);
 }
@@ -1073,7 +1073,7 @@
 
 .siu-progress-popover-more {
   padding: 4px 4px 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 
@@ -1106,7 +1106,7 @@
 
 .siu-progress-item-open {
   flex-shrink: 0;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   white-space: nowrap;
   opacity: 0;
@@ -1140,7 +1140,7 @@
 .siu-progress-item-title {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--foreground);
   overflow: hidden;
@@ -1153,7 +1153,7 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted-foreground);
   white-space: nowrap;
@@ -1197,7 +1197,7 @@
 
 .siu-progress-item-steps-text {
   flex-shrink: 0;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -1205,7 +1205,7 @@
 .siu-progress-item-line {
   flex: 1;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1246,13 +1246,13 @@
 }
 
 .siu-md-h1 { font-size: 20px; }
-.siu-md-h2 { font-size: 17px; }
-.siu-md-h3 { font-size: 15px; }
-.siu-md-h4 { font-size: 13.5px; }
+.siu-md-h2 { font-size: 16px; }
+.siu-md-h3 { font-size: 14px; }
+.siu-md-h4 { font-size: 13px; }
 
 .siu-md-inline-code {
   font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-size: 12px;
   background: var(--inline-code-bg);
   border: 1px solid var(--code-border);
   border-radius: 4px;
@@ -1354,7 +1354,7 @@
 .siu-md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -1398,7 +1398,7 @@
 
 .siu-md-codeblock-lang {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--muted-foreground);
@@ -1406,7 +1406,7 @@
 
 .siu-md-codeblock-copy {
   height: 22px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .siu-md-pre {
@@ -1470,7 +1470,7 @@
 
 .siu-empty-title {
   margin: 0 0 8px;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.025em;
   color: var(--foreground);
@@ -1479,7 +1479,7 @@
 .siu-empty-subtitle {
   max-width: 430px;
   margin: 0 0 24px;
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--muted-foreground);
 }
@@ -1547,7 +1547,7 @@
 }
 
 .siu-empty-card-detail {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--muted-foreground);
 }
@@ -1582,7 +1582,7 @@
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted-foreground);
 }
@@ -1614,7 +1614,7 @@
   background: var(--card);
   color: var(--foreground);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -1638,14 +1638,14 @@
 }
 
 .siu-worker-chip-steps {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
 .siu-worker-chip-note {
   max-width: 100px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1752,7 +1752,7 @@
   padding: 0 7px;
   border: 1px solid transparent;
   border-radius: 7px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted-foreground);
   white-space: nowrap;
@@ -1762,14 +1762,14 @@
   display: flex;
   justify-content: center;
   margin-top: 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
-  opacity: 0.85;
+  opacity: 1;
 }
 
 .siu-composer-hint kbd {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 12px;
   padding: 1px 4px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -1795,7 +1795,7 @@
   background: transparent;
   color: var(--muted-foreground);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -1817,9 +1817,25 @@
 }
 
 .siu-model-btn-label {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.siu-model-btn-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: inherit;
+}
+
+.siu-model-btn-desc {
+  font-size: 12px;
+  font-weight: 400;
+  color: inherit;
+  opacity: 1;
 }
 
 .siu-model-btn-chevron {
@@ -1869,7 +1885,7 @@
   background: transparent;
   color: var(--foreground);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .siu-model-search-input::placeholder {
@@ -1903,8 +1919,8 @@
 
 .siu-model-group-title {
   padding: 5px 7px 3px;
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--muted-foreground);
@@ -1932,7 +1948,7 @@
 }
 
 .siu-model-option.is-selected {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .siu-model-option svg {
@@ -1966,7 +1982,7 @@
   align-items: center;
   gap: 4px;
   padding: 0 2px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -2103,7 +2119,7 @@
   }
 
   .siu-empty-title {
-    font-size: 21px;
+    font-size: 20px;
   }
 
   .siu-msg--user {
@@ -2155,7 +2171,7 @@
   color: var(--muted-foreground);
   font: inherit;
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s ease, color 0.12s ease;
@@ -2226,7 +2242,7 @@
 }
 
 .siu-composer-agent-option.is-selected {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .siu-composer-agent-option-check {
@@ -2466,7 +2482,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1.4;
   color: var(--foreground);
 }
@@ -2487,7 +2503,7 @@
   color: var(--foreground);
   font: inherit;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition: background 0.12s ease, opacity 0.12s ease;
@@ -2601,7 +2617,7 @@
   border-radius: 8px;
   font: inherit;
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
@@ -2646,7 +2662,7 @@
   color: var(--siu-focus-outline, #c26d3d);
   font: inherit;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
 }
 

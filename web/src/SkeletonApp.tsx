@@ -157,7 +157,7 @@ function Stat({ label, value }: { label: string; value: number }) {
   return (
     <div style={{ border: '1px solid #e5e7eb', borderRadius: 10, padding: 12 }}>
       <div style={{ color: '#6b7280', fontSize: 12 }}>{label}</div>
-      <div style={{ fontSize: 22, fontWeight: 600 }}>{value}</div>
+      <div style={{ fontSize: 20, fontWeight: 600 }}>{value}</div>
     </div>
   );
 }

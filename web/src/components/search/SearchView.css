@@ -105,7 +105,7 @@
   border: 1px solid var(--siu-kbd-border, var(--border, rgba(15, 23, 42, 0.14)));
   border-radius: 5px;
   font-family: var(--siu-font-sans, var(--font-sans, -apple-system, sans-serif));
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -131,8 +131,8 @@
 .siu-searchview-eyebrow {
   margin-bottom: 5px;
   color: var(--siu-accent, var(--primary, #3b6ef6));
-  font-size: 11px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 600;
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
@@ -140,8 +140,8 @@
 .siu-searchview-heading {
   margin: 0;
   color: var(--siu-text, var(--foreground, #141821));
-  font-size: 24px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
 }
@@ -220,7 +220,7 @@
   border: 0;
   outline: none;
   font: inherit;
-  font-size: 16.5px;
+  font-size: 16px;
   letter-spacing: -0.01em;
 }
 
@@ -283,7 +283,7 @@
 
 .siu-searchview-select-label {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -298,7 +298,7 @@
   outline: none;
   cursor: pointer;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   appearance: none;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
@@ -333,7 +333,7 @@
   cursor: pointer;
   outline: none;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
@@ -363,7 +363,7 @@
   min-height: 22px;
   margin: 18px 2px 10px;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .siu-searchview-meta-left {
@@ -381,7 +381,7 @@
   background: var(--siu-accent-soft, rgba(59, 110, 246, 0.1));
   border: 1px solid var(--siu-accent-ring, rgba(59, 110, 246, 0.24));
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -434,7 +434,7 @@
   background: var(--siu-chip-bg, var(--muted, #eef1f5));
   border: 1px solid var(--siu-border-soft, var(--border, rgba(15, 23, 42, 0.07)));
   border-radius: 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -457,8 +457,8 @@
   cursor: pointer;
   outline: none;
   font: inherit;
-  font-size: 13.5px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.4;
   text-align: left;
   text-overflow: ellipsis;
@@ -482,8 +482,8 @@
   padding: 2px 7px;
   border: 1px solid transparent;
   border-radius: 999px;
-  font-size: 10px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -508,7 +508,7 @@
 .siu-searchview-result-time {
   flex-shrink: 0;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -526,7 +526,7 @@
   color: var(--siu-mark-text, #4a3200);
   background: var(--siu-mark-bg, #fde68a);
   border-radius: 3px;
-  font-weight: 650;
+  font-weight: 600;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
@@ -549,7 +549,7 @@
   flex-wrap: wrap;
   gap: 8px;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .siu-searchview-agent {
@@ -557,7 +557,7 @@
   background: var(--siu-chip-bg, var(--muted, #eef1f5));
   border-radius: 5px;
   font-family: var(--siu-font-mono, monospace);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .siu-searchview-expand-btn {
@@ -573,7 +573,7 @@
   cursor: pointer;
   outline: none;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
@@ -613,7 +613,7 @@
   gap: 8px;
   margin-bottom: 8px;
   color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -655,14 +655,14 @@
 
 .siu-searchview-context-author {
   color: var(--siu-text-secondary, var(--muted-foreground, #4b5565));
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
 .siu-searchview-context-time {
   margin-left: auto;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .siu-searchview-context-text {
@@ -702,13 +702,13 @@
 .siu-searchview-section-title {
   margin: 0;
   color: var(--siu-text, var(--foreground, #141821));
-  font-size: 13.5px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .siu-searchview-section-hint {
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .siu-searchview-recent-grid {
@@ -749,7 +749,7 @@
   gap: 4px;
   overflow: hidden;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
-  font-size: 10.5px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -774,7 +774,7 @@
   align-items: center;
   gap: 8px;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .siu-searchview-status {
@@ -782,7 +782,7 @@
   align-items: center;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 9.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -817,7 +817,7 @@
   background: var(--siu-surface, var(--muted, #f4f5f8));
   border: 1px dashed var(--siu-border, rgba(15, 23, 42, 0.12));
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -870,7 +870,7 @@
   gap: 12px;
   padding: 56px 20px;
   color: var(--siu-text-muted, var(--muted-foreground, #8892a4));
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .siu-searchview-spinner {
@@ -913,7 +913,7 @@
 .siu-searchview-empty-title {
   color: var(--siu-text, var(--foreground, #141821));
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .siu-searchview-empty-hint {
@@ -981,7 +981,7 @@
   background: var(--siu-chip-bg, var(--muted, #eef1f5));
   border-radius: 6px;
   font-family: var(--siu-font-mono, monospace);
-  font-size: 10.5px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -996,7 +996,7 @@
   cursor: pointer;
   outline: none;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -1035,7 +1035,7 @@
   }
 
   .siu-searchview-heading {
-    font-size: 21px;
+    font-size: 20px;
   }
 
   .siu-searchview-recent-grid {

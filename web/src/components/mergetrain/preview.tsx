@@ -50,8 +50,8 @@ const PREVIEW_CSS = `
   }
   .siu-mt-preview-title {
     margin: 0;
-    font-size: 17px;
-    font-weight: 650;
+    font-size: 16px;
+    font-weight: 600;
     letter-spacing: -0.01em;
   }
   .siu-mt-preview-sub {
@@ -78,7 +78,7 @@ const PREVIEW_CSS = `
     color: var(--foreground, #1c1c21);
     font-family: inherit;
     font-size: 12px;
-    font-weight: 550;
+    font-weight: 500;
     cursor: pointer;
   }
   .siu-mt-preview-btn:hover { background: var(--accent, #e9e9ee); }
@@ -105,7 +105,7 @@ const PREVIEW_CSS = `
     background: var(--muted, #f1f1f4);
     color: var(--muted-foreground, #85858d);
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 11px;
+    font-size: 12px;
     overflow-wrap: anywhere;
   }
 `;

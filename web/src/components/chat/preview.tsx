@@ -1182,7 +1182,7 @@ function PreviewApp() {
           background: var(--card);
           color: var(--muted-foreground);
           font-family: var(--font-sans);
-          font-size: 10.5px;
+          font-size: 12px;
           box-shadow: var(--shadow-xs);
           opacity: 0.75;
           transition: opacity 0.15s ease;
@@ -1194,7 +1194,7 @@ function PreviewApp() {
           background: var(--muted);
           color: var(--foreground);
           font: inherit;
-          font-size: 10.5px;
+          font-size: 12px;
           font-weight: 600;
           padding: 2px 8px;
           cursor: pointer;

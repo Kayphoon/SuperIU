@@ -132,8 +132,8 @@ select {
   border-radius: 999px;
   background: var(--destructive);
   color: var(--destructive-foreground);
-  font-size: 9.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 15px;
   text-align: center;
   box-shadow: 0 0 0 2px var(--background);
@@ -162,7 +162,7 @@ select {
 
 .siu-sidebar-title {
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--muted-foreground);
   text-transform: uppercase;
@@ -174,7 +174,7 @@ select {
   border-radius: 999px;
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 18px;
   text-align: center;
 }
@@ -232,14 +232,14 @@ select {
 
 .siu-project-name {
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .siu-project-path {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -253,8 +253,8 @@ select {
   border-radius: 999px;
   background: color-mix(in srgb, var(--info) 16%, transparent);
   color: var(--info);
-  font-size: 10.5px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 18px;
   text-align: center;
 }
@@ -265,7 +265,7 @@ select {
   justify-content: space-between;
   margin: 14px 4px 5px;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--muted-foreground);
@@ -310,7 +310,7 @@ select {
 }
 
 .siu-thread-title {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -318,7 +318,7 @@ select {
 }
 
 .siu-thread-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -403,7 +403,7 @@ select {
 
 .siu-conn-label {
   min-width: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -432,7 +432,7 @@ select {
 
 .siu-theme-state {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 
@@ -521,8 +521,8 @@ select {
   border-radius: 7px;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 11.5px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
@@ -585,8 +585,8 @@ select {
   align-items: center;
   gap: 6px;
   margin: 0 0 8px;
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--muted-foreground);
   text-transform: uppercase;
@@ -598,7 +598,7 @@ select {
   border-radius: 999px;
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 17px;
   text-align: center;
   text-transform: none;
@@ -647,8 +647,8 @@ select {
 .siu-task-title {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -656,7 +656,7 @@ select {
 
 .siu-task-status {
   flex: none;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted-foreground);
 }
@@ -683,7 +683,7 @@ select {
   justify-content: space-between;
   gap: 8px;
   padding: 0 10px 8px 24px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 
@@ -763,7 +763,7 @@ select {
 }
 
 .siu-note-meta {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 
@@ -801,7 +801,7 @@ select {
 }
 
 .siu-file-meta {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 
@@ -816,7 +816,7 @@ select {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--background);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .siu-diff-branch {
@@ -825,7 +825,7 @@ select {
   gap: 6px;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -835,7 +835,7 @@ select {
 .siu-diff-counts {
   flex: none;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 
@@ -860,8 +860,8 @@ select {
   border-radius: 5px;
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 17px;
   text-align: center;
 }
@@ -885,7 +885,7 @@ select {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -894,7 +894,7 @@ select {
 .siu-diff-stat {
   flex: none;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .siu-diff-stat--add {
@@ -912,7 +912,7 @@ select {
   background: var(--code-bg);
   color: var(--secondary-foreground);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.45;
   overflow-x: auto;
   max-height: 180px;
@@ -943,7 +943,7 @@ select {
 .siu-page-title {
   margin: 0;
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
@@ -979,7 +979,7 @@ select {
   gap: 10px;
   padding: 60px 20px;
   color: var(--muted-foreground);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .siu-inbox-list {
@@ -1009,7 +1009,7 @@ select {
   border-radius: 999px;
   background: var(--muted);
   color: var(--secondary-foreground);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1027,7 +1027,7 @@ select {
 .siu-inbox-project {
   flex: 1;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1036,20 +1036,20 @@ select {
 
 .siu-inbox-time {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 
 .siu-inbox-title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
 }
 
 .siu-inbox-detail {
   margin: 5px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--secondary-foreground);
 }
@@ -1117,7 +1117,7 @@ select {
   border-radius: 999px;
   background: var(--muted);
   color: var(--muted-foreground);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 18px;
   text-align: center;
 }
@@ -1150,13 +1150,13 @@ select {
 }
 
 .siu-board-card-title {
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1.35;
 }
 
 .siu-board-card-desc {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--muted-foreground);
   display: -webkit-box;
@@ -1169,7 +1169,7 @@ select {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 
@@ -1178,7 +1178,7 @@ select {
   border: 1px dashed var(--border);
   border-radius: 8px;
   text-align: center;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted-foreground);
 }
 

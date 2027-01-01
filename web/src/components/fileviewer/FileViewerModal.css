@@ -235,7 +235,7 @@ html[data-theme='dark'] .fv-overlay {
   flex-wrap: wrap;
   min-width: 0;
   color: var(--fv-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -251,8 +251,8 @@ html[data-theme='dark'] .fv-overlay {
   border: 1px solid var(--fv-border);
   color: var(--fv-accent);
   font-family: var(--fv-mono);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   flex: 0 0 auto;
 }
 
@@ -279,7 +279,7 @@ html[data-theme='dark'] .fv-overlay {
   margin-top: 4px;
   padding-left: 30px;
   color: var(--fv-muted);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .fv-meta-dot {
@@ -293,7 +293,7 @@ html[data-theme='dark'] .fv-overlay {
   height: 17px;
   padding: 0 6px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1;
   border: 1px solid transparent;
 }
@@ -480,7 +480,7 @@ html[data-theme='dark'] .fv-overlay {
   padding: 10px 0 14px;
   box-sizing: border-box;
   font-family: var(--fv-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.6;
 }
 
@@ -518,7 +518,7 @@ html[data-theme='dark'] .fv-overlay {
   min-height: 1.6em;
   padding: 0 18px 0 12px;
   font-family: var(--fv-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.6;
   white-space: pre;
   tab-size: 2;
@@ -620,7 +620,7 @@ html[data-theme='dark'] .fv-overlay {
   background: var(--fv-code-bg);
   color: var(--fv-text);
   font-family: var(--fv-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.6;
   white-space: pre;
   overflow: auto;
@@ -653,8 +653,8 @@ html[data-theme='dark'] .fv-overlay {
   background: var(--fv-hover);
   border: 1px solid var(--fv-border);
   color: var(--fv-muted);
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .fv-state-error .fv-state-icon {
@@ -733,18 +733,18 @@ html[data-theme='dark'] .fv-overlay {
   background: var(--fv-warn-bg);
   border: 1px solid var(--fv-warn-border);
   color: var(--fv-warn-text);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .fv-confirm-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   margin-bottom: 6px;
 }
 
 .fv-confirm-sub {
   color: var(--fv-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.55;
   margin-bottom: 16px;
 }
@@ -772,7 +772,7 @@ html[data-theme='dark'] .fv-preview-page {
 
 .fv-preview-page h1 {
   margin: 0 0 8px;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
 }
 
@@ -823,7 +823,7 @@ html[data-theme='dark'] .fv-preview-page {
   background: transparent;
   color: inherit;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
 }
 
