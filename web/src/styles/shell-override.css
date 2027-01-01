@@ -3599,3 +3599,25 @@ html[lang="zh-CN"] .siu-app *,
     animation: none;
   }
 }
+
+/* ---------- Hidden-tab motion freeze (root marker owned by lib/visibility.ts) ----------
+   Pause every CSS animation on elements and pseudo-elements and cancel CSS
+   transitions while hidden. Removing the attribute restores each element's own
+   play-state rules (including existing pauses and prefers-reduced-motion). The
+   page itself is never hidden via display/visibility and nothing is unmounted. */
+html[data-siu-hidden='true'] *,
+html[data-siu-hidden='true'] *::before,
+html[data-siu-hidden='true'] *::after {
+  animation-play-state: paused !important;
+  transition-property: none !important;
+  transition-duration: 0s !important;
+}
+
+/* Working strip chip shares live status text with the rails: allow the status
+   note enough width without changing the 12px footnote role or warm block style. */
+.siu-worker-chip {
+  max-width: 360px;
+}
+.siu-worker-chip-note {
+  max-width: 210px;
+}

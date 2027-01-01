@@ -401,11 +401,11 @@ export function RightPanel({
     const resume = () => {
       void loadBoot(true);
       if (activeTabRef.current === 'context') {
-        // A pre-hide non-silent load may have left loading set; retry openly.
-        void loadContext(contextRef.current === null || ctxLoadingRef.current);
+        // Open load (not silent): surfaces failure and clears loading in finally.
+        void loadContext();
       }
       if (activeTabRef.current === 'diff') {
-        void loadDiff(diffRef.current === null || diffLoadingRef.current);
+        void loadDiff();
       }
     };
     const unsubLifecycle = subscribePageLifecycle((ev) => {
@@ -414,6 +414,12 @@ export function RightPanel({
           bootSeqRef.current += 1;
           contextReqSeqRef.current += 1;
           diffReqSeqRef.current += 1;
+          // Invalidate loading flags from pre-hide requests that we just
+          // invalidated above, so they cannot stay stuck on silent resume.
+          ctxLoadingRef.current = false;
+          diffLoadingRef.current = false;
+          setCtxLoading(false);
+          setDiffLoading(false);
           stopTimer();
         } else {
           startTimer();

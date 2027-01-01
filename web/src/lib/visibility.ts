@@ -23,6 +23,25 @@ export function isPageHidden(): boolean {
 const listeners = new Set<PageLifecycleListener>();
 let attached = false;
 let bootstrapInflight = new WeakMap<ApiBridge, Promise<BootstrapData>>();
+let lastVisibleResumeAt = 0;
+let onlineTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Single owner of the root <html data-siu-hidden> marker. Kept in sync even when
+ * no component subscribes (both rails hidden / page loaded hidden) and never
+ * removed on unsubscribe. CSS keyed on this attribute pauses all CSS animations
+ * (element and pseudo-element) and cancels transitions.
+ */
+function syncHiddenMarker() {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  if (isPageHidden()) {
+    if (document.documentElement.dataset.siuHidden !== 'true') {
+      document.documentElement.dataset.siuHidden = 'true';
+    }
+  } else if (document.documentElement.dataset.siuHidden !== undefined) {
+    delete document.documentElement.dataset.siuHidden;
+  }
+}
 
 function emit(event: PageLifecycleEvent) {
   for (const listener of Array.from(listeners)) {
@@ -36,16 +55,43 @@ function emit(event: PageLifecycleEvent) {
 
 function handleVisibility() {
   const hidden = isPageHidden();
+  syncHiddenMarker();
   // Drop a pre-hide shared request so a later resume starts a fresh fetch
   // instead of reusing a response that may predate the hidden period.
-  if (hidden) bootstrapInflight = new WeakMap();
+  if (hidden) {
+    bootstrapInflight = new WeakMap();
+    lastVisibleResumeAt = 0;
+    if (onlineTimer !== undefined) {
+      clearTimeout(onlineTimer);
+      onlineTimer = undefined;
+    }
+  } else {
+    lastVisibleResumeAt = Date.now();
+    if (onlineTimer !== undefined) {
+      clearTimeout(onlineTimer);
+      onlineTimer = undefined;
+    }
+  }
   emit({ type: 'visibility', hidden });
 }
 
 function handleOnline() {
   const hidden = isPageHidden();
-  if (hidden) bootstrapInflight = new WeakMap();
-  emit({ type: 'online', hidden });
+  if (hidden) {
+    bootstrapInflight = new WeakMap();
+    emit({ type: 'online', hidden: true });
+    return;
+  }
+  const now = Date.now();
+  if (now - lastVisibleResumeAt < 250) return;
+  // Coalesce with a visibilitychange that fires within ~40ms of online.
+  if (onlineTimer !== undefined) clearTimeout(onlineTimer);
+  onlineTimer = setTimeout(() => {
+    onlineTimer = undefined;
+    if (isPageHidden() || Date.now() - lastVisibleResumeAt < 250) return;
+    lastVisibleResumeAt = Date.now();
+    emit({ type: 'online', hidden: false });
+  }, 40);
 }
 
 function handleOffline() {
@@ -56,6 +102,7 @@ function handleOffline() {
 function attach() {
   if (attached) return;
   attached = true;
+  syncHiddenMarker();
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibility);
   }
@@ -65,24 +112,17 @@ function attach() {
   }
 }
 
-function detach() {
-  if (!attached) return;
-  attached = false;
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('visibilitychange', handleVisibility);
-  }
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('online', handleOnline);
-    window.removeEventListener('offline', handleOffline);
-  }
-}
+// Attach at module load so the root marker and visibility tracking do not
+// depend on Sidebar/RightPanel or any store being mounted. DOM listeners stay
+// attached for the lifetime of the page even when subscriber count drops to 0.
+attach();
 
 export function subscribePageLifecycle(listener: PageLifecycleListener): () => void {
   listeners.add(listener);
   attach();
+  syncHiddenMarker();
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) detach();
   };
 }
 

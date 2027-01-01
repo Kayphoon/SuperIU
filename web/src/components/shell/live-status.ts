@@ -10,7 +10,7 @@ import type {
 } from '../../api/types';
 import { mergeChatMessages } from '../chat/messageMerge';
 import { resolveBridge } from './AgentIcon';
-import { subscribePageLifecycle } from '../../lib/visibility';
+import { isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 
 export type LiveTone = 'active' | 'waiting' | 'failed' | 'done' | 'idle';
 
@@ -80,7 +80,6 @@ class LiveStatusStore {
   private listeners = new Set<() => void>();
   private version = 0;
   private attached = false;
-  private hidden = false;
   private offEvent?: () => void;
   private offLifecycle?: () => void;
 
@@ -120,21 +119,15 @@ class LiveStatusStore {
   private attach() {
     if (this.attached) return;
     this.attached = true;
-    if (typeof document !== 'undefined') {
-      this.hidden = document.hidden;
-      this.syncHiddenAttribute();
-    }
     this.offLifecycle = subscribePageLifecycle((ev) => {
       if (ev.type === 'visibility') {
-        const wasHidden = this.hidden;
-        this.hidden = ev.hidden;
-        this.syncHiddenAttribute();
-        // Paused in the background; on return drop stale tool signals and let
-        // the panels resync bootstrap from their shared visibility handler.
-        if (!this.hidden && wasHidden) this.clearSignals();
+        // On visible return drop stale tool signals and let the panels resync
+        // bootstrap from their shared visibility handler. Root marker is owned
+        // by lib/visibility.ts and never touched by this store.
+        if (!ev.hidden && !isPageHidden()) this.clearSignals();
       } else if (ev.type === 'online' || ev.type === 'offline') {
         // While hidden the panels stay frozen; resume clears them on show.
-        if (!this.hidden) this.clearSignals();
+        if (!isPageHidden()) this.clearSignals();
       }
     });
     if (this.bridge) {
@@ -149,15 +142,6 @@ class LiveStatusStore {
     this.offEvent = undefined;
     this.offLifecycle?.();
     this.offLifecycle = undefined;
-    if (typeof document !== 'undefined') {
-      delete document.documentElement.dataset.siuHidden;
-    }
-  }
-
-  private syncHiddenAttribute() {
-    if (typeof document === 'undefined') return;
-    if (this.hidden) document.documentElement.dataset.siuHidden = 'true';
-    else delete document.documentElement.dataset.siuHidden;
   }
 
   private clearSignals() {
@@ -167,7 +151,7 @@ class LiveStatusStore {
   }
 
   private handleEvent(ev: PushEvent) {
-    if (this.hidden) return; // paused while the page is in the background
+    if (isPageHidden()) return; // paused while the page is in the background
     if (ev.type !== 'messages') return;
     const key = convKey(ev.projectId, ev.threadId);
     if (!ev.streaming) {

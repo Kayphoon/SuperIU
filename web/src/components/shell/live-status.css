@@ -71,9 +71,9 @@
   }
 }
 
-html[data-siu-hidden='true'] .siu-live-dot.is-active::after {
-  animation-play-state: paused;
-}
+/* Hidden-tab pause for every animation and transition (including live-dot
+   pseudo-elements) lives in styles/shell-override.css, driven by the root
+   data-siu-hidden marker owned by lib/visibility.ts. */
 
 @media (prefers-reduced-motion: reduce) {
   .siu-live-dot.is-active::after {

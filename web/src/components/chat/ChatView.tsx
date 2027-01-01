@@ -600,7 +600,14 @@ export function ChatView({
 
       <div className="siu-chat-footer">
         <div className="siu-chat-footer-inner">
-          <WorkingStrip workers={workingWorkers} onOpenThread={onOpenThread} />
+          <WorkingStrip
+            workers={workingWorkers}
+            projectId={projectId}
+            bridge={bridge}
+            project={project}
+            inbox={bootstrap?.inbox}
+            onOpenThread={onOpenThread}
+          />
           <InlineApprovalBar
             items={inlineInboxItems}
             bridge={bridge}
