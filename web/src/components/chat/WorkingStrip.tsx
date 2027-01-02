@@ -1,19 +1,47 @@
 import * as React from 'react';
-import type { WorkerThread } from '../../api/types';
+import type { ApiBridge, InboxItem, Project, WorkerThread } from '../../api/types';
 import { AgentIcon } from './AgentIcon';
+import { computeLiveStatus, isWorkingLiveStatus, liveStatusText, useLiveStatus } from '../shell/live-status';
 
 export interface WorkingStripProps {
   workers?: WorkerThread[];
+  projectId?: string;
+  bridge?: ApiBridge;
+  project?: Project;
+  inbox?: InboxItem[];
+  /** Local ms timestamp when the current bootstrap snapshot request started. */
+  baseObservedAt?: number;
   onOpenThread?: (id: string) => void;
 }
 
-export function WorkingStrip({ workers, onOpenThread }: WorkingStripProps) {
-  const active = React.useMemo(
-    () => (workers ?? []).filter((w) => w.status === 'working'),
-    [workers],
-  );
+/**
+ * Current activity strip above the composer. Uses the exact same shared live
+ * signal store and computeLiveStatus classifier as the left sidebar and right
+ * feature tree. Membership also derives from the shared live status (active
+ * running steps only) instead of bootstrap `status === 'working'`, so a stale
+ * snapshot cannot hide a worker whose new turn is already streaming tools;
+ * approval and terminal states stay hidden.
+ */
+export function WorkingStrip({ workers, projectId, bridge, project, inbox, baseObservedAt, onOpenThread }: WorkingStripProps) {
+  const liveStore = useLiveStatus(bridge);
 
-  if (active.length === 0) return null;
+  const activeItems = (workers ?? [])
+    .map((w) => {
+      const pid = w.projectId || projectId || '';
+      const live = computeLiveStatus({
+        projectId: pid,
+        threadId: w.id,
+        thread: w,
+        project,
+        inbox,
+        signals: liveStore?.getSignals(pid, w.id),
+        baseObservedAt,
+      });
+      return { w, live };
+    })
+    .filter(({ live }) => isWorkingLiveStatus(live));
+
+  if (activeItems.length === 0) return null;
 
   return (
     <div className="siu-working-strip" aria-label="Active workers">
@@ -22,16 +50,16 @@ export function WorkingStrip({ workers, onOpenThread }: WorkingStripProps) {
         Working
       </span>
       <div className="siu-working-strip-list siu-scroll">
-        {active.map((w) => {
+        {activeItems.map(({ w, live }) => {
+          const statusText = liveStatusText(live);
           const hasSteps = w.stepTotal !== undefined && w.stepTotal > 0;
-          const note = w.lastNote || w.summary || '';
           return (
             <button
-              key={w.id}
+              key={`${w.projectId || projectId || ''}:${w.id}`}
               type="button"
               className="siu-worker-chip"
               onClick={() => onOpenThread?.(w.id)}
-              title={[w.title, note].filter(Boolean).join(' — ')}
+              title={[w.title, statusText].filter(Boolean).join(' — ')}
             >
               <AgentIcon agent={w.agent} size={16} bare className="siu-worker-chip-icon" />
               <span className="siu-worker-chip-title">{w.title}</span>
@@ -40,7 +68,7 @@ export function WorkingStrip({ workers, onOpenThread }: WorkingStripProps) {
                   {w.stepDone ?? 0}/{w.stepTotal}
                 </span>
               )}
-              {note && !hasSteps && <span className="siu-worker-chip-note">{note}</span>}
+              {statusText && <span className="siu-worker-chip-note">{statusText}</span>}
             </button>
           );
         })}

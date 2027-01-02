@@ -103,6 +103,67 @@ func ReadScreen(screen string) (*Ask, bool) {
 	return ask, false
 }
 
+var (
+	allowQuestion = regexp.MustCompile(`(?i)^\s*Allow\s+[a-z][\w.-]*\?\s*$`)
+	allowCursor   = regexp.MustCompile(`^\s*[→❯›>]\s+(Allow|Allow all for this session|Deny)\s*$`)
+	allowOption   = regexp.MustCompile(`^\s+(Allow|Allow all for this session|Deny)\s*$`)
+	allowKeys     = regexp.MustCompile(`(?i)navigate\s+enter\s+select\s+escape/ctrl\+c\s+cancel`)
+)
+
+// ScreenApprovalPending reports Pi's unnumbered Allow/Deny permission selector
+// without turning it into a structured Ask. The WebUI must not submit an
+// answer for a terminal-only dialog; this only lets the status line tell the
+// user that a real permission request waits in the terminal.
+func ScreenApprovalPending(screen string) bool {
+	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
+	for len(lines) > 0 && blank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	hint := -1
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-8; i-- {
+		if allowKeys.MatchString(strings.TrimSpace(lines[i])) {
+			hint = i
+			break
+		}
+	}
+	if hint < 0 {
+		return false
+	}
+	question := -1
+	for i := hint - 1; i >= 0 && i >= hint-14; i-- {
+		if allowQuestion.MatchString(lines[i]) {
+			question = i
+			break
+		}
+	}
+	if question < 0 {
+		return false
+	}
+	allow, deny, cursor := false, false, false
+	for i := question + 1; i < hint; i++ {
+		line := lines[i]
+		label := ""
+		isCursor := false
+		if m := allowCursor.FindStringSubmatch(line); m != nil {
+			label, isCursor = m[1], true
+		} else if m := allowOption.FindStringSubmatch(line); m != nil {
+			label = m[1]
+		} else {
+			continue
+		}
+		if strings.HasPrefix(label, "Allow") {
+			allow = true
+		}
+		if label == "Deny" {
+			deny = true
+		}
+		if isCursor {
+			cursor = true
+		}
+	}
+	return allow && deny && cursor
+}
+
 func numberedChoice(lines []string) (int, int, *Ask) {
 	type row struct {
 		line, number int

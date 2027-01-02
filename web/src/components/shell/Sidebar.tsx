@@ -2,8 +2,11 @@ import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { ApiBridge, BootstrapData, WorkerThread } from '../../api/types';
-import { StatusDot, agentLabel, cx, resolveBridge, statusLabel } from './AgentIcon';
+import { agentLabel, cx, resolveBridge } from './AgentIcon';
 import { BrandLogo } from './BrandLogo';
+import { LiveDot, LiveStatusLine } from './LiveStatus';
+import { computeLiveStatus, liveStatusText, useLiveStatus } from './live-status';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -149,6 +152,9 @@ export function Sidebar({
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const bootSeqRef = useRef(0);
+  const bootFetchStartRef = useRef(0);
+  const liveStore = useLiveStatus(bridge);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -167,18 +173,22 @@ export function Sidebar({
         }
         return;
       }
+      const startedAt = Date.now();
+      const pending = fetchVisibleBootstrap(b);
+      if (!pending) return;
+      bootFetchStartRef.current = Math.max(bootFetchStartRef.current, startedAt);
+      const req = ++bootSeqRef.current;
       try {
-        const boot = await b.getBootstrap();
-        if (mountedRef.current) {
-          setData(boot);
-          setError(null);
-        }
+        const boot = await pending;
+        if (!mountedRef.current || req !== bootSeqRef.current || isPageHidden()) return;
+        setData(boot);
+        setError(null);
       } catch (e) {
-        if (mountedRef.current && !silent) {
+        if (mountedRef.current && !silent && req === bootSeqRef.current && !isPageHidden()) {
           setError('无法加载项目列表，请检查连接后重试');
         }
       } finally {
-        if (mountedRef.current) setLoading(false);
+        if (mountedRef.current && req === bootSeqRef.current && !isPageHidden()) setLoading(false);
       }
     },
     [bridge],
@@ -190,18 +200,61 @@ export function Sidebar({
     const b = resolveBridge(bridge);
     if (!b) return;
     const off = b.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'snapshot' || ev.type === 'threads' || ev.type === 'tasks' || ev.type === 'inbox') {
         void load(true);
       }
     });
-    const timer = window.setInterval(() => {
-      void load(true);
-    }, 5000);
+    // Pause bootstrap polling while hidden; shared lifecycle resyncs on return.
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      timer = window.setInterval(() => {
+        if (!isPageHidden()) void load(true);
+      }, 5000);
+    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          bootSeqRef.current += 1;
+          stopTimer();
+        } else {
+          startTimer();
+          void load(true);
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        void load(true);
+      }
+    });
+    startTimer();
     return () => {
       off();
-      window.clearInterval(timer);
+      stopTimer();
+      unsubLifecycle();
     };
   }, [bridge, load]);
+
+  // Reconcile tool signals against bootstrap without letting a stale snapshot
+  // (requested before this turn's signals arrived) drop a newer turn's signals.
+  useEffect(() => {
+    if (!liveStore || !data) return;
+    for (const p of data.projects) {
+      if (p.leadStatus && p.leadStatus !== 'working') {
+        liveStore.reconcile(p.id, undefined, p.leadStatus, bootFetchStartRef.current, undefined);
+      }
+    }
+    for (const t of data.threads) {
+      if (t.status !== 'working') {
+        liveStore.reconcile(t.projectId, t.id, t.status, bootFetchStartRef.current, t.updatedAt);
+      }
+    }
+  }, [data, liveStore]);
 
   const projects = data?.projects ?? [];
   const threads = data?.threads ?? [];
@@ -387,6 +440,14 @@ export function Sidebar({
               view === 'chat' && activeProjectId === project.id && !activeThreadId;
             const boardActive = view === 'board' && activeProjectId === project.id;
             const memoryActive = Boolean(memoryOpen) && activeProjectId === project.id;
+            const mainLive = computeLiveStatus({
+              projectId: project.id,
+              project,
+              inbox: data?.inbox,
+              signals: liveStore?.getSignals(project.id),
+              baseObservedAt: bootFetchStartRef.current,
+            });
+            const showMainLive = mainLive.kind !== 'idle';
             return (
               <section className="siu-project" key={project.id} aria-label={project.name}>
                 <div className="siu-project-head">
@@ -400,7 +461,7 @@ export function Sidebar({
                     <ChevronIcon open={!isCollapsed} />
                     <span className="siu-project-color" style={{ background: color }} />
                     <span className="siu-project-name">{project.name}</span>
-                    <StatusDot status={project.leadStatus ?? 'idle'} />
+                    <LiveDot status={mainLive} />
                   </button>
                   <button
                     type="button"
@@ -417,15 +478,27 @@ export function Sidebar({
                   <div className="siu-project-body">
                     <button
                       type="button"
-                      className={cx('siu-side-row', 'siu-main-row', mainActive && 'is-active')}
+                      className={cx(
+                        'siu-side-row',
+                        'siu-main-row',
+                        showMainLive && 'siu-live-row',
+                        mainActive && 'is-active',
+                      )}
                       onClick={() => onSelectChat(project.id)}
-                      title={`主对话 · ${agentLabel(leadAgent)}`}
+                      title={
+                        showMainLive
+                          ? `主对话 · ${agentLabel(leadAgent)} · ${liveStatusText(mainLive)}`
+                          : `主对话 · ${agentLabel(leadAgent)}`
+                      }
                     >
-                      <span className="siu-row-icon">
-                        <ConversationIcon />
+                      <span className="siu-live-row-main">
+                        <span className="siu-row-icon">
+                          <ConversationIcon />
+                        </span>
+                        <span className="siu-side-row-title">主对话</span>
+                        <span className="siu-row-caption">{agentLabel(leadAgent)}</span>
                       </span>
-                      <span className="siu-side-row-title">主对话</span>
-                      <span className="siu-row-caption">{agentLabel(leadAgent)}</span>
+                      {showMainLive && <LiveStatusLine status={mainLive} />}
                     </button>
                     <button
                       type="button"
@@ -465,34 +538,49 @@ export function Sidebar({
                                   <span className="siu-task-group-title">{taskById.get(group.taskId)}</span>
                                 </div>
                               )}
-                            {group.threads.map((thread) => (
-                              <button
-                                key={thread.id}
-                                type="button"
-                                className={cx(
-                                  'siu-side-row',
-                                  'siu-worker-row',
-                                  view === 'chat' &&
-                                    activeProjectId === project.id &&
-                                    activeThreadId === thread.id &&
-                                    'is-active',
-                                )}
-                                onClick={() => onSelectChat(project.id, thread.id)}
-                                title={`${thread.title} · ${statusLabel(thread.status)}`}
-                              >
-                                <span className="siu-row-icon">
-                                  <ConversationIcon />
-                                </span>
-                                <span className="siu-side-row-title">{thread.title}</span>
-                                {thread.unread && <span className="siu-unread-dot" aria-label="未读" />}
-                                <span className="siu-worker-progress">
-                                  {typeof thread.stepTotal === 'number' && thread.stepTotal > 0
-                                    ? `${thread.stepDone ?? 0}/${thread.stepTotal}`
-                                    : statusLabel(thread.status)}
-                                </span>
-                                <StatusDot status={thread.status} spinner={thread.status === 'working'} />
-                              </button>
-                            ))}
+                            {group.threads.map((thread) => {
+                              const live = computeLiveStatus({
+                                projectId: project.id,
+                                threadId: thread.id,
+                                thread,
+                                project,
+                                inbox: data?.inbox,
+                                signals: liveStore?.getSignals(project.id, thread.id),
+                                baseObservedAt: bootFetchStartRef.current,
+                              });
+                              const hasSteps = typeof thread.stepTotal === 'number' && thread.stepTotal > 0;
+                              return (
+                                <button
+                                  key={thread.id}
+                                  type="button"
+                                  className={cx(
+                                    'siu-side-row',
+                                    'siu-worker-row',
+                                    'siu-live-row',
+                                    view === 'chat' &&
+                                      activeProjectId === project.id &&
+                                      activeThreadId === thread.id &&
+                                      'is-active',
+                                  )}
+                                  onClick={() => onSelectChat(project.id, thread.id)}
+                                  title={`${thread.title} · ${liveStatusText(live)}`}
+                                >
+                                  <span className="siu-live-row-main">
+                                    <span className="siu-row-icon">
+                                      <ConversationIcon />
+                                    </span>
+                                    <span className="siu-side-row-title">{thread.title}</span>
+                                    {thread.unread && <span className="siu-unread-dot" aria-label="未读" />}
+                                    {hasSteps && (
+                                      <span className="siu-worker-progress">
+                                        {thread.stepDone ?? 0}/{thread.stepTotal}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <LiveStatusLine status={live} />
+                                </button>
+                              );
+                            })}
                           </div>
                         ))}
                       </div>

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import type { ApiBridge } from '../../api/types';
+import { isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 // @ts-ignore -- CSS side-effect import; this branch is restricted to the files listed in the task.
 import './terminal.css';
 
@@ -358,7 +359,7 @@ export function TerminalDrawer({
 
   const fetchScreen = React.useCallback(
     async (silent = false) => {
-      if (!projectId) return;
+      if (!projectId || isPageHidden()) return;
       const requestTarget = `${projectId}:${threadId ?? ''}`;
       const reqId = ++nextReqIdRef.current;
       if (!silent) setLoading(true);
@@ -369,7 +370,7 @@ export function TerminalDrawer({
         } else {
           raw = await callApi('getScreen', { projectId, threadId });
         }
-        if (currentTargetKeyRef.current !== requestTarget) return;
+        if (currentTargetKeyRef.current !== requestTarget || isPageHidden()) return;
         // Apply out-of-order responses by request id, not by "latest poll" so a
         // slow getScreen (> POLL_MS) still updates instead of being dropped.
         if (reqId <= lastAppliedSeqRef.current) return;
@@ -377,7 +378,7 @@ export function TerminalDrawer({
         setScreen(extractScreen(raw));
         setError(null);
       } catch (err) {
-        if (currentTargetKeyRef.current !== requestTarget) return;
+        if (currentTargetKeyRef.current !== requestTarget || isPageHidden()) return;
         if (reqId <= lastAppliedSeqRef.current) return;
         lastAppliedSeqRef.current = reqId;
         setError(err instanceof Error ? err.message : '无法获取终端画面');
@@ -385,7 +386,8 @@ export function TerminalDrawer({
         if (
           !silent &&
           currentTargetKeyRef.current === requestTarget &&
-          reqId >= lastAppliedSeqRef.current
+          reqId >= lastAppliedSeqRef.current &&
+          !isPageHidden()
         ) {
           setLoading(false);
         }
@@ -407,16 +409,42 @@ export function TerminalDrawer({
     setLoading(false);
   }, [targetKey]);
 
-  // Poll while open + auto-follow enabled; always clear the interval on close/unmount.
+  // Poll while open + auto-follow enabled; pause while hidden and resume on return.
   React.useEffect(() => {
     if (!open) return;
     void fetchScreen(false);
     if (!autoFollow) return;
-    const timer = window.setInterval(() => {
-      void fetchScreen(true);
-    }, POLL_MS);
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      timer = window.setInterval(() => {
+        if (!isPageHidden()) void fetchScreen(true);
+      }, POLL_MS);
+    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          stopTimer();
+          nextReqIdRef.current += 1;
+          lastAppliedSeqRef.current = nextReqIdRef.current;
+        } else {
+          void fetchScreen(false);
+          startTimer();
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        void fetchScreen(false);
+      }
+    });
+    startTimer();
     return () => {
-      window.clearInterval(timer);
+      stopTimer();
+      unsubLifecycle();
     };
   }, [open, autoFollow, fetchScreen]);
 

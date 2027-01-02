@@ -144,12 +144,14 @@ export function statusLabel(status?: string): string {
       return '出错';
     case 'idle':
       return '空闲';
+    case 'unknown':
+      return '未知';
     case 'todo':
       return '待开始';
     case 'review':
       return '待验收';
     default:
-      return status || '未知';
+      return '未知';
   }
 }
 
@@ -178,7 +180,7 @@ export const TASK_COLUMNS: Array<{ status: TaskStatus; label: string; dot: strin
 ];
 
 export function taskStatusLabel(status: TaskStatus): string {
-  return TASK_COLUMNS.find((c) => c.status === status)?.label ?? status;
+  return TASK_COLUMNS.find((c) => c.status === status)?.label ?? '未知';
 }
 
 export function taskStatusDot(status: TaskStatus): string {

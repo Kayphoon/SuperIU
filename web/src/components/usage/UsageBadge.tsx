@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiBridge, UsageSessionStats, UsageStats } from '../../api/types';
 export type { UsageSessionStats, UsageStats };
+import { isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 import './usage.css';
 
 export interface UsageBadgeProps {
@@ -82,8 +83,7 @@ export function UsageBadge({ projectId, threadId, bridge, compact = false }: Usa
     let controller: AbortController | null = null;
 
     const load = async () => {
-      if (!projectId) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!projectId || isPageHidden()) return;
       controller?.abort();
       const ctrl = new AbortController();
       controller = ctrl;
@@ -104,33 +104,40 @@ export function UsageBadge({ projectId, threadId, bridge, compact = false }: Usa
             signal: ctrl.signal,
           });
           if (!res.ok) {
-            if (!cancelled) setStats(null);
+            if (!cancelled && !isPageHidden()) setStats(null);
             return;
           }
           data = (await res.json()) as UsageStats;
         }
-        if (cancelled || ctrl.signal.aborted) return;
+        if (cancelled || ctrl.signal.aborted || isPageHidden()) return;
         if (data && data.ok !== false) setStats(data);
         else setStats(null);
       } catch {
         // 404 / unsupported / network failures hide the badge silently.
-        if (!cancelled) setStats(null);
+        if (!cancelled && !isPageHidden()) setStats(null);
       }
     };
 
     void load();
     const timer = window.setInterval(() => {
-      void load();
+      if (!isPageHidden()) void load();
     }, 15000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') void load();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
+    const unsubLifecycle = subscribePageLifecycle((event) => {
+      if (event.type === 'visibility') {
+        if (event.hidden) {
+          controller?.abort();
+        } else {
+          void load();
+        }
+      } else if (event.type === 'online' && !event.hidden) {
+        void load();
+      }
+    });
     return () => {
       cancelled = true;
       controller?.abort();
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
+      unsubLifecycle();
     };
   }, [bridge, projectId, threadId]);
 

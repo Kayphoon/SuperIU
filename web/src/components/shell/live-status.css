@@ -1,0 +1,199 @@
+/* Live thread status in the sidebar and feature tree.
+   Warm-oat / warm-charcoal tones come from the shell tokens; only transform
+   and opacity are animated, and motion pauses in the background and under
+   prefers-reduced-motion. */
+
+.siu-live-dot {
+  position: relative;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: currentColor;
+  color: var(--siu-faint, #a39b8e);
+}
+
+.siu-live-dot.tone-active {
+  color: var(--siu-blue, #5b7f95);
+}
+
+.siu-live-dot.tone-waiting {
+  color: var(--siu-amber, #b8862f);
+}
+
+.siu-live-dot.tone-failed {
+  color: var(--siu-red, #b8533f);
+}
+
+.siu-live-dot.tone-done {
+  color: var(--siu-green, #4f8a5b);
+}
+
+.siu-live-dot.tone-idle {
+  color: var(--siu-faint, #a39b8e);
+}
+
+.siu-live-dot.is-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.4;
+  transform-origin: center;
+  animation: siu-live-pulse 2.4s cubic-bezier(0.2, 0, 0, 1) infinite;
+  pointer-events: none;
+}
+
+.siu-live-dot.tone-waiting::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+@keyframes siu-live-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.38;
+  }
+  70% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+/* Hidden-tab pause for every animation and transition (including live-dot
+   pseudo-elements) lives in styles/shell-override.css, driven by the root
+   data-siu-hidden marker owned by lib/visibility.ts. */
+
+@media (prefers-reduced-motion: reduce) {
+  .siu-live-dot.is-active::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* Shared status line (12px, never below the CJK floor). */
+
+.siu-live-status-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted-foreground, #7a7265);
+}
+
+.siu-live-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.siu-live-label {
+  font-weight: 500;
+}
+
+.siu-live-detail {
+  color: var(--muted-foreground, #7a7265);
+  font-weight: 400;
+}
+
+.siu-live-status-line[data-tone='active'] .siu-live-label {
+  color: var(--secondary-foreground, #5f574c);
+}
+
+.siu-live-status-line[data-tone='waiting'] .siu-live-label {
+  color: var(--siu-accent-text, #8a5a36);
+  font-weight: 600;
+}
+
+.siu-live-status-line[data-tone='failed'] .siu-live-label {
+  color: var(--siu-red, #b8533f);
+  font-weight: 600;
+}
+
+/* Sidebar: two-line worker rows with the live status under the title. */
+
+.siu-sidebar .siu-side-row.siu-live-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-height: 0;
+  padding: 5px 7px;
+}
+
+.siu-live-row-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.siu-live-row-main .siu-side-row-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.siu-sidebar .siu-live-row .siu-live-status-line {
+  padding-left: 0;
+}
+
+.siu-sidebar .siu-side-row.siu-main-row.siu-live-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 5px 7px;
+}
+
+.siu-sidebar .siu-main-row .siu-live-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.siu-sidebar .siu-main-row .siu-live-row-main .siu-row-caption {
+  flex: 0 0 auto;
+}
+
+/* Right panel feature tree: live status replaces the generic state text. */
+
+.siu-rp .siu-feature-agent .siu-feature-agent-sub.siu-live-status-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground, #7a7265);
+}
+
+.siu-rp .siu-feature-agent .siu-feature-agent-sub.siu-live-status-text[data-tone='active'] {
+  color: var(--secondary-foreground, #5f574c);
+}
+
+.siu-rp .siu-feature-agent .siu-feature-agent-sub.siu-live-status-text[data-tone='waiting'] {
+  color: var(--siu-accent-text, #8a5a36);
+  font-weight: 600;
+}
+
+.siu-rp .siu-feature-agent .siu-feature-agent-sub.siu-live-status-text[data-tone='failed'] {
+  color: var(--siu-red, #b8533f);
+  font-weight: 600;
+}
+
+.siu-rp .siu-feature-agent .siu-live-dot {
+  margin-left: 0;
+}

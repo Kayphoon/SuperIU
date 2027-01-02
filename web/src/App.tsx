@@ -16,6 +16,7 @@ import { ProjectFileTree } from './components/filetree';
 import { useInboxNotifier } from './components/notify';
 import { UsageBadge } from './components/usage';
 import { FeatureProgressBadge } from './components/featureprogress';
+import { fetchVisibleBootstrap, isPageHidden, useVisibleResync } from './lib/visibility';
 
 type MainView = 'chat' | 'inbox' | 'board' | 'search';
 type Theme = 'light' | 'dark';
@@ -219,10 +220,12 @@ export function App() {
   const loadBootstrap = React.useCallback(
     async (silent?: boolean) => {
       if (!bridge) return;
+      const pending = fetchVisibleBootstrap(bridge);
+      if (!pending) return;
       const req = ++bootReqRef.current;
       try {
-        const data = await bridge.getBootstrap();
-        if (req !== bootReqRef.current) return;
+        const data = await pending;
+        if (req !== bootReqRef.current || isPageHidden()) return;
         setBootstrap(data);
         setError(null);
         const ids = new Set((data.projects ?? []).map((p) => p.id));
@@ -241,10 +244,20 @@ export function App() {
         }
         initialQueryHandledRef.current = true;
       } catch (e) {
-        if (req === bootReqRef.current && !silent) setError(errorText(e));
+        if (req === bootReqRef.current && !silent && !isPageHidden()) setError(errorText(e));
       }
     },
     [bridge],
+  );
+
+  useVisibleResync(
+    React.useCallback(() => {
+      void loadBootstrap(true);
+    }, [loadBootstrap]),
+    React.useCallback(() => {
+      // Invalidate an in-flight pre-hide response; resume starts a fresh fetch.
+      bootReqRef.current += 1;
+    }, []),
   );
 
   React.useEffect(() => {
@@ -254,7 +267,7 @@ export function App() {
     }
     void loadBootstrap();
     const off = bridge.onEvent((ev: PushEvent) => {
-      if (ev.type === 'messages') return;
+      if (isPageHidden() || ev.type === 'messages') return;
       void loadBootstrap(true);
     });
     return off;
@@ -483,11 +496,11 @@ export function App() {
     [bootstrap, threadId],
   );
 
+  // Pass all current-project threads to ChatView; WorkingStrip membership is
+  // derived from shared live status so a stale snapshot `status` cannot hide
+  // a worker whose new turn is already streaming tools.
   const activeWorkers = React.useMemo<WorkerThread[]>(
-    () =>
-      (bootstrap?.threads ?? []).filter(
-        (t) => t.projectId === activeProjectId && t.status === 'working',
-      ),
+    () => (bootstrap?.threads ?? []).filter((t) => t.projectId === activeProjectId),
     [bootstrap, activeProjectId],
   );
 

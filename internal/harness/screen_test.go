@@ -68,6 +68,37 @@ func TestReadScreen(t *testing.T) {
 	}
 }
 
+func TestScreenApprovalPending(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata/screens", "pi-approval.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		screen string
+		want   bool
+	}{
+		{"pi allow dialog", string(fixture), true},
+		{"pi allow dialog with cursor on deny", " Allow bash?\n\n   echo hi\n\n   Allow\n → Deny\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel", true},
+		{"plain output mentions Allow and Deny", "The prompt says:\n\n  Allow bash?\n\n  Allow\n  Deny\n\nThe answer is recorded.", false},
+		{"fake options without key hints", " Allow bash?\n\n   echo hi\n\n → Allow\n   Allow all for this session\n   Deny", false},
+		{"cursor and hints without permission question", " Pick a color:\n\n → Allow\n   Deny\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel", false},
+		{"numbered question is not pi approval", "旧入口要保留吗？\n\n❯ 1. 保留\n  2. 去掉\n\nEnter to select · Esc to cancel", false},
+		{"empty", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ScreenApprovalPending(tc.screen); got != tc.want {
+				t.Fatalf("ScreenApprovalPending = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// The read-only detector must not turn Pi's terminal dialog into a
+	// structured, clickable Ask.
+	if ask, other := ReadScreen(string(fixture)); ask != nil || other {
+		t.Fatalf("ReadScreen on pi allow dialog = %+v, %v; want nil,false", ask, other)
+	}
+}
+
 func TestArguments(t *testing.T) {
 	SetHookCommand("superiud")
 	defer SetHookCommand("")

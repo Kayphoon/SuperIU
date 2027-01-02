@@ -212,6 +212,15 @@ type RPCBridge struct {
 
 	fpMu    sync.Mutex
 	fpCache map[string]featureProgressCacheEntry
+
+	// tpCache bounds repeated JSONL transcript parsing during 1s polling;
+	// inboxTr tracks stable Inbox CreatedAt, first-seen sequence and ID-set sig;
+	// lastSnap caches the latest snapshot for zero-RPC SSE inbox baselines.
+	tpCache     *transcriptCache
+	inboxTr     *inboxTracker
+	lastSnapMu  sync.RWMutex
+	lastSnap    rpc.Response
+	hasLastSnap bool
 }
 
 func NewRPCBridge(addr string) (*RPCBridge, error) {
@@ -246,6 +255,8 @@ func NewRPCBridge(addr string) (*RPCBridge, error) {
 		fpCache:         map[string]featureProgressCacheEntry{},
 		rightPanelWidth: 380,
 		rightPanelOpen:  true,
+		tpCache:         newTranscriptCache(),
+		inboxTr:         newInboxTracker(),
 	}
 	b.wg.Add(1)
 	go b.pollLoop()
@@ -328,6 +339,7 @@ func (b *RPCBridge) pollLoop() {
 		resp, err := b.call(ctx, rpc.Request{Op: "snapshot"})
 		cancel()
 		if err == nil {
+			b.rememberSnapshot(resp)
 			if snapshotWorking(resp) {
 				next = pollIntervalWorking
 			}
@@ -340,6 +352,9 @@ func (b *RPCBridge) pollLoop() {
 				b.hub.Publish(PushEvent{Type: "snapshot"})
 				b.hub.Publish(PushEvent{Type: "threads"})
 			}
+			// Publish structured Inbox items over SSE when the open item ID set
+			// changes, so hidden pages get push payloads with 0 view requests.
+			b.publishInboxIfChanged(resp, false)
 			b.pollMessages(b.ctx, resp)
 		}
 		if !timer.Stop() {
@@ -375,6 +390,8 @@ type messageConv struct {
 	rpcThreadID   string
 	model         string
 	working       bool
+	project       *projects.Project
+	thread        *projects.Thread
 }
 
 // collectMessageConvs chooses conversations to poll for transcript changes.
@@ -396,7 +413,7 @@ func collectMessageConvs(resp rpc.Response) []messageConv {
 	pollAllActive := totalThreads <= 30
 	seen := map[string]bool{}
 	out := make([]messageConv, 0, 8)
-	add := func(projectID, eventThreadID, rpcThreadID, model string, working bool) {
+	add := func(projectID, eventThreadID, rpcThreadID, model string, working bool, proj *projects.Project, th *projects.Thread) {
 		if rpcThreadID == "" || len(out) >= 30 {
 			return
 		}
@@ -408,6 +425,7 @@ func collectMessageConvs(resp rpc.Response) []messageConv {
 		out = append(out, messageConv{
 			projectID: projectID, eventThreadID: eventThreadID,
 			rpcThreadID: rpcThreadID, model: model, working: working,
+			project: proj, thread: th,
 		})
 	}
 	activeID := resp.State.Active
@@ -416,10 +434,14 @@ func collectMessageConvs(resp rpc.Response) []messageConv {
 		mainID := resolveMainThread(p)
 		if p.ID == activeID && mainID != "" {
 			model := ""
+			var mainThread *projects.Thread
 			if t, ok := p.Thread(mainID); ok {
 				model = t.Model
+				if ptr := findThreadPtrInProject(p, mainID); ptr != nil {
+					mainThread = ptr
+				}
 			}
-			add(p.ID, "", mainID, model, mapLiveStatus(resp.Live[mainID].State) == "working")
+			add(p.ID, "", mainID, model, mapLiveStatus(resp.Live[mainID].State) == "working", p, mainThread)
 		}
 		consider := func(t *projects.Thread) {
 			live := resp.Live[t.ID]
@@ -433,7 +455,7 @@ func collectMessageConvs(resp rpc.Response) []messageConv {
 					return
 				}
 			}
-			add(p.ID, normalizeEventThreadID(p, t.ID), t.ID, t.Model, status == "working")
+			add(p.ID, normalizeEventThreadID(p, t.ID), t.ID, t.Model, status == "working", p, t)
 		}
 		for j := range p.ProjectThreads {
 			consider(&p.ProjectThreads[j])
@@ -455,17 +477,20 @@ func (b *RPCBridge) pollMessages(parent context.Context, resp rpc.Response) {
 		default:
 		}
 		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-		msgs, err := b.fetchMessages(ctx, conv.projectID, conv.rpcThreadID, conv.model)
+		all, session, active, working, _, err := b.unifiedConversationMessages(
+			ctx, resp, conv.project, conv.thread, conv.projectID, conv.rpcThreadID, conv.model,
+		)
 		cancel()
+		// Never publish an empty list on a transient transcript read failure.
 		if err != nil {
 			continue
 		}
-		applyStreamingFlags(msgs, conv.working, time.Now())
+		msgs, _ := paginateMessages(all, "", 200)
 		if b.messagesChanged(conv.projectID, conv.eventThreadID, msgs) {
 			b.hub.Publish(PushEvent{
 				Type: "messages", ProjectID: conv.projectID,
 				ThreadID: conv.eventThreadID, Messages: msgs,
-				Streaming: conv.working || hasStreamingMessage(msgs),
+				Streaming: working, Session: session, Active: active,
 			})
 		}
 	}
@@ -491,22 +516,23 @@ func messageSignature(msgs []ChatMessage) string {
 	if len(msgs) == 0 {
 		return "0||0"
 	}
-	last := msgs[len(msgs)-1]
-	textLen := 0
-	for _, part := range last.Parts {
-		textLen += len([]rune(part.Text))
-		textLen += len([]rune(part.Summary))
-		if part.Tool != nil {
-			textLen += len([]rune(part.Tool.Summary)) + len([]rune(part.Tool.Result))
+	h := sha256.New()
+	start := 0
+	if len(msgs) > 120 {
+		start = len(msgs) - 120
+	}
+	fmt.Fprintf(h, "%d:", len(msgs))
+	for i := start; i < len(msgs); i++ {
+		m := &msgs[i]
+		fmt.Fprintf(h, "|%s:%s:%t:%s:", m.ID, m.Role, m.Streaming, m.CreatedAt)
+		for _, part := range m.Parts {
+			fmt.Fprintf(h, "%q:%q:%q:", part.Type, part.Text, part.Summary)
+			if part.Tool != nil {
+				fmt.Fprintf(h, "tool:%q:%q:%q:%q:%q:", part.Tool.Name, part.Tool.Status, part.Tool.FilePath, part.Tool.Summary, part.Tool.Result)
+			}
 		}
 	}
-	streaming := 0
-	for i := range msgs {
-		if msgs[i].Streaming {
-			streaming++
-		}
-	}
-	return fmt.Sprintf("%d|%s|%d|%d", len(msgs), last.ID, textLen, streaming)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (b *RPCBridge) messagesChanged(projectID, eventThreadID string, msgs []ChatMessage) bool {
@@ -701,8 +727,10 @@ func mapLiveStatus(state string) string {
 		return "error"
 	case "idle", "ended", "":
 		return "idle"
+	case "unknown":
+		return "unknown"
 	default:
-		return "idle"
+		return "unknown"
 	}
 }
 
@@ -714,6 +742,8 @@ func mapLeadStatus(state string) string {
 		return "needs_input"
 	case "error":
 		return "error"
+	case "unknown":
+		return "unknown"
 	default:
 		return "idle"
 	}
@@ -753,7 +783,11 @@ func shortenText(s string, n int) string {
 }
 
 func (b *RPCBridge) snapshot(ctx context.Context) (rpc.Response, error) {
-	return b.call(ctx, rpc.Request{Op: "snapshot"})
+	resp, err := b.call(ctx, rpc.Request{Op: "snapshot"})
+	if err == nil {
+		b.rememberSnapshot(resp)
+	}
+	return resp, err
 }
 
 func (b *RPCBridge) GetBootstrap(ctx context.Context) (BootstrapData, error) {
@@ -794,9 +828,11 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 		}
 		mainID := resolveMainThread(p)
 		if lt, ok := p.Thread(mainID); ok {
+			live := resp.Live[lt.ID]
 			proj.LeadAgent = mapAgent(lt.Agent)
 			proj.LeadModel = lt.Model
-			proj.LeadStatus = mapLeadStatus(resp.Live[lt.ID].State)
+			proj.LeadStatus = mapLeadStatus(live.State)
+			proj.LeadNeedsApproval = liveNeedsApproval(live)
 		} else {
 			proj.LeadStatus = "idle"
 			if pref, ok := b.leadPref(p.ID); ok {
@@ -814,9 +850,6 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 			live := resp.Live[t.ID]
 			wt := b.threadFrom(p, t, "", "", live)
 			out.Threads = append(out.Threads, wt)
-			if item, ok := inboxFromLive(p.ID, t, wt.Title, live); ok {
-				out.Inbox = append(out.Inbox, item)
-			}
 		}
 		for fi := range p.Features {
 			f := &p.Features[fi]
@@ -847,17 +880,28 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 					task.StepTotal = wt.StepTotal
 				}
 				out.Threads = append(out.Threads, wt)
-				if item, ok := inboxFromLive(p.ID, t, wt.Title, live); ok {
-					out.Inbox = append(out.Inbox, item)
-				}
 			}
 			out.Tasks = append(out.Tasks, task)
 		}
 	}
+	out.Inbox = b.inboxItemsFromSnapshot(resp)
 	return out
 }
 
-func inboxFromLive(projectID string, t *projects.Thread, title string, live rpc.Live) (InboxItem, bool) {
+func liveNeedsApproval(live rpc.Live) bool {
+	if live.State != "needs_you" {
+		return false
+	}
+	if live.NeedsApproval {
+		return true
+	}
+	return live.Ask != nil && live.Ask.Approval
+}
+
+// inboxFromLive maps a structured Ask to an inbox item. eventThreadID is the
+// canonical WebUI thread identity: "" for the project main chat, the worker ID
+// otherwise. The item ID still carries the real RPC thread ID for answers.
+func inboxFromLive(projectID string, t *projects.Thread, title string, live rpc.Live, eventThreadID string) (InboxItem, bool) {
 	if live.Ask == nil {
 		return InboxItem{}, false
 	}
@@ -879,7 +923,7 @@ func inboxFromLive(projectID string, t *projects.Thread, title string, live rpc.
 		// without keeping server-side session state.
 		ID:          projectID + "|" + t.ID + "|" + ask.ID,
 		ProjectID:   projectID,
-		ThreadID:    t.ID,
+		ThreadID:    eventThreadID,
 		ThreadTitle: title,
 		Kind:        kind,
 		Title:       ask.Question,
@@ -951,24 +995,25 @@ func (b *RPCBridge) threadFrom(p *projects.Project, t *projects.Thread, taskID, 
 		gtd = "done"
 	}
 	return WorkerThread{
-		ID:        t.ID,
-		ProjectID: p.ID,
-		TaskID:    taskID,
-		Batch:     t.Batch,
-		Title:     title,
-		Agent:     mapAgent(t.Agent),
-		Model:     t.Model,
-		Status:    status,
-		Gtd:       gtd,
-		Summary:   summary,
-		Steps:     steps,
-		StepDone:  done,
-		StepTotal: len(steps),
-		LastNote:  lastNote,
-		Worktree:  t.Dir,
-		Branch:    t.Branch,
-		UpdatedAt: updatedAt,
-		Unread:    live.State == "done" && t.Seen == 0,
+		ID:            t.ID,
+		ProjectID:     p.ID,
+		TaskID:        taskID,
+		Batch:         t.Batch,
+		Title:         title,
+		Agent:         mapAgent(t.Agent),
+		Model:         t.Model,
+		Status:        status,
+		Gtd:           gtd,
+		Summary:       summary,
+		Steps:         steps,
+		StepDone:      done,
+		StepTotal:     len(steps),
+		LastNote:      lastNote,
+		Worktree:      t.Dir,
+		Branch:        t.Branch,
+		UpdatedAt:     updatedAt,
+		Unread:        live.State == "done" && t.Seen == 0,
+		NeedsApproval: liveNeedsApproval(live),
 		// contextPercent/costUsd are not exposed by superiud's live view.
 	}
 }
@@ -1074,17 +1119,7 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 		return GetMessagesResult{Messages: []ChatMessage{}, HasMore: false, Title: title}, nil
 	}
 
-	working := mapLiveStatus(snap.Live[threadID].State) == "working"
-	// Prefer the local TUI session record when it can be located on this
-	// machine: it carries structured thinking/tool/result data. Remote
-	// superiud deployments fall back to the RPC messages stream below.
-	if msgs, ok := b.transcriptMessages(snap, p, thread); ok {
-		applyStreamingFlags(msgs, working, time.Now())
-		msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
-		return GetMessagesResult{Messages: msgs, HasMore: trimmed, Title: title}, nil
-	}
-
-	msgResp, err := b.call(ctx, rpc.Request{Op: "messages", Project: params.ProjectID, Thread: threadID})
+	all, session, active, _, rpcMore, err := b.unifiedConversationMessages(ctx, snap, p, thread, p.ID, threadID, model)
 	if err != nil {
 		// A thread whose CLI session record is not readable yet has no
 		// messages; superiud reports that as an RPC error. It is an empty
@@ -1094,16 +1129,18 @@ func (b *RPCBridge) GetMessages(ctx context.Context, params GetMessagesParams) (
 		}
 		return GetMessagesResult{}, err
 	}
-	msgs := convertMessages(msgResp.Messages, model)
-	msgs = b.insertBatchCard(msgs, snap, p, thread)
-	msgs = b.insertReportCards(msgs, snap, p, thread)
-	applyStreamingFlags(msgs, working, time.Now())
-	msgs, trimmed := paginateMessages(msgs, params.Before, params.Limit)
-	// superiud's messages RPC only accepts an opaque After cursor (Response.Next)
-	// for incremental reads; Before is applied client-side as a message ID or
-	// numeric index. HasMore is true if either the RPC or our limit cut older
-	// messages.
-	return GetMessagesResult{Messages: msgs, HasMore: msgResp.More || trimmed, Title: title}, nil
+	msgs, trimmed := paginateMessages(all, params.Before, params.Limit)
+	streaming := false
+	for i := range msgs {
+		if msgs[i].Streaming {
+			streaming = true
+			break
+		}
+	}
+	return GetMessagesResult{
+		Messages: msgs, HasMore: rpcMore || trimmed, Title: title,
+		Session: session, Streaming: streaming, Active: active,
+	}, nil
 }
 
 func paginateMessages(msgs []ChatMessage, before string, limit int) ([]ChatMessage, bool) {
@@ -1595,17 +1632,31 @@ func (b *RPCBridge) SendMessage(ctx context.Context, params SendMessageParams) (
 	// its optimistic user message; if the transcript is not readable yet send
 	// an empty list (the frontend merges by id) and let the poller catch up.
 	mctx, mcancel := context.WithTimeout(ctx, 5*time.Second)
-	msgs, merr := b.fetchMessages(mctx, p.ID, threadID, model)
+	freshSnap, fsErr := b.snapshot(mctx)
+	if fsErr != nil {
+		freshSnap = resp
+	}
+	fp := findProject(freshSnap, p.ID)
+	if fp == nil {
+		fp = p
+	}
+	var ft *projects.Thread
+	if found, ok := fp.Thread(threadID); ok {
+		ft = &found
+	}
+	all, session, active, working, _, merr := b.unifiedConversationMessages(mctx, freshSnap, fp, ft, p.ID, threadID, model)
 	mcancel()
+	msgs := all
 	if merr != nil {
 		msgs = []ChatMessage{}
 	}
+	msgs, _ = paginateMessages(msgs, "", 200)
 	b.setMessageSig(p.ID, eventThreadID, msgs)
 	b.hub.Publish(PushEvent{Type: "snapshot"})
 	b.hub.Publish(PushEvent{Type: "threads"})
 	b.hub.Publish(PushEvent{
 		Type: "messages", ProjectID: p.ID, ThreadID: eventThreadID, Messages: msgs,
-		Streaming: hasStreamingMessage(msgs),
+		Streaming: merr == nil && working, Session: session, Active: active,
 	})
 	b.wakePoll()
 	return SendMessageResult{Ok: true}, nil
@@ -1636,13 +1687,30 @@ func (b *RPCBridge) Interrupt(ctx context.Context, params InterruptParams) (OKRe
 		model = t.Model
 	}
 	mctx, mcancel := context.WithTimeout(ctx, 5*time.Second)
-	msgs, merr := b.fetchMessages(mctx, p.ID, threadID, model)
+	freshSnap, fsErr := b.snapshot(mctx)
+	if fsErr != nil {
+		freshSnap = resp
+	}
+	fp := findProject(freshSnap, p.ID)
+	if fp == nil {
+		fp = p
+	}
+	var ft *projects.Thread
+	if found, ok := fp.Thread(threadID); ok {
+		ft = &found
+	}
+	all, session, _, _, _, merr := b.unifiedConversationMessages(mctx, freshSnap, fp, ft, p.ID, threadID, model)
 	mcancel()
 	if merr == nil {
-		applyStreamingFlags(msgs, false, time.Now())
+		msgs := all
+		for i := range msgs {
+			msgs[i].Streaming = false
+		}
+		f := false
 		b.setMessageSig(p.ID, eventThreadID, msgs)
 		b.hub.Publish(PushEvent{
 			Type: "messages", ProjectID: p.ID, ThreadID: eventThreadID, Messages: msgs,
+			Streaming: false, Session: session, Active: &f,
 		})
 	}
 	b.hub.Publish(PushEvent{Type: "threads"})
@@ -1692,10 +1760,9 @@ func (b *RPCBridge) AnswerInbox(ctx context.Context, params AnswerInboxParams) (
 		}
 	}
 	if resp, err := b.snapshot(ctx); err == nil {
-		boot := b.bootstrapFrom(resp)
 		b.hub.Publish(PushEvent{Type: "snapshot"})
 		b.hub.Publish(PushEvent{Type: "threads"})
-		b.hub.Publish(PushEvent{Type: "inbox", Items: boot.Inbox})
+		b.publishInboxIfChanged(resp, true)
 	} else {
 		b.hub.Publish(PushEvent{Type: "snapshot"})
 	}

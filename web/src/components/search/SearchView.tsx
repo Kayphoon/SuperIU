@@ -15,6 +15,7 @@ import {
   type HighlightRange,
   type LocalSearchHit,
 } from './searchIndex';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 import './SearchView.css';
 
 export interface SearchViewProps {
@@ -100,6 +101,7 @@ const THREAD_STATUS_LABELS: Record<string, string> = {
   done: '完成',
   error: '错误',
   needs_input: '待确认',
+  unknown: '未知',
 };
 
 /* -------------------------------------------------------------------------- */
@@ -175,7 +177,7 @@ function normalizeRole(value: unknown): string {
 }
 
 function threadStatusLabel(status: string): string {
-  return THREAD_STATUS_LABELS[status] ?? status;
+  return THREAD_STATUS_LABELS[status] ?? '未知';
 }
 
 function formatTimestamp(value: string): string {
@@ -503,6 +505,15 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
   const bootstrapRef = useRef<BootstrapData | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const [resumeEpoch, setResumeEpoch] = useState(0);
+
+  useEffect(() => {
+    return subscribePageLifecycle((event) => {
+      if ((event.type === 'visibility' || event.type === 'online') && !event.hidden) {
+        setResumeEpoch((n) => n + 1);
+      }
+    });
+  }, []);
 
   const applyBootstrap = useCallback((data: BootstrapData) => {
     bootstrapRef.current = data;
@@ -524,11 +535,15 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
       return;
     }
     let alive = true;
+    let seq = 0;
 
     const load = async () => {
+      const pending = fetchVisibleBootstrap(api);
+      if (!pending) return;
+      const req = ++seq;
       try {
-        const data = await api.getBootstrap();
-        if (alive) applyBootstrap(data);
+        const data = await pending;
+        if (alive && req === seq && !isPageHidden()) applyBootstrap(data);
       } catch {
         // Keep the previous bootstrap snapshot when refresh fails.
       }
@@ -536,7 +551,17 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
 
     void load();
     const unsubscribe = api.onEvent((event) => {
+      if (isPageHidden()) return;
       if (event.type === 'snapshot' || event.type === 'threads') {
+        void load();
+      }
+    });
+    const unsubLifecycle = subscribePageLifecycle((event) => {
+      if (event.type === 'visibility' && event.hidden) {
+        seq += 1;
+        return;
+      }
+      if ((event.type === 'visibility' || event.type === 'online') && !event.hidden) {
         void load();
       }
     });
@@ -544,6 +569,7 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
     return () => {
       alive = false;
       unsubscribe?.();
+      unsubLifecycle();
     };
   }, [api, applyBootstrap]);
 
@@ -587,6 +613,7 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
       setExpandedKey(null);
       return;
     }
+    if (isPageHidden()) return;
 
     let cancelled = false;
 
@@ -599,7 +626,7 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
       setContextLoadingKey(null);
 
       const serverRaw = await tryServerSearch(query, projectFilter);
-      if (cancelled) return;
+      if (cancelled || isPageHidden()) return;
 
       if (serverRaw) {
         const items = buildServerResults(serverRaw, query, bootstrapRef.current)
@@ -622,14 +649,19 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
 
       let data = bootstrapRef.current;
       if (!data) {
-        try {
-          data = await api.getBootstrap();
-          if (!cancelled) applyBootstrap(data);
-        } catch {
+        const pending = fetchVisibleBootstrap(api);
+        if (pending) {
+          try {
+            data = await pending;
+            if (!cancelled && !isPageHidden()) applyBootstrap(data);
+          } catch {
+            data = null;
+          }
+        } else {
           data = null;
         }
       }
-      if (cancelled) return;
+      if (cancelled || isPageHidden()) return;
       if (!data) {
         setResults([]);
         setSearchSource('local');
@@ -649,7 +681,7 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
           return { session, messages: [] as ChatMessage[] };
         }
       });
-      if (cancelled) return;
+      if (cancelled || isPageHidden()) return;
 
       const localResults: SearchResultItem[] = [];
       for (const { session, messages } of fetched) {
@@ -677,7 +709,7 @@ export function SearchView({ bridge, onOpenChat, initialQuery, onClose }: Search
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, projectFilter, scopeFilter, roleFilter, api, bootstrap, applyBootstrap]);
+  }, [debouncedQuery, projectFilter, scopeFilter, roleFilter, api, bootstrap, applyBootstrap, resumeEpoch]);
 
   const trimmedInput = inputValue.trim();
   const trimmedQuery = debouncedQuery.trim();

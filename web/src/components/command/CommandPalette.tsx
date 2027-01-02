@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import type { ApiBridge, BootstrapData, Project, WorkerThread } from '../../api/types';
 import { ShortcutsModal } from './ShortcutsModal';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 import './CommandPalette.css';
 
 export interface CommandPaletteProps {
@@ -375,11 +376,12 @@ const STATUS_LABELS: Record<string, string> = {
   done: '完成',
   error: '错误',
   needs_input: '待确认',
+  unknown: '未知',
 };
 
 function statusLabel(status?: string): string {
   if (!status) return '空闲';
-  return STATUS_LABELS[status] ?? status;
+  return STATUS_LABELS[status] ?? '未知';
 }
 
 function statusModifier(status?: string): string {
@@ -481,6 +483,7 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     let alive = true;
+    let seq = 0;
 
     const load = async () => {
       if (!api) {
@@ -490,14 +493,17 @@ export function CommandPalette({
         }
         return;
       }
+      const pending = fetchVisibleBootstrap(api);
+      if (!pending) return;
+      const req = ++seq;
       try {
-        const data = await api.getBootstrap();
-        if (alive) {
+        const data = await pending;
+        if (alive && req === seq && !isPageHidden()) {
           setBootstrap(data);
           setLoading(false);
         }
       } catch {
-        if (alive) setLoading(false);
+        if (alive && req === seq && !isPageHidden()) setLoading(false);
       }
     };
 
@@ -505,7 +511,17 @@ export function CommandPalette({
     void load();
 
     const unsubscribe = api?.onEvent((event) => {
+      if (isPageHidden()) return;
       if (event.type === 'snapshot' || event.type === 'threads') {
+        void load();
+      }
+    });
+    const unsubLifecycle = subscribePageLifecycle((event) => {
+      if (event.type === 'visibility' && event.hidden) {
+        seq += 1;
+        return;
+      }
+      if ((event.type === 'visibility' || event.type === 'online') && !event.hidden) {
         void load();
       }
     });
@@ -513,6 +529,7 @@ export function CommandPalette({
     return () => {
       alive = false;
       unsubscribe?.();
+      unsubLifecycle();
     };
   }, [open, api]);
 

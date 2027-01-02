@@ -321,6 +321,13 @@ func (r *record) judge(now int64, t projects.Thread, o harness.Observation, scre
 	waits := func() rpc.Live {
 		v.Ask, v.Terminal = look()
 		v.Terminal = v.Terminal || v.Ask == nil
+		if v.Ask != nil {
+			v.NeedsApproval = v.Ask.Approval
+		} else if v.Terminal {
+			// Pi's Allow/Deny selector has no structural Ask; detect it only
+			// as a read-only permission signal. It stays terminal-only.
+			v.NeedsApproval = harness.ScreenApprovalPending(r.screen)
+		}
 		return set("needs_you", 0)
 	}
 

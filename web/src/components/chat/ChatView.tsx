@@ -20,7 +20,15 @@ import {
 import { InlineApprovalBar } from './InlineApprovalBar';
 import { EmptyState } from './EmptyState';
 import { WorkingStrip } from './WorkingStrip';
+import { computeLiveStatus, isWorkingLiveStatus, useLiveStatus } from '../shell/live-status';
 import { matchesConversationEvent, mergeChatMessages } from './messageMerge';
+import {
+  fetchVisibleBootstrap,
+  isPageHidden,
+  subscribePageLifecycle,
+  trackLifecycleRequest,
+} from '../../lib/visibility';
+import { ViewRecovery, type RecoverableViewKind } from '../../lib/view-recovery';
 import '../../styles/tokens.css';
 import './ChatView.css';
 
@@ -64,6 +72,7 @@ export function ChatView({
   onOpenInbox,
 }: ChatViewProps) {
   const bridge = getBridge(bridgeProp);
+  const liveStore = useLiveStatus(bridge);
   const currentThreadId = normalizeThread(threadId);
 
   const [bootstrap, setBootstrap] = React.useState<BootstrapData | null>(null);
@@ -82,7 +91,22 @@ export function ChatView({
   const initialReqRef = React.useRef(0);
   const silentSeqRef = React.useRef(0);
   const bootReqRef = React.useRef(0);
+  const loadedKeyRef = React.useRef<string | null>(null);
+  const bootFetchStartRef = React.useRef(0);
   const mountedRef = React.useRef(true);
+  const sessionRef = React.useRef<string | undefined>(undefined);
+  const currentTargetKeyRef = React.useRef(`${projectId}\u0000${currentThreadId ?? ''}`);
+  currentTargetKeyRef.current = `${projectId}\u0000${currentThreadId ?? ''}`;
+  const viewRecoveryRef = React.useRef<ViewRecovery | null>(null);
+  const recoveryRetryFnRef = React.useRef<((kind: RecoverableViewKind, targetKey: string) => void) | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      viewRecoveryRef.current?.dispose();
+      viewRecoveryRef.current = null;
+    };
+  }, []);
+
   const bootstrapRef = React.useRef<BootstrapData | null>(null);
   const errorSourceRef = React.useRef<'messages' | 'bootstrap' | null>(null);
   const atBottomRef = React.useRef(true);
@@ -115,34 +139,80 @@ export function ChatView({
     [],
   );
 
+  const getViewRecovery = React.useCallback((): ViewRecovery => {
+    if (!viewRecoveryRef.current) {
+      viewRecoveryRef.current = new ViewRecovery({
+        isTargetCurrent: (kind, targetKey) => kind === 'messages' && targetKey === currentTargetKeyRef.current,
+        onRetry: (kind, targetKey) => {
+          recoveryRetryFnRef.current?.(kind, targetKey);
+        },
+        onChange: () => {
+          if (!mountedRef.current || isPageHidden()) return;
+          const info = viewRecoveryRef.current?.getEntry('messages', currentTargetKeyRef.current);
+          if (!info) return;
+          if (info.failed) {
+            setScopedError(
+              'messages',
+              info.exhausted
+                ? '对话加载多次失败，请检查服务状态后点击重试'
+                : '对话加载失败（已保留当前内容），正在自动重试…',
+            );
+          } else if (errorSourceRef.current === 'messages') {
+            setScopedError('messages', null);
+          }
+        },
+      });
+    }
+    return viewRecoveryRef.current;
+  }, [setScopedError]);
+
   /* ----------------------------- data ----------------------------- */
 
   const loadMessages = React.useCallback(
-    async (opts?: { silent?: boolean }) => {
+    async (opts?: { silent?: boolean; fromRetry?: boolean }) => {
       const silent = !!opts?.silent;
       if (!bridge) {
         if (!silent) setLoading(false);
         return;
       }
+      if (isPageHidden()) return;
+      const key = `${projectId}:${currentThreadId ?? ''}`;
 
+      const targetKey = `${projectId}\u0000${currentThreadId ?? ''}`;
+      const vr = getViewRecovery();
+      if (!opts?.fromRetry && vr.shouldDeferExternal('messages', targetKey)) {
+        // Cooldown/exhausted budget: timer-driven retry or manual button owns
+        // the next fetch. Never issue extra automatic requests in between.
+        return;
+      }
       if (silent) {
         // Silent refresh: never invalidates a non-silent load's request id.
         // Only the latest silent request is allowed to apply its response.
         const seq = ++silentSeqRef.current;
         try {
-          const res = await bridge.getMessages({
-            projectId,
-            threadId: currentThreadId,
-            limit: 200,
-          });
-          if (!mountedRef.current || seq !== silentSeqRef.current) return;
+          const res = await vr.run('messages', targetKey, () =>
+            trackLifecycleRequest(
+              bridge.getMessages({
+                projectId,
+                threadId: currentThreadId,
+                limit: 200,
+              }),
+              'messages',
+            ),
+          );
+          if (!mountedRef.current || seq !== silentSeqRef.current || isPageHidden()) return;
+          const session = (res as { session?: string }).session;
+          if (session) sessionRef.current = session;
+          // HTTP getMessages is a full authoritative window from the same single
+          // source as SSE pushes: replaceAll avoids unioning stale rows.
           setMessages((prev) => mergeChatMessages(prev, res.messages ?? [], { replaceAll: true }));
           if (res.title) setFetchedTitle(res.title);
           setScopedError('messages', null);
+          loadedKeyRef.current = key;
         } catch {
-          // Silent refresh failures are intentionally not surfaced in the banner.
+          // Failure banner and bounded per-target retry are driven by ViewRecovery.
         } finally {
-          if (mountedRef.current && seq === silentSeqRef.current) {
+          if (mountedRef.current && seq === silentSeqRef.current && !isPageHidden()) {
             setLoading(false);
           }
         }
@@ -154,41 +224,66 @@ export function ChatView({
       silentSeqRef.current++;
       setLoading(true);
       try {
-        const res = await bridge.getMessages({
-          projectId,
-          threadId: currentThreadId,
-          limit: 200,
-        });
-        if (!mountedRef.current || reqId !== initialReqRef.current) return;
-        setMessages((prev) => mergeChatMessages(prev, res.messages ?? []));
+        const res = await vr.run('messages', targetKey, () =>
+          trackLifecycleRequest(
+            bridge.getMessages({
+              projectId,
+              threadId: currentThreadId,
+              limit: 200,
+            }),
+            'messages',
+          ),
+        );
+        if (!mountedRef.current || reqId !== initialReqRef.current || isPageHidden()) return;
+        const session = (res as { session?: string }).session;
+        if (session) sessionRef.current = session;
+        setMessages((prev) => mergeChatMessages(prev, res.messages ?? [], { replaceAll: true }));
         if (res.title) setFetchedTitle(res.title);
         setScopedError('messages', null);
         forceScrollRef.current = true;
-      } catch (e) {
-        if (mountedRef.current && reqId === initialReqRef.current) {
-          setScopedError('messages', '无法加载对话，请检查连接后重试');
+        loadedKeyRef.current = key;
+      } catch {
+        if (mountedRef.current && reqId === initialReqRef.current && !isPageHidden()) {
+          const info = vr.getEntry('messages', targetKey);
+          setScopedError(
+            'messages',
+            info?.exhausted
+              ? '对话加载多次失败，请检查服务状态后点击重试'
+              : '对话加载失败（已保留当前内容），正在自动重试…',
+          );
         }
       } finally {
-        if (mountedRef.current && reqId === initialReqRef.current) {
+        if (mountedRef.current && reqId === initialReqRef.current && !isPageHidden()) {
           setLoading(false);
         }
       }
     },
-    [bridge, projectId, currentThreadId, setScopedError],
+    [bridge, projectId, currentThreadId, setScopedError, getViewRecovery],
   );
+
+  React.useEffect(() => {
+    recoveryRetryFnRef.current = (kind, targetKey) => {
+      if (kind !== 'messages' || targetKey !== currentTargetKeyRef.current) return;
+      void loadMessages({ silent: true, fromRetry: true });
+    };
+  }, [loadMessages]);
 
   const loadBootstrap = React.useCallback(
     async (silent?: boolean) => {
       if (!bridge) return;
+      const startedAt = Date.now();
+      const pending = fetchVisibleBootstrap(bridge);
+      if (!pending) return;
+      bootFetchStartRef.current = Math.max(bootFetchStartRef.current, startedAt);
       const req = ++bootReqRef.current;
       try {
-        const data = await bridge.getBootstrap();
-        if (!mountedRef.current || req !== bootReqRef.current) return;
+        const data = await pending;
+        if (!mountedRef.current || req !== bootReqRef.current || isPageHidden()) return;
         setBootstrap(data);
         bootstrapRef.current = data;
         setScopedError('bootstrap', null);
       } catch (e) {
-        if (!silent && mountedRef.current && req === bootReqRef.current) {
+        if (!silent && mountedRef.current && req === bootReqRef.current && !isPageHidden()) {
           setScopedError('bootstrap', '无法加载项目信息，请检查连接后重试');
         }
       }
@@ -208,12 +303,15 @@ export function ChatView({
     setFetchedTitle(undefined);
     setError(null);
     errorSourceRef.current = null;
+    sessionRef.current = undefined;
+    viewRecoveryRef.current?.cancelAll(false);
     setSending(false);
     atBottomRef.current = true;
     forceScrollRef.current = true;
     setAtBottom(true);
     scrolledRef.current = false;
     setScrolled(false);
+    loadedKeyRef.current = null;
     void loadMessages();
   }, [loadMessages]);
 
@@ -221,10 +319,41 @@ export function ChatView({
     void loadBootstrap();
   }, [loadBootstrap]);
 
+  // Shared visibility lifecycle: drop in-flight pre-hide responses on hide;
+  // on return fetch bootstrap + latest messages for the current conversation.
+  React.useEffect(() => {
+    if (!bridge) return;
+    const resume = () => {
+      void loadBootstrap(true);
+      const key = `${projectId}:${currentThreadId ?? ''}`;
+      if (loadedKeyRef.current === key) void loadMessages({ silent: true });
+      else void loadMessages();
+    };
+    return subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          initialReqRef.current += 1;
+          silentSeqRef.current += 1;
+          bootReqRef.current += 1;
+          viewRecoveryRef.current?.cancelAll(false);
+          return;
+        }
+        resume();
+        return;
+      }
+      if (ev.type === 'online' && !ev.hidden) {
+        // Central lifecycle already deduplicates online recovery emissions;
+        // never swallow recovery events triggered by a failed resume.
+        resume();
+      }
+    });
+  }, [bridge, projectId, currentThreadId, loadBootstrap, loadMessages]);
+
   // Live push events.
   React.useEffect(() => {
     if (!bridge) return;
     const off = bridge.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'messages') {
         const matched = matchesConversationEvent(
           { projectId: ev.projectId, threadId: ev.threadId },
@@ -234,8 +363,21 @@ export function ChatView({
         if (!matched) return;
         // Discard in-flight silent refreshes that may be older than this push.
         silentSeqRef.current++;
-        setMessages((prev) => mergeChatMessages(prev, ev.messages ?? []));
-        setScopedError('messages', null);
+        // Align with 01's session/reset convention: same-source pushes merge by
+        // id (preserving paged history and optimistic rows); session switches
+        // replace so the old session's rows never linger.
+        const session = (ev as { session?: string }).session;
+        const sessionChanged = Boolean(session && sessionRef.current && sessionRef.current !== session);
+        if (session) sessionRef.current = session;
+        setMessages((prev) => mergeChatMessages(prev, ev.messages ?? [], { replaceAll: sessionChanged }));
+        // Generic SSE window merge does NOT cancel in-flight HTTP recovery
+        // retries (an SSE window without the pending reply must not pretend
+        // the failed HTTP load recovered). HTTP retries stay owned by the
+        // bounded ViewRecovery schedule and stop on HTTP success. Only hide
+        // the error banner here when no HTTP recovery failure is active.
+        if (!viewRecoveryRef.current?.getEntry('messages', currentTargetKeyRef.current)?.failed) {
+          setScopedError('messages', null);
+        }
         setLoading(false);
       } else if (ev.type === 'inbox') {
         setBootstrap((prev) => (prev ? { ...prev, inbox: ev.items } : prev));
@@ -261,9 +403,22 @@ export function ChatView({
     return bootstrap?.threads ?? [];
   }, [activeWorkers, bootstrap]);
 
-  const workingWorkers = React.useMemo(
-    () => allWorkers.filter((w) => w.status === 'working' && (!w.projectId || w.projectId === projectId)),
-    [allWorkers, projectId],
+  // Membership of the composer working strip derives from the exact same
+  // shared live status as left/right rails (not bootstrap status==='working').
+  const workingWorkers = allWorkers.filter(
+    (w) =>
+      (!w.projectId || w.projectId === projectId) &&
+      isWorkingLiveStatus(
+        computeLiveStatus({
+          projectId: w.projectId || projectId,
+          threadId: w.id,
+          thread: w,
+          project,
+          inbox: bootstrap?.inbox,
+          signals: liveStore?.getSignals(w.projectId || projectId, w.id),
+          baseObservedAt: bootFetchStartRef.current,
+        }),
+      ),
   );
 
   const currentWorker = currentThreadId
@@ -278,7 +433,26 @@ export function ChatView({
     ? workingWorkers.some((w) => w.id === currentThreadId)
     : project?.leadStatus === 'working';
 
-  const working = sending || streaming || !!threadWorking;
+  // Same computeLiveStatus derivation as left/right rails and WorkingStrip:
+  // left/right labels, strip chips, body streaming flag and stop button agree.
+  const currentLive = computeLiveStatus({
+    projectId,
+    threadId: currentThreadId,
+    thread: currentWorker,
+    project,
+    inbox: bootstrap?.inbox,
+    signals: liveStore?.getSignals(projectId, currentThreadId),
+    baseObservedAt: bootFetchStartRef.current,
+  });
+  const turnWorking = liveStore ? isWorkingLiveStatus(currentLive) : streaming || !!threadWorking;
+  const working = sending || turnWorking;
+  const displayMessages = React.useMemo(
+    () =>
+      turnWorking || !messages.some((m) => m.streaming)
+        ? messages
+        : messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+    [messages, turnWorking],
+  );
 
   const contextPercent = React.useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -367,10 +541,16 @@ export function ChatView({
     if (!bridge) return;
     try {
       await bridge.interrupt({ projectId, threadId: currentThreadId });
+      // Confirmed stop: immediately clear stale streaming flags and resync.
+      setMessages((prev) =>
+        prev.some((m) => m.streaming) ? prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : prev,
+      );
+      void loadBootstrap(true);
+      void loadMessages({ silent: true });
     } catch (e) {
       setScopedError('messages', '停止失败，请重试');
     }
-  }, [bridge, projectId, currentThreadId, setScopedError]);
+  }, [bridge, projectId, currentThreadId, setScopedError, loadBootstrap, loadMessages]);
 
   const handleModelChange = React.useCallback((modelId: string) => {
     setSelectedModel(modelId);
@@ -512,7 +692,7 @@ export function ChatView({
 
             {messages.length > 0 && (
               <MessageList
-                messages={messages}
+                messages={displayMessages}
                 onOpenThread={onOpenThread}
                 onOpenTask={onOpenTask}
               />
@@ -529,6 +709,7 @@ export function ChatView({
                   type="button"
                   className="siu-chat-error-retry"
                   onClick={() => {
+                    viewRecoveryRef.current?.resetForManual('messages', currentTargetKeyRef.current);
                     void loadMessages();
                     void loadBootstrap();
                   }}
@@ -557,7 +738,15 @@ export function ChatView({
 
       <div className="siu-chat-footer">
         <div className="siu-chat-footer-inner">
-          <WorkingStrip workers={workingWorkers} onOpenThread={onOpenThread} />
+          <WorkingStrip
+            workers={workingWorkers}
+            projectId={projectId}
+            bridge={bridge}
+            project={project}
+            inbox={bootstrap?.inbox}
+            baseObservedAt={bootFetchStartRef.current}
+            onOpenThread={onOpenThread}
+          />
           <InlineApprovalBar
             items={inlineInboxItems}
             bridge={bridge}

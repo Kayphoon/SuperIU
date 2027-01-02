@@ -24,12 +24,20 @@ import {
   fileSize,
   formatRelative,
   resolveBridge,
-  statusLabel,
   taskStatusDot,
   taskStatusLabel,
 } from './AgentIcon';
+import { LiveDot } from './LiveStatus';
+import { computeLiveStatus, liveStatusText, useLiveStatus } from './live-status';
 import { MergeTrainView } from '../mergetrain';
 import { ReviewDiffPanel } from './ReviewDiffPanel';
+import {
+  fetchVisibleBootstrap,
+  isPageHidden,
+  subscribePageLifecycle,
+  trackLifecycleRequest,
+} from '../../lib/visibility';
+import { ViewRecovery } from '../../lib/view-recovery';
 // @ts-ignore -- CSS is bundled by esbuild / the host app bundler
 import './shell.css';
 
@@ -190,6 +198,8 @@ export function RightPanel({
   const mountedRef = useRef(true);
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
+  const bootSeqRef = useRef(0);
+  const bootFetchStartRef = useRef(0);
   const contextReqSeqRef = useRef(0);
   const diffReqSeqRef = useRef(0);
   const detailReqSeqRef = useRef(0);
@@ -197,6 +207,7 @@ export function RightPanel({
 
   const [boot, setBoot] = useState<BootstrapData | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const liveStore = useLiveStatus(bridge);
 
   const [taskLayout, setTaskLayout] = useState<'list' | 'grid'>('list');
   const [showNewTask, setShowNewTask] = useState(false);
@@ -248,14 +259,18 @@ export function RightPanel({
         if (mountedRef.current && !silent) setBootError('未连接 SuperIU 后端');
         return;
       }
+      const startedAt = Date.now();
+      const pending = fetchVisibleBootstrap(b);
+      if (!pending) return;
+      bootFetchStartRef.current = Math.max(bootFetchStartRef.current, startedAt);
+      const req = ++bootSeqRef.current;
       try {
-        const data = await b.getBootstrap();
-        if (mountedRef.current) {
-          setBoot(data);
-          setBootError(null);
-        }
+        const data = await pending;
+        if (!mountedRef.current || req !== bootSeqRef.current || isPageHidden()) return;
+        setBoot(data);
+        setBootError(null);
       } catch (e) {
-        if (mountedRef.current && !silent) {
+        if (mountedRef.current && !silent && req === bootSeqRef.current && !isPageHidden()) {
           setBootError(e instanceof Error ? e.message : '加载任务失败');
         }
       }
@@ -263,35 +278,91 @@ export function RightPanel({
     [bridge],
   );
 
+  const viewRecoveryRef = useRef<ViewRecovery | null>(null);
+  const loadContextRef = useRef<(opts?: boolean | { silent?: boolean; fromRetry?: boolean }) => void>(null);
+
+  useEffect(() => {
+    return () => {
+      viewRecoveryRef.current?.dispose();
+      viewRecoveryRef.current = null;
+    };
+  }, []);
+
+  const getViewRecovery = useCallback((): ViewRecovery => {
+    if (!viewRecoveryRef.current) {
+      viewRecoveryRef.current = new ViewRecovery({
+        isTargetCurrent: (kind, targetKey) =>
+          kind === 'context' && targetKey === projectIdRef.current && activeTabRef.current === 'context',
+        onRetry: (kind, targetKey) => {
+          if (kind !== 'context' || targetKey !== projectIdRef.current) return;
+          void loadContextRef.current?.({ silent: true, fromRetry: true });
+        },
+        onChange: () => {
+          if (!mountedRef.current || isPageHidden()) return;
+          if (activeTabRef.current !== 'context') return;
+          const info = viewRecoveryRef.current?.getEntry('context', projectIdRef.current);
+          if (!info) return;
+          if (info.failed) {
+            setCtxError(
+              info.exhausted
+                ? 'Context 加载多次失败，请检查服务状态后点击重试'
+                : 'Context 加载失败，已保留上次内容，正在自动重试…',
+            );
+          } else {
+            setCtxError(null);
+          }
+        },
+      });
+    }
+    return viewRecoveryRef.current;
+  }, []);
+
   const loadContext = useCallback(
-    async (silent = false) => {
+    async (silentOrOpts: boolean | { silent?: boolean; fromRetry?: boolean } = false) => {
+      const silent = typeof silentOrOpts === 'boolean' ? silentOrOpts : !!silentOrOpts.silent;
+      const fromRetry = typeof silentOrOpts === 'boolean' ? false : !!silentOrOpts.fromRetry;
       const b = resolveBridge(bridge);
       if (!b) {
         if (!silent) setCtxError('未连接 SuperIU 后端');
         return;
       }
-      const seq = ++contextReqSeqRef.current;
+      if (isPageHidden()) return;
       const pid = projectId;
+      const vr = getViewRecovery();
+      if (!fromRetry && vr.shouldDeferExternal('context', pid)) {
+        return;
+      }
+      const seq = ++contextReqSeqRef.current;
       if (!silent) setCtxLoading(true);
       try {
-        const data = await b.getContext({ projectId });
-        if (mountedRef.current && seq === contextReqSeqRef.current && projectIdRef.current === pid) {
+        const data = await vr.run('context', pid, () =>
+          trackLifecycleRequest(b.getContext({ projectId: pid }), 'context'),
+        );
+        if (
+          mountedRef.current &&
+          seq === contextReqSeqRef.current &&
+          projectIdRef.current === pid &&
+          !isPageHidden()
+        ) {
           setContext(data);
           setCtxError(null);
         }
       } catch (e) {
+        // Silent and non-silent failures surface Chinese failure + retry state
+        // while preserving any previously loaded context data. seq guard
+        // prevents late old-project responses from touching current project.
         if (
           mountedRef.current &&
-          !silent &&
           seq === contextReqSeqRef.current &&
-          projectIdRef.current === pid
+          projectIdRef.current === pid &&
+          !isPageHidden()
         ) {
-          setCtxError(e instanceof Error ? e.message : '加载 Context 失败');
+          const info = vr.getEntry('context', pid);
+          setCtxError(info?.exhausted ? 'Context 加载多次失败，请检查服务状态后点击重试' : 'Context 加载失败，已保留上次内容，正在自动重试…');
         }
       } finally {
         if (
           mountedRef.current &&
-          !silent &&
           seq === contextReqSeqRef.current &&
           projectIdRef.current === pid
         ) {
@@ -299,8 +370,17 @@ export function RightPanel({
         }
       }
     },
-    [bridge, projectId],
+    [bridge, projectId, getViewRecovery],
   );
+
+  useEffect(() => {
+    loadContextRef.current = loadContext;
+  }, [loadContext]);
+
+  const retryContextManual = useCallback(async () => {
+    viewRecoveryRef.current?.resetForManual('context', projectIdRef.current);
+    await loadContext();
+  }, [loadContext]);
 
   const loadDiff = useCallback(
     async (silent = false) => {
@@ -309,12 +389,18 @@ export function RightPanel({
         if (!silent) setDiffError('未连接 SuperIU 后端');
         return;
       }
+      if (isPageHidden()) return;
       const seq = ++diffReqSeqRef.current;
       const pid = projectId;
       if (!silent) setDiffLoading(true);
       try {
-        const data = await b.getProjectDiff({ projectId });
-        if (mountedRef.current && seq === diffReqSeqRef.current && projectIdRef.current === pid) {
+        const data = await trackLifecycleRequest(b.getProjectDiff({ projectId }), 'diff');
+        if (
+          mountedRef.current &&
+          seq === diffReqSeqRef.current &&
+          projectIdRef.current === pid &&
+          !isPageHidden()
+        ) {
           setDiff(data);
           setDiffError(null);
         }
@@ -323,7 +409,8 @@ export function RightPanel({
           mountedRef.current &&
           !silent &&
           seq === diffReqSeqRef.current &&
-          projectIdRef.current === pid
+          projectIdRef.current === pid &&
+          !isPageHidden()
         ) {
           setDiffError(e instanceof Error ? e.message : '加载 Diff 失败');
         }
@@ -332,7 +419,8 @@ export function RightPanel({
           mountedRef.current &&
           !silent &&
           seq === diffReqSeqRef.current &&
-          projectIdRef.current === pid
+          projectIdRef.current === pid &&
+          !isPageHidden()
         ) {
           setDiffLoading(false);
         }
@@ -341,23 +429,94 @@ export function RightPanel({
     [bridge, projectId],
   );
 
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  const diffRef = useRef(diff);
+  diffRef.current = diff;
+  const ctxLoadingRef = useRef(ctxLoading);
+  ctxLoadingRef.current = ctxLoading;
+  const diffLoadingRef = useRef(diffLoading);
+  diffLoadingRef.current = diffLoading;
+
   useEffect(() => {
     void loadBoot();
     const b = resolveBridge(bridge);
     if (!b) return;
     const off = b.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'tasks' || ev.type === 'threads' || ev.type === 'snapshot') {
         void loadBoot(true);
       }
     });
-    const timer = window.setInterval(() => {
+    // Pause polling while hidden; shared lifecycle resyncs current tab on return.
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      timer = window.setInterval(() => {
+        if (!isPageHidden()) void loadBoot(true);
+      }, 5000);
+    };
+    const resume = () => {
       void loadBoot(true);
-    }, 5000);
+      if (activeTabRef.current === 'context') {
+        // Open load (not silent): surfaces failure and clears loading in finally.
+        void loadContext();
+      }
+      if (activeTabRef.current === 'diff') {
+        void loadDiff();
+      }
+    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          bootSeqRef.current += 1;
+          contextReqSeqRef.current += 1;
+          diffReqSeqRef.current += 1;
+          // Invalidate loading flags from pre-hide requests that we just
+          // invalidated above, so they cannot stay stuck on silent resume.
+          ctxLoadingRef.current = false;
+          diffLoadingRef.current = false;
+          setCtxLoading(false);
+          setDiffLoading(false);
+          stopTimer();
+        } else {
+          startTimer();
+          resume();
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        resume();
+      }
+    });
+    startTimer();
     return () => {
       off();
-      window.clearInterval(timer);
+      stopTimer();
+      unsubLifecycle();
     };
-  }, [bridge, loadBoot]);
+  }, [bridge, loadBoot, loadContext, loadDiff]);
+
+  // Reconcile tool signals without letting a stale snapshot delete newer turn signals.
+  useEffect(() => {
+    if (!liveStore || !boot) return;
+    for (const p of boot.projects) {
+      if (p.leadStatus && p.leadStatus !== 'working') {
+        liveStore.reconcile(p.id, undefined, p.leadStatus, bootFetchStartRef.current, undefined);
+      }
+    }
+    for (const t of boot.threads) {
+      if (t.status !== 'working') {
+        liveStore.reconcile(t.projectId, t.id, t.status, bootFetchStartRef.current, t.updatedAt);
+      }
+    }
+  }, [boot, liveStore]);
 
   useEffect(() => {
     // Invalidate any in-flight Context/Diff/detail requests from the previous
@@ -366,6 +525,7 @@ export function RightPanel({
     diffReqSeqRef.current += 1;
     detailReqSeqRef.current += 1;
     lastAutoOpenedRef.current = null;
+    viewRecoveryRef.current?.cancelAll(false);
     setContext(null);
     setCtxError(null);
     setCtxLoading(false);
@@ -388,7 +548,8 @@ export function RightPanel({
 
   useEffect(() => {
     if (activeTab === 'context') void loadContext();
-  }, [activeTab, loadContext]);
+    else viewRecoveryRef.current?.cancelTarget('context', projectIdRef.current, false);
+  }, [activeTab, loadContext, projectId]);
 
   useEffect(() => {
     if (activeTab === 'diff') void loadDiff();
@@ -398,6 +559,7 @@ export function RightPanel({
     const b = resolveBridge(bridge);
     if (!b) return;
     const off = b.onEvent((ev) => {
+      if (isPageHidden()) return;
       if (ev.type === 'context' && ev.projectId === projectId) {
         void loadContext(true);
       }
@@ -422,7 +584,13 @@ export function RightPanel({
 
   const project = boot?.projects.find((p) => p.id === projectId);
   const leadAgent = project?.leadAgent ?? 'claude';
-  const leadStatus = project?.leadStatus ?? 'idle';
+  const mainLive = computeLiveStatus({
+    projectId,
+    project,
+    inbox: boot?.inbox,
+    signals: liveStore?.getSignals(projectId),
+    baseObservedAt: bootFetchStartRef.current,
+  });
 
   const renderFileLinks = (changesActive: boolean) => (
     <div className="siu-rp-filelinks">
@@ -719,7 +887,17 @@ export function RightPanel({
                   <div className="siu-rp-state siu-rp-state-sm">暂未关联线程</div>
                 ) : (
                   <div className="siu-thread-cards">
-                    {detail.threads.map((t) => (
+                    {detail.threads.map((t) => {
+                      const live = computeLiveStatus({
+                        projectId,
+                        threadId: t.id,
+                        thread: t,
+                        project,
+                        inbox: boot?.inbox,
+                        signals: liveStore?.getSignals(projectId, t.id),
+                        baseObservedAt: bootFetchStartRef.current,
+                      });
+                      return (
                       <button
                         key={t.id}
                         type="button"
@@ -732,7 +910,7 @@ export function RightPanel({
                         <span className="siu-thread-card-info">
                           <span className="siu-thread-card-title">{t.title}</span>
                           <span className="siu-thread-card-sub">
-                            {statusLabel(t.status)}
+                            {liveStatusText(live)}
                             {typeof t.stepTotal === 'number' && t.stepTotal > 0
                               ? ` · ${t.stepDone ?? 0}/${t.stepTotal}`
                               : ''}
@@ -744,7 +922,8 @@ export function RightPanel({
                           </span>
                         )}
                       </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -915,35 +1094,63 @@ export function RightPanel({
                       className="siu-feature-agent"
                       onClick={() => onOpenProjectThread?.(projectId, undefined)}
                       disabled={!onOpenProjectThread}
-                      title={`打开 ${project?.name ?? ''} 主对话`}
+                      title={`打开 ${project?.name ?? ''} 主对话 · ${liveStatusText(mainLive)}`}
                     >
                       <span className="siu-tree-glyph" aria-hidden="true">
                         {threads.length > 0 ? '├' : '└'}
                       </span>
+                      <LiveDot status={mainLive} decorative />
                       <AgentIcon agent={leadAgent} size="xs" />
                       <span className="siu-feature-agent-name">Chief</span>
-                      <span className="siu-feature-agent-sub siu-feature-agent-tag">{agentLabel(leadAgent)}</span>
-                      <StatusDot status={leadStatus} />
-                    </button>
-                    {threads.map((t, i) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className={cx('siu-feature-agent', threadId === t.id && 'is-active')}
-                        onClick={() => onOpenThread?.(t.id)}
-                        disabled={!onOpenThread}
-                        title={`${t.title} · ${statusLabel(t.status)}`}
+                      <span
+                        className="siu-feature-agent-sub siu-feature-agent-tag siu-live-status-text"
+                        data-tone={mainLive.tone}
                       >
-                        <span className="siu-tree-glyph" aria-hidden="true">
-                          {i === threads.length - 1 ? '└' : '├'}
-                        </span>
-                        <StatusDot status={t.status} spinner={t.status === 'working'} />
-                        <AgentIcon agent={t.agent} size="xs" />
-                        <span className="siu-feature-agent-name">{agentLongLabel(t.agent)}</span>
-                        <span className="siu-feature-agent-sub">{t.title === task.title ? '' : t.title}</span>
-                        <span className="siu-feature-agent-state">{statusLabel(t.status)}</span>
-                      </button>
-                    ))}
+                        {mainLive.kind === 'idle'
+                          ? agentLabel(leadAgent)
+                          : liveStatusText(mainLive)}
+                      </span>
+                    </button>
+                    {threads.map((t, i) => {
+                      const live = computeLiveStatus({
+                        projectId,
+                        threadId: t.id,
+                        thread: t,
+                        project,
+                        inbox: boot?.inbox,
+                        signals: liveStore?.getSignals(projectId, t.id),
+                        baseObservedAt: bootFetchStartRef.current,
+                      });
+                      const fallback = t.title === task.title ? undefined : t.title;
+                      const liveText = live.detail
+                        ? liveStatusText(live)
+                        : fallback
+                          ? `${live.label} · ${fallback}`
+                          : live.label;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          className={cx('siu-feature-agent', threadId === t.id && 'is-active')}
+                          onClick={() => onOpenThread?.(t.id)}
+                          disabled={!onOpenThread}
+                          title={`${t.title} · ${liveStatusText(live)}`}
+                        >
+                          <span className="siu-tree-glyph" aria-hidden="true">
+                            {i === threads.length - 1 ? '└' : '├'}
+                          </span>
+                          <LiveDot status={live} decorative />
+                          <AgentIcon agent={t.agent} size="xs" />
+                          <span className="siu-feature-agent-name">{agentLongLabel(t.agent)}</span>
+                          <span
+                            className="siu-feature-agent-sub siu-live-status-text"
+                            data-tone={live.tone}
+                          >
+                            {liveText}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -961,9 +1168,9 @@ export function RightPanel({
     }
     if (ctxError && !context) {
       return (
-        <div className="siu-rp-state">
+        <div className="siu-rp-state" role="alert">
           <span>{ctxError}</span>
-          <button type="button" className="siu-btn siu-btn-sm" onClick={() => void loadContext()}>
+          <button type="button" className="siu-btn siu-btn-sm" onClick={() => void retryContextManual()}>
             重试
           </button>
         </div>
@@ -976,6 +1183,14 @@ export function RightPanel({
 
     return (
       <div className="siu-rp-context">
+        {ctxError ? (
+          <div className="siu-rp-state siu-rp-context-error" role="alert">
+            <span>{ctxError}</span>
+            <button type="button" className="siu-btn siu-btn-sm" onClick={() => void retryContextManual()}>
+              重试
+            </button>
+          </div>
+        ) : null}
         <section className="siu-ctx-section">
           <button
             type="button"

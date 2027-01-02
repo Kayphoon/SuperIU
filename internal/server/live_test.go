@@ -75,6 +75,48 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+func TestJudgeApprovalSignals(t *testing.T) {
+	const now = 1_000_000
+	piScreen := "────────────────────────────────────────\n\n Allow bash?\n\n   echo hello\n\n → Allow\n   Allow all for this session\n   Deny\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n\n────────────────────────────────────────\n/tmp/project (master)\nmodel • high"
+	pending := harness.Turn{State: "working", At: now - 9000, Pending: true}
+	base := record{screenAt: 1, sizeAt: now - 9000, hookSize: 0}
+	judge := func(r record, o harness.Observation, screen string) rpc.Live {
+		return r.judge(now, projects.Thread{ID: "t", Agent: "pi", CreatedAt: now - 20000}, o, func() string { return screen })
+	}
+
+	// Real Pi terminal-only permission wait: needs_you + Terminal=true,
+	// Ask stays nil, NeedsApproval marks the permission request.
+	v := judge(base, harness.Observation{Program: "blocked", Turn: pending}, piScreen)
+	if v.State != "needs_you" || v.Terminal != true || v.Ask != nil || !v.NeedsApproval {
+		t.Fatalf("pi terminal approval = %+v", v)
+	}
+
+	// Ordinary output mentioning Allow/Deny is not a permission dialog.
+	plain := "The tool said:\n\n  Allow bash?\n\n  Allow\n  Deny\n\nDone."
+	v = judge(base, harness.Observation{Program: "blocked", Turn: pending}, plain)
+	if v.State != "needs_you" || v.Ask != nil || !v.Terminal || v.NeedsApproval {
+		t.Fatalf("plain text wait = %+v", v)
+	}
+
+	// Structured Ask keeps its Approval flag and maps it to NeedsApproval.
+	ask := &harness.Ask{ID: "a1", Question: "Run?", Options: []harness.Option{{Label: "Allow"}, {Label: "Deny"}}, Approval: true}
+	v = judge(base, harness.Observation{Ask: ask}, "")
+	if v.State != "needs_you" || v.Ask == nil || v.Terminal || !v.NeedsApproval {
+		t.Fatalf("structured approval = %+v", v)
+	}
+	question := &harness.Ask{ID: "q1", Question: "Pick?", Options: []harness.Option{{Label: "A"}, {Label: "B"}}}
+	v = judge(base, harness.Observation{Ask: question}, "")
+	if v.State != "needs_you" || v.Ask == nil || v.Terminal || v.NeedsApproval {
+		t.Fatalf("structured question = %+v", v)
+	}
+
+	// Once the wait ends the permission marker is cleared.
+	v = judge(base, harness.Observation{Program: "idle", ProgramAt: now - 5000}, ">")
+	if v.State != "idle" || v.NeedsApproval {
+		t.Fatalf("cleared wait = %+v", v)
+	}
+}
+
 // fakeRun stands in for hc and four CLIs.
 type fakeRun struct {
 	sync.Mutex

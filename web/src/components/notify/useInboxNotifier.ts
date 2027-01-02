@@ -1,11 +1,147 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiBridge, InboxItem } from '../../api/types';
+import { InboxProtocol, type CachedInboxWatermark, type InboxPushFrame } from '../../lib/inbox-protocol';
+import { fetchVisibleBootstrap, isPageHidden, subscribePageLifecycle } from '../../lib/visibility';
 
 export const SETTINGS_STORAGE_KEY = 'superiu.webui.settings';
 export const NOTIFY_SETTINGS_EVENT = 'superiu-settings-changed';
 export const MAX_INLINE_NOTIFICATIONS = 3;
 export const INBOX_POLL_INTERVAL_MS = 20_000;
 export const SNAPSHOT_FALLBACK_INTERVAL_MS = 30_000;
+export const INBOX_BASELINE_CACHE_KEY = 'superiu.inbox.knownIds.v1';
+
+interface CachedInboxBaseline {
+  ids: string[];
+  savedAt: number;
+  epoch?: string;
+  maxSeq?: number;
+}
+
+type ExtendedInboxItem = InboxItem & { inboxSeq?: number };
+
+function readCachedInboxBaseline(): CachedInboxBaseline | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(INBOX_BASELINE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedInboxBaseline>;
+    if (!parsed || !Array.isArray(parsed.ids)) return null;
+    const ids = parsed.ids.filter((x): x is string => typeof x === 'string').slice(-200);
+    const savedAt = typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0;
+    return {
+      ids,
+      savedAt,
+      epoch: typeof parsed.epoch === 'string' ? parsed.epoch : '',
+      maxSeq: typeof parsed.maxSeq === 'number' && Number.isFinite(parsed.maxSeq) ? parsed.maxSeq : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedInboxBaseline(
+  ids: ReadonlySet<string>,
+  meta?: { epoch?: string; maxSeq?: number },
+): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    const prev = readCachedInboxBaseline();
+    const epoch = meta?.epoch || prev?.epoch || '';
+    const maxSeq = meta?.epoch && prev?.epoch && meta.epoch !== prev.epoch ? meta.maxSeq || 0 : Math.max(prev?.maxSeq || 0, meta?.maxSeq || 0);
+    const arr = Array.from(ids).slice(-200);
+    window.sessionStorage.setItem(
+      INBOX_BASELINE_CACHE_KEY,
+      JSON.stringify({ ids: arr, savedAt: Date.now(), epoch, maxSeq }),
+    );
+  } catch {
+    // Storage unavailable (private mode / sandbox): in-memory baseline still works.
+  }
+}
+
+/* Per-bridge stream cache and notified-id memory survive StrictMode effect
+ * remounts without creating extra subscriptions or re-notifying items. */
+type ExtendedInboxPush = InboxPushFrame;
+
+interface InboxStreamCache {
+  rev: number;
+  lastFrame: ExtendedInboxPush | null;
+  epoch: string;
+  maxSeq: number;
+}
+
+const streamCacheByBridge = new WeakMap<ApiBridge, InboxStreamCache>();
+const notifiedIdsByBridge = new WeakMap<ApiBridge, Set<string>>();
+
+function ensureInboxStreamCache(bridge: ApiBridge): InboxStreamCache {
+  let c = streamCacheByBridge.get(bridge);
+  if (c) return c;
+  c = { rev: 0, lastFrame: null, epoch: '', maxSeq: 0 };
+  streamCacheByBridge.set(bridge, c);
+  bridge.onEvent((ev) => {
+    if (ev.type !== 'inbox') return;
+    const ext = ev as unknown as ExtendedInboxPush;
+    const cached = streamCacheByBridge.get(bridge);
+    if (!cached) return;
+    cached.rev += 1;
+    cached.lastFrame = ext;
+    if (ext.inboxEpoch) cached.epoch = ext.inboxEpoch;
+    if (typeof ext.inboxMaxSeq === 'number') cached.maxSeq = Math.max(cached.maxSeq, ext.inboxMaxSeq);
+    for (const it of ext.items || []) {
+      const seq = (it as ExtendedInboxItem).inboxSeq;
+      if (typeof seq === 'number') cached.maxSeq = Math.max(cached.maxSeq, seq);
+    }
+  });
+  return c;
+}
+
+function getNotifiedIds(bridge: ApiBridge): Set<string> {
+  let set = notifiedIdsByBridge.get(bridge);
+  if (!set) {
+    set = new Set<string>();
+    notifiedIdsByBridge.set(bridge, set);
+  }
+  return set;
+}
+
+function maxSeqInItems(items: readonly InboxItem[]): number {
+  let m = 0;
+  for (const it of items || []) {
+    const s = (it as ExtendedInboxItem).inboxSeq;
+    if (typeof s === 'number' && s > m) m = s;
+  }
+  return m;
+}
+
+/**
+ * Pure baseline partition for the FIRST inbox event arriving before initial
+ * bootstrap has initialized our id baseline (e.g. initial hidden tab or
+ * bootstrap in-flight when page hid). Only items provably created after page
+ * load (or absent from a session baseline cache without a timestamp) are
+ * candidates for notification; pre-existing items are never replayed.
+ */
+export function partitionUninitializedInbox(
+  items: readonly InboxItem[],
+  cachedOldIds: ReadonlySet<string> | null,
+  createdAfterMs: number,
+): { oldIds: Set<string>; freshItems: InboxItem[] } {
+  const oldIds = new Set<string>();
+  const freshItems: InboxItem[] = [];
+  const seen = new Set<string>();
+  for (const item of items || []) {
+    if (!item || typeof item.id !== 'string' || seen.has(item.id)) continue;
+    seen.add(item.id);
+    const createdMs = Date.parse(item.createdAt || '');
+    let isOld: boolean;
+    if (Number.isFinite(createdMs)) {
+      isOld = createdMs <= createdAfterMs || Boolean(cachedOldIds?.has(item.id));
+    } else {
+      isOld = cachedOldIds ? cachedOldIds.has(item.id) : true;
+    }
+    if (isOld) oldIds.add(item.id);
+    else freshItems.push(item);
+  }
+  return { oldIds, freshItems };
+}
 
 export interface UseInboxNotifierOptions {
   /** Optional explicit override; when omitted, reads notifyOnInbox from localStorage. */
@@ -30,25 +166,7 @@ export interface UseInboxNotifierResult {
  * - An empty Set/array means the previous list was known and empty, so any
  *   next item is considered new again (e.g. after clear-all then re-arrival).
  */
-export function diffNewInbox(
-  prevIds: ReadonlySet<string> | readonly string[] | null | undefined,
-  nextItems: readonly InboxItem[],
-): InboxItem[] {
-  if (prevIds == null) return [];
-  const prev: ReadonlySet<string> =
-    typeof (prevIds as ReadonlySet<string>).has === 'function'
-      ? (prevIds as ReadonlySet<string>)
-      : new Set(prevIds as readonly string[]);
-  const out: InboxItem[] = [];
-  const seen = new Set<string>();
-  for (const item of nextItems ?? []) {
-    if (!item || typeof item.id !== 'string') continue;
-    if (prev.has(item.id) || seen.has(item.id)) continue;
-    seen.add(item.id);
-    out.push(item);
-  }
-  return out;
-}
+export { diffNewInbox } from '../../lib/inbox-protocol';
 
 export function formatInboxTitle(baseTitle: string, inboxCount: number): string {
   return inboxCount > 0 ? `(${inboxCount}) ${baseTitle}` : baseTitle;
@@ -56,9 +174,11 @@ export function formatInboxTitle(baseTitle: string, inboxCount: number): string 
 
 export function readNotifyOnInbox(): boolean {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return true;
+    // Product default is OFF (DEFAULT_SETTINGS.notifyOnInbox = false). Never
+    // pop notifications or auto-request permission unless user enabled it.
+    if (typeof window === 'undefined' || !window.localStorage) return false;
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (raw == null || raw.trim() === '') return true;
+    if (raw == null || raw.trim() === '') return false;
     try {
       const parsed: unknown = JSON.parse(raw);
       if (typeof parsed === 'boolean') return parsed;
@@ -81,7 +201,7 @@ export function readNotifyOnInbox(): boolean {
   } catch {
     // localStorage can be unavailable (private mode / sandbox).
   }
-  return true;
+  return false;
 }
 
 function isNotificationSupported(): boolean {
@@ -128,8 +248,8 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
     getNotificationPermission(),
   );
 
-  const prevIdsRef = useRef<Set<string>>(new Set());
-  const initializedRef = useRef(false);
+  const protoRef = useRef<InboxProtocol | null>(null);
+  const lastAppliedFrameRef = useRef<InboxPushFrame | null>(null);
 
   const [settingEnabled, setSettingEnabled] = useState<boolean>(() => readNotifyOnInbox());
   const effectiveEnabled = enabled !== undefined ? enabled : settingEnabled;
@@ -157,10 +277,12 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
     if (typeof window === 'undefined') return;
     const sync = () => setPermission(getNotificationPermission());
     window.addEventListener('focus', sync);
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', sync);
+    const unsubVisibility = subscribePageLifecycle((event) => {
+      if (event.type === 'visibility') sync();
+    });
     return () => {
       window.removeEventListener('focus', sync);
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', sync);
+      unsubVisibility();
     };
   }, []);
 
@@ -280,21 +402,23 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
     [showNotification],
   );
 
-  const applyInboxItems = useCallback(
-    (rawItems: InboxItem[] | undefined | null) => {
-      const items = Array.isArray(rawItems)
-        ? rawItems.filter((item): item is InboxItem => Boolean(item && typeof item.id === 'string'))
-        : [];
-      setInbox(items);
-      const nextIds = new Set(items.map((item) => item.id));
-      if (!initializedRef.current) {
-        initializedRef.current = true;
-        prevIdsRef.current = nextIds;
-        return;
+  // Baseline + monotonic sequence protocol (pure machine, zero clock skew).
+  const canNotifyNow = useCallback((): boolean => {
+    return (
+      enabledRef.current &&
+      isNotificationSupported() &&
+      window.Notification.permission === 'granted'
+    );
+  }, []);
+
+  const handleOutcome = useCallback(
+    (out: { accepted: boolean; items: InboxItem[]; notify: InboxItem[]; watermark: CachedInboxWatermark | null }) => {
+      if (!out.accepted) return;
+      setInbox(out.items);
+      if (out.notify.length > 0) notifyNewItems(out.notify);
+      if (out.watermark) {
+        writeCachedInboxBaseline(new Set(out.watermark.ids), { epoch: out.watermark.epoch, maxSeq: out.watermark.maxSeq });
       }
-      const newItems = diffNewInbox(prevIdsRef.current, items);
-      prevIdsRef.current = nextIds;
-      if (newItems.length > 0) notifyNewItems(newItems);
     },
     [notifyNewItems],
   );
@@ -304,47 +428,98 @@ export function useInboxNotifier(options: UseInboxNotifierOptions = {}): UseInbo
     const bridge = bridgeOption ?? (typeof window !== 'undefined' ? window.superiu : undefined);
     if (!bridge) return;
 
-    initializedRef.current = false;
-    prevIdsRef.current = new Set();
+    if (!protoRef.current) {
+      protoRef.current = new InboxProtocol({
+        notified: getNotifiedIds(bridge),
+        cached: readCachedInboxBaseline(),
+      });
+    }
+    const proto = protoRef.current;
+    const cache = ensureInboxStreamCache(bridge);
     let alive = true;
     let lastRefresh = Date.now();
+    let loadSeq = 0;
 
     const loadBootstrap = async () => {
+      const pending = fetchVisibleBootstrap(bridge);
+      if (!pending) return;
+      const req = ++loadSeq;
+      const revAtStart = proto.currentRevision();
       try {
-        const boot = await bridge.getBootstrap();
-        if (!alive) return;
+        const boot = await pending;
+        if (!alive || req !== loadSeq) return;
+        const out = proto.applyBootstrap(
+          boot.inbox,
+          { epoch: cache.epoch || undefined, maxSeq: cache.maxSeq || undefined },
+          revAtStart,
+          canNotifyNow(),
+        );
+        if (!out.accepted) return;
         lastRefresh = Date.now();
-        applyInboxItems(boot.inbox);
+        handleOutcome(out);
       } catch {
         // Transient failure: event push or polling will retry.
       }
     };
 
-    void loadBootstrap();
-
     const off = bridge.onEvent((ev) => {
       if (!alive) return;
       if (ev.type === 'inbox') {
+        // Uses push payload directly: zero view requests while hidden.
         lastRefresh = Date.now();
-        applyInboxItems(ev.items);
+        const frame = ev as unknown as InboxPushFrame;
+        lastAppliedFrameRef.current = frame;
+        handleOutcome(proto.applyPush(frame, canNotifyNow()));
       } else if (ev.type === 'snapshot') {
+        if (isPageHidden()) return;
         if (Date.now() - lastRefresh > SNAPSHOT_FALLBACK_INTERVAL_MS) {
           void loadBootstrap();
         }
       }
     });
 
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      void loadBootstrap();
-    }, INBOX_POLL_INTERVAL_MS);
+    if (cache.lastFrame && cache.lastFrame !== lastAppliedFrameRef.current) {
+      lastAppliedFrameRef.current = cache.lastFrame;
+      handleOutcome(proto.applyPush(cache.lastFrame, canNotifyNow()));
+    }
+
+    void loadBootstrap();
+
+    let timer: number | undefined;
+    const stopTimer = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startTimer = () => {
+      if (timer !== undefined || isPageHidden()) return;
+      timer = window.setInterval(() => {
+        if (!isPageHidden()) void loadBootstrap();
+      }, INBOX_POLL_INTERVAL_MS);
+    };
+    const unsubLifecycle = subscribePageLifecycle((ev) => {
+      if (ev.type === 'visibility') {
+        if (ev.hidden) {
+          loadSeq += 1;
+          stopTimer();
+        } else {
+          startTimer();
+          void loadBootstrap();
+        }
+      } else if (ev.type === 'online' && !ev.hidden) {
+        void loadBootstrap();
+      }
+    });
+    startTimer();
 
     return () => {
       alive = false;
       off();
-      window.clearInterval(timer);
+      stopTimer();
+      unsubLifecycle();
     };
-  }, [bridgeOption, applyInboxItems]);
+  }, [bridgeOption, canNotifyNow, handleOutcome]);
 
   const showTestNotification = useCallback(() => {
     if (!isNotificationSupported()) return;
