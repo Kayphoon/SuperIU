@@ -1,7 +1,7 @@
 import * as React from 'react';
 import type { ChatMessage } from '../../api/types';
 import { MessageBubble } from './MessageBubble';
-import { groupMessages } from './groupMessages';
+import { groupMessages, type MessageItem } from './groupMessages';
 import { ToolGroupRow } from './ToolGroupRow';
 
 export interface MessageListProps {
@@ -33,6 +33,39 @@ function dayLabel(iso?: string): string {
   }
 }
 
+function MessagePartRenderer({
+  item,
+  onOpenThread,
+  onOpenTask,
+}: {
+  item: MessageItem;
+  onOpenThread?: (id: string) => void;
+  onOpenTask?: (id: string) => void;
+}) {
+  const partGroups = item.partGroups ?? [];
+  const renderPart = React.useCallback(
+    (_part: ChatMessage['parts'][number], index: number) => {
+      const plan = partGroups.find((pg) => index >= pg.startIndex && index < pg.endIndex);
+      if (!plan) return undefined;
+      if (index !== plan.startIndex) return null;
+      return (
+        <div className="siu-part siu-part-tool siu-part-tool-group">
+          <ToolGroupRow group={plan.group} />
+        </div>
+      );
+    },
+    [partGroups],
+  );
+  return (
+    <MessageBubble
+      message={item.message}
+      onOpenThread={onOpenThread}
+      onOpenTask={onOpenTask}
+      renderPart={partGroups.length > 0 ? renderPart : undefined}
+    />
+  );
+}
+
 export function MessageList({ messages, onOpenThread, onOpenTask }: MessageListProps) {
   const items = React.useMemo(() => groupMessages(messages), [messages]);
   let lastDay = '';
@@ -54,8 +87,8 @@ export function MessageList({ messages, onOpenThread, onOpenTask }: MessageListP
             {item.type === 'tool-group' ? (
               <ToolGroupRow group={item} />
             ) : (
-              <MessageBubble
-                message={item.message}
+              <MessagePartRenderer
+                item={item}
                 onOpenThread={onOpenThread}
                 onOpenTask={onOpenTask}
               />

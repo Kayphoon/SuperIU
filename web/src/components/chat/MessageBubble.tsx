@@ -6,10 +6,18 @@ import { ThinkingBlock } from './ThinkingBlock';
 import { ToolCard } from './ToolCard';
 import { ProgressCard } from './ProgressCard';
 
+export interface AssistantPartRenderContext {
+  streaming?: boolean;
+  isLast: boolean;
+  defaultNode: React.ReactNode;
+}
+
 export interface MessageBubbleProps {
   message: ChatMessage;
   onOpenThread?: (id: string) => void;
   onOpenTask?: (id: string) => void;
+  /** Optional display hook used to fold consecutive read-only tools in place. */
+  renderPart?: (part: ContentPart, index: number, ctx: AssistantPartRenderContext) => React.ReactNode;
 }
 
 function formatTime(iso?: string): string {
@@ -152,7 +160,7 @@ function AssistantPart({
   }
 }
 
-export function MessageBubble({ message, onOpenThread }: MessageBubbleProps) {
+export function MessageBubble({ message, onOpenThread, renderPart }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
   const time = formatTime(message.createdAt);
@@ -213,16 +221,23 @@ export function MessageBubble({ message, onOpenThread }: MessageBubbleProps) {
         </div>
 
         <div className="siu-msg-body">
-          {message.parts.map((part, i) => (
-            <AssistantPart
-              key={i}
-              part={part}
-              index={i}
-              streaming={message.streaming}
-              isLast={i === message.parts.length - 1}
-              onOpenThread={onOpenThread}
-            />
-          ))}
+          {message.parts.map((part, i) => {
+            const isLast = i === message.parts.length - 1;
+            const defaultNode = (
+              <AssistantPart
+                key={i}
+                part={part}
+                index={i}
+                streaming={message.streaming}
+                isLast={isLast}
+                onOpenThread={onOpenThread}
+              />
+            );
+            const custom = renderPart
+              ? renderPart(part, i, { streaming: message.streaming, isLast, defaultNode })
+              : undefined;
+            return <React.Fragment key={i}>{custom === undefined ? defaultNode : custom}</React.Fragment>;
+          })}
           {message.parts.length === 0 && message.streaming && (
             <div className="siu-part siu-part-text">
               <span className="siu-stream-cursor" aria-hidden="true" />
