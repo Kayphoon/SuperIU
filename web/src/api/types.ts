@@ -270,6 +270,32 @@ export interface UsageStats {
   updatedAt?: string;
 }
 
+export type FeatureProgressStatus = 'working' | 'doneUnmerged' | 'merged';
+
+export interface FeatureProgressCounts {
+  total: number;
+  working: number;
+  doneUnmerged: number;
+  merged: number;
+}
+
+export interface FeatureProgressItem {
+  id: string;
+  title: string;
+  status: FeatureProgressStatus;
+  branch: string;
+  sha: string;
+  mergedSha: string;
+}
+
+export interface FeatureProgressData {
+  ok: boolean;
+  updatedAt: string;
+  masterSha: string;
+  counts: FeatureProgressCounts;
+  features: FeatureProgressItem[];
+}
+
 export interface ApiBridge {
   getBootstrap(): Promise<BootstrapData>;
   getMessages(params: GetMessagesParams): Promise<GetMessagesResult>;
@@ -291,6 +317,7 @@ export interface ApiBridge {
   setLead(params: { projectId: string; agent?: string; model?: string }): Promise<{ ok: boolean }>;
   setRightPanel(params: { width?: number; open?: boolean }): Promise<{ ok: boolean }>;
   getUsageStats?(req: { projectId: string; threadId?: string }): Promise<UsageStats>;
+  getFeatureProgress?(req: { projectId?: string }): Promise<FeatureProgressData>;
   onEvent(handler: (ev: PushEvent) => void): () => void;
 }
 

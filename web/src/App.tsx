@@ -15,6 +15,7 @@ import { ThreadTabs, useOpenTabs, tabKeyOf, type OpenTab } from './components/ta
 import { ProjectFileTree } from './components/filetree';
 import { useInboxNotifier } from './components/notify';
 import { UsageBadge } from './components/usage';
+import { FeatureProgressBadge } from './components/featureprogress';
 
 type MainView = 'chat' | 'inbox' | 'board' | 'search';
 type Theme = 'light' | 'dark';
@@ -590,6 +591,11 @@ export function App() {
                     bridge={bridge}
                     compact
                   />
+                </span>
+              )}
+              {activeProjectId && (
+                <span className="siu-topbar-fp">
+                  <FeatureProgressBadge projectId={activeProjectId} bridge={bridge} />
                 </span>
               )}
               <button

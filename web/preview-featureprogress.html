@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SuperIU · 功能进度预览</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+        margin: 0;
+      }
+      body {
+        background: #fcfcfc;
+      }
+    </style>
+    <link rel="stylesheet" href="./featureprogress-preview.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!--
+      Build (writes web/featureprogress-preview.js + web/featureprogress-preview.css, not committed):
+        npx esbuild web/src/components/featureprogress/preview.tsx \
+          --bundle --outfile=web/featureprogress-preview.js --loader:.css=css
+
+      URL parameters:
+        ?theme=dark     dark theme
+    -->
+    <script src="./featureprogress-preview.js"></script>
+  </body>
+</html>

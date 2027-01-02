@@ -38,6 +38,9 @@ type MockBridge struct {
 	streamCancels   map[string]chan struct{}
 	mergeTrain      *mockMergeTrainState
 
+	featureProgress          []FeatureProgressItem
+	featureProgressMasterSha string
+
 	nextMsgID     int
 	nextNoteID    int
 	nextTaskID    int

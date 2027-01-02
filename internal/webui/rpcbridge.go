@@ -209,6 +209,9 @@ type RPCBridge struct {
 	mergeTrainMu     sync.Mutex
 	mergeTrainQueue  map[string]bool
 	mergeTrainPaused bool
+
+	fpMu    sync.Mutex
+	fpCache map[string]featureProgressCacheEntry
 }
 
 func NewRPCBridge(addr string) (*RPCBridge, error) {
@@ -240,6 +243,7 @@ func NewRPCBridge(addr string) (*RPCBridge, error) {
 		lastMsgSig:      map[string]string{},
 		pollWake:        make(chan struct{}, 1),
 		leadPrefs:       map[string]CreateProjectParams{},
+		fpCache:         map[string]featureProgressCacheEntry{},
 		rightPanelWidth: 380,
 		rightPanelOpen:  true,
 	}
