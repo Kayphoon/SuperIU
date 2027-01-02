@@ -28,6 +28,12 @@ func (p Project) Rules() string {
 }
 
 // Change edits one project in place.
+// ChangeState runs one atomic transaction over the whole state (cross-project
+// checks and writes together, under store lock and without external IO).
+func (s *Store) ChangeState(change func(*State) error) error {
+	return s.transaction(change)
+}
+
 func (s *Store) Change(projectID string, change func(*Project) error) error {
 	return s.transaction(func(state *State) error {
 		p, err := state.project(projectID)

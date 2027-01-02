@@ -504,10 +504,16 @@ export interface ComposerProps {
   composerAgent?: string;
   onComposerAgentChange?: (agentId: string) => void;
   working?: boolean;
+  /** True when the engine has no lossless steering and needs confirmation. */
+  steerRequiresConfirm?: boolean;
   contextPercent?: number;
   placeholder?: string;
   disabled?: boolean;
-  onSend: (text: string) => void;
+  onSend: (
+    text: string,
+    mode?: 'queue' | 'steer',
+    confirmInterrupt?: boolean,
+  ) => Promise<boolean> | boolean | void;
   onStop?: () => void;
   onDraftChange?: (text: string) => void;
 }
@@ -525,6 +531,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
     composerAgent,
     onComposerAgentChange,
     working = false,
+    steerRequiresConfirm = false,
     contextPercent,
     placeholder = '输入消息，描述你想推进的事情…',
     disabled = false,
@@ -537,6 +544,9 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
   const key = draftKeyOf(projectId, threadId);
   const [text, setTextState] = React.useState<string>(() => getDraft(key));
   const [focused, setFocused] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [steerConfirmOpen, setSteerConfirmOpen] = React.useState(false);
+  const submittingRef = React.useRef(false);
   const [internalAgent, setInternalAgent] = React.useState<string>(getStoredComposerAgent);
   const [agentOpen, setAgentOpen] = React.useState(false);
   const [agentActiveIndex, setAgentActiveIndex] = React.useState(0);
@@ -590,6 +600,13 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
   React.useEffect(() => {
     resize();
   }, [text, resize]);
+
+  // The interrupt confirmation belongs to the current working turn only.
+  React.useEffect(() => {
+    if (!working || !text.trim() || !steerRequiresConfirm) {
+      setSteerConfirmOpen(false);
+    }
+  }, [working, text, steerRequiresConfirm]);
 
   // Keep menus inside the composer: click outside closes everything.
   React.useEffect(() => {
@@ -802,23 +819,43 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
     }, 0);
   };
 
-  const submit = () => {
+  const submit = async (mode: 'queue' | 'steer' = 'queue', confirmInterrupt = false) => {
     const value = text.trim();
-    if (!value || disabled || working) return;
+    if (!value || disabled || submittingRef.current) return;
     const finalText =
       referenced.length > 0
         ? `${value}\n\n（参考文件：${referenced.join('、')}）`
         : value;
-    updateText('');
-    setReferenced([]);
-    setFileMenu(null);
-    setSlashDismissed(false);
-    onSend(finalText);
-    window.setTimeout(() => textareaRef.current?.focus(), 0);
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      const result = await onSend(finalText, mode, confirmInterrupt);
+      // Only clear the composer after the backend confirmed acceptance; a
+      // rejected send leaves text, refs, and menus intact.
+      if (result !== false) {
+        updateText('');
+        setReferenced([]);
+        setFileMenu(null);
+        setSlashDismissed(false);
+      }
+    } catch {
+      // ChatView surfaces the error; keep the draft intact for retry.
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+      window.setTimeout(() => textareaRef.current?.focus(), 0);
+    }
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
+
+    if (steerConfirmOpen && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setSteerConfirmOpen(false);
+      return;
+    }
 
     if (fileMenu) {
       if (e.key === 'ArrowDown') {
@@ -878,7 +915,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      submit();
+      void submit('queue');
     }
   };
 
@@ -983,6 +1020,47 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
           </div>
         )}
 
+        {steerConfirmOpen && working && steerRequiresConfirm && (
+          <div
+            className="siu-steer-confirm"
+            role="alertdialog"
+            aria-label="确认中断并插话"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setSteerConfirmOpen(false);
+              }
+            }}
+          >
+            <div className="siu-steer-confirm-text">
+              当前引擎不支持无损引导。插话会先中断当前回复，再把这条消息发送到同一线程；取消不会改变当前任务。
+            </div>
+            <div className="siu-steer-confirm-actions">
+              <button
+                type="button"
+                className="siu-steer-confirm-cancel"
+                onClick={() => setSteerConfirmOpen(false)}
+                aria-label="取消插话"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="siu-steer-confirm-ok"
+                disabled={disabled || submitting}
+                onClick={() => {
+                  setSteerConfirmOpen(false);
+                  void submit('steer', true);
+                }}
+                aria-label="确认中断当前回复并插话"
+              >
+                中断并插话
+              </button>
+            </div>
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           className="siu-composer-input siu-scroll"
@@ -1081,37 +1159,71 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(function
               </span>
             )}
 
-            {working ? (
+            {working && (
+              <button
+                type="button"
+                className="siu-composer-steer-btn"
+                onClick={() => {
+                  if (steerRequiresConfirm) {
+                    setSteerConfirmOpen(true);
+                  } else {
+                    void submit('steer', false);
+                  }
+                }}
+                disabled={disabled || submitting || text.trim().length === 0}
+                aria-label={
+                  steerRequiresConfirm
+                    ? '中断当前回复后插话（需要确认）'
+                    : '插话（直接送入当前线程，不中断当前回复）'
+                }
+                title={
+                  steerRequiresConfirm
+                    ? '当前引擎仅支持中断后插话，点击后需确认'
+                    : '无损插话：直接送入当前线程，不中断当前回复'
+                }
+              >
+                {submitting ? '发送中…' : steerRequiresConfirm ? '中断插话' : '插话'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`siu-composer-btn siu-composer-btn--send ${working ? 'siu-composer-btn--queue' : ''} ${submitting ? 'is-busy' : ''}`}
+              onClick={() => void submit('queue')}
+              disabled={disabled || submitting || text.trim().length === 0}
+              aria-label={working ? '排队发送' : '发送消息'}
+              title={working ? '排队发送 (Enter)' : '发送消息 (Enter)'}
+              aria-busy={submitting || undefined}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                <path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            {working && (
               <button
                 type="button"
                 className="siu-composer-btn siu-composer-btn--stop"
                 onClick={onStop}
                 aria-label="停止生成"
-                title="停止生成"
+                title="停止生成（待发消息会暂停，不会自动发送）"
               >
                 <span className="siu-composer-stop-square" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="siu-composer-btn siu-composer-btn--send"
-                onClick={submit}
-                disabled={disabled || text.trim().length === 0}
-                aria-label="发送消息"
-                title="发送消息 (Enter)"
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
-                  <path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
               </button>
             )}
           </div>
         </div>
       </div>
       <div className="siu-composer-hint">
-        <span>
-          <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 换行 · <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 指令
-        </span>
+        {working ? (
+          <span>
+            <kbd>Enter</kbd> 排队发送 ·{' '}
+            {steerRequiresConfirm ? '插话需确认中断当前回复' : '插话直接送入当前线程，不中断回复'} ·{' '}
+            <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 指令
+          </span>
+        ) : (
+          <span>
+            <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 换行 · <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 指令
+          </span>
+        )}
       </div>
     </div>
   );

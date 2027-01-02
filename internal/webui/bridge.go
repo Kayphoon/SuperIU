@@ -34,7 +34,19 @@ type Project struct {
 	LeadStatus string `json:"leadStatus,omitempty"`
 	// LeadNeedsApproval is true when the main chat is waiting on a real
 	// permission request (structured Ask or terminal-only dialog).
-	LeadNeedsApproval bool `json:"leadNeedsApproval,omitempty"`
+	LeadNeedsApproval bool        `json:"leadNeedsApproval,omitempty"`
+	Queue             []QueueItem `json:"queue,omitempty"`
+	QueuePaused       bool        `json:"queuePaused,omitempty"`
+	QueueProjectHeld  bool        `json:"queueProjectHeld,omitempty"`
+	QueueRecoverError string      `json:"queueRecoverError,omitempty"`
+	NativeSteer       bool        `json:"nativeSteer"`
+}
+
+// QueueItem is one durable outgoing message waiting for a thread's CLI.
+type QueueItem struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	State string `json:"state"` // queued, sending, uncertain
 }
 
 type StepItem struct {
@@ -65,7 +77,12 @@ type WorkerThread struct {
 	Unread         bool       `json:"unread,omitempty"`
 	// NeedsApproval is true when this worker waits on a real permission
 	// request (structured Ask or terminal-only dialog).
-	NeedsApproval bool `json:"needsApproval,omitempty"`
+	NeedsApproval     bool        `json:"needsApproval,omitempty"`
+	Queue             []QueueItem `json:"queue,omitempty"`
+	QueuePaused       bool        `json:"queuePaused,omitempty"`
+	QueueProjectHeld  bool        `json:"queueProjectHeld,omitempty"`
+	QueueRecoverError string      `json:"queueRecoverError,omitempty"`
+	NativeSteer       bool        `json:"nativeSteer"`
 }
 
 type FeatureTask struct {
@@ -816,6 +833,9 @@ func (s *HTTPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "getFeatureProgress":
 		s.handleFeatureProgressAPI(w, r)
 		return
+	case "enqueueMessage", "editQueuedMessage", "discardQueuedMessage", "resendQueuedMessage", "steerMessage", "resumeQueue", "verifyQueuedMessage":
+		s.handleSendQueueAPI(w, r, method)
+		return
 	default:
 		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown bridge method: %s", method))
 		return
@@ -931,6 +951,8 @@ func BridgeScript() string {
 		"getUsageStats",
 		"mergeTrainStatus", "mergeTrainAction",
 		"getFeatureProgress",
+		"enqueueMessage", "editQueuedMessage", "discardQueuedMessage",
+		"resendQueuedMessage", "steerMessage", "resumeQueue", "verifyQueuedMessage",
 	}
 	var b strings.Builder
 	b.WriteString(`(function () {
@@ -945,10 +967,24 @@ func BridgeScript() string {
     }).then(function (r) {
       return r.text().then(function (t) {
         var data = {};
+        var parseFailed = false;
         if (t) {
-          try { data = JSON.parse(t); } catch (e) { data = { error: t }; }
+          try { data = JSON.parse(t); } catch (e) { parseFailed = true; }
+        } else {
+          parseFailed = true;
         }
-        if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
+        var strictQueue = method.indexOf('Queue') >= 0 || method === 'enqueueMessage' || method === 'steerMessage';
+        if (r.ok && parseFailed && (t || strictQueue)) {
+          var perr = new Error('incomplete or invalid response body');
+          perr.uncertain = true;
+          throw perr;
+        }
+        if (!r.ok) {
+          var err = new Error(data.error || ('HTTP ' + r.status));
+          if (data && data.businessError) err.businessRejected = true;
+          if (data && data.uncertain) err.uncertain = true;
+          throw err;
+        }
         return data;
       });
     });

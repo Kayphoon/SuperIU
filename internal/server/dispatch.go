@@ -31,6 +31,46 @@ func (s *Server) start(p projects.Project, q rpc.Request) (string, error) {
 	if p.Home && (q.Feature != "" || q.Title != "") {
 		return "", errors.New("SuperIU 助手不能开任务，请用 lead tell 转交给项目")
 	}
+	// A queued first message carries its logical item ID into start, so a
+	// retry after a lost response cannot start a second main chat. Check
+	// ownership before any launch side effect.
+	if q.Item != "" {
+		id, err := queueItemIDOf(q.Item)
+		if err != nil {
+			return "", err
+		}
+		q.Item = id
+		state := s.store.Snapshot()
+		owner := findQueueOwner(state, id)
+		if owner.found() {
+			if owner.projectID != p.ID || owner.threadID != "" && owner.threadID != p.PrimaryID {
+				return "", errors.New("消息属于其他项目或线程")
+			}
+			if owner.threadID != "" {
+				return owner.threadID, nil
+			}
+		}
+		var found, foreign string
+		for i := range state.Projects {
+			proj := &state.Projects[i]
+			proj.EachThread(func(t *projects.Thread) {
+				if t.Request != id {
+					return
+				}
+				if proj.ID != p.ID {
+					foreign = proj.ID
+				} else if found == "" {
+					found = t.ID
+				}
+			})
+		}
+		if foreign != "" {
+			return "", errors.New("消息属于其他项目或线程")
+		}
+		if found != "" {
+			return found, nil
+		}
+	}
 	n := projects.NewThread{Feature: q.Feature, Title: q.Title, Notes: q.Notes, Thread: projects.Thread{
 		Agent: q.Agent, Model: q.Model, Effort: q.Effort, ReadOnly: q.ReadOnly, Task: q.Text, Request: q.RequestID,
 	}}
@@ -229,11 +269,54 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 		return errors.New("thread busy")
 	}
 	defer lock.Unlock()
+	return s.reviveLocked(p, t, q)
+}
+
+// reviveLocked is revive with the caller already holding the thread lock.
+func (s *Server) reviveLocked(p projects.Project, t projects.Thread, q rpc.Request) error {
+	return s.reviveSessionLocked(p, t, q, false)
+}
+
+// reviveForQueueLocked revives an ended thread for queued/user continuation.
+// Unlike manual revive, it refuses to guess or open a fresh blank session when
+// the original session record is unknown, unreadable, empty or mismatched.
+func (s *Server) reviveForQueueLocked(p projects.Project, t projects.Thread, q rpc.Request) error {
+	return s.reviveSessionLocked(p, t, q, true)
+}
+
+func (s *Server) reviveSessionLocked(p projects.Project, t projects.Thread, q rpc.Request, requireOriginal bool) error {
+	if fresh := s.project(p.ID); fresh.ID != "" {
+		p = fresh
+	}
+	if cur, ok := p.Thread(t.ID); ok {
+		t = cur
+	}
 	if q.Model != "" || q.Effort != "" {
 		t.Model, t.Effort = q.Model, q.Effort
 	}
 	spec := specOf(p, t, t.N == 0)
-	if t.Record != "" {
+	if requireOriginal {
+		if t.Record == "" {
+			return errors.New("原会话身份尚未确认，已保留原会话上下文与待发队列")
+		}
+		if s.run.Messages == nil {
+			return errors.New("原会话记录暂不可读，已保留原会话上下文与待发队列")
+		}
+		page, err := s.run.Messages(spec.Root, t.Agent, "", t.Record, "")
+		if err != nil || len(page.Messages) == 0 {
+			return errors.New("原会话记录暂时不可读或为空，已保留原会话上下文与待发队列")
+		}
+		for _, m := range page.Messages {
+			if m.ID == "" || !strings.Contains(m.ID, ":") {
+				continue
+			}
+			if !strings.HasPrefix(m.ID, t.Record+":") {
+				return errors.New("原会话记录与线程身份不匹配，已保留原会话上下文与待发队列")
+			}
+			break
+		}
+		spec.Resume = t.Record
+	} else if t.Record != "" && s.run.Messages != nil {
 		// A session that never got a message was not saved by its CLI.
 		if page, err := s.run.Messages(spec.Root, t.Agent, "", t.Record, ""); err == nil && len(page.Messages) > 0 {
 			spec.Resume = t.Record
@@ -241,6 +324,13 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 	}
 	if err := spec.Check(); err != nil {
 		return err
+	}
+	if t.Pane != "" && s.view(t.ID).State == "ended" {
+		if ended := s.live.endedAtOf(t.ID); ended > 0 {
+			if wait := reviveSettleMS - (time.Now().UnixMilli() - ended); wait > 0 {
+				time.Sleep(time.Duration(wait) * time.Millisecond)
+			}
+		}
 	}
 	if state := s.view(t.ID).State; t.Pane != "" && state != "ended" {
 		if state == "working" {
@@ -268,7 +358,10 @@ func (s *Server) revive(p projects.Project, t projects.Thread, q rpc.Request) er
 			kept.Pane, kept.ACPToken, kept.Model, kept.Effort, kept.Busy, kept.Led = handle, acpToken, t.Model, t.Effort, false, spec.Lead
 			kept.Turn, kept.TurnMessage, kept.PriorMessage, kept.Progress = "", "", "", nil
 			kept.FollowUp, kept.FollowUpEnd = false, 0
-			if spec.Resume == "" {
+			// A new program replaces the old one, so an old Stop marker no
+			// longer describes its turn.
+			kept.StoppedAt = 0
+			if spec.Resume == "" && !requireOriginal {
 				kept.Record, kept.Briefs = "", nil
 			}
 		})

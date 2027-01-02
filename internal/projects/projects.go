@@ -19,7 +19,10 @@ func (state *State) project(id string) (*Project, error) {
 	return nil, errors.New("unknown project")
 }
 
-const keptRequests = 256
+const (
+	keptRequests      = 256
+	keptQueueReceipts = 256
+)
 
 // RequestDone reports whether a write with this request ID already changed
 // the project. It is used together with MarkRequest inside the same store
@@ -37,6 +40,54 @@ func (p *Project) MarkRequest(id string) {
 	p.Requests = append(p.Requests, id)
 	if extra := len(p.Requests) - keptRequests; extra > 0 {
 		p.Requests = slices.Delete(p.Requests, 0, extra)
+	}
+}
+
+// QueueReceipt finds the terminal outcome recorded for an item ID.
+func (t *Thread) QueueReceipt(id string) *QueueReceipt {
+	if id == "" {
+		return nil
+	}
+	for i := range t.Receipts {
+		if t.Receipts[i].ID == id {
+			r := t.Receipts[i]
+			return &r
+		}
+	}
+	return nil
+}
+
+// ReceiptsComplete reports whether every terminal outcome for this thread is
+// still in the bounded history, so an unseen item ID can be called "never".
+func (t *Thread) ReceiptsComplete() bool {
+	return !t.ReceiptsOverflow
+}
+
+// AddQueueReceipt records a terminal outcome once and bounds the history.
+// Older IDs fall out, so an ancient retry can no longer be proven terminal.
+func (t *Thread) AddQueueReceipt(id, state string, at int64) {
+	if id == "" {
+		return
+	}
+	for i := range t.Receipts {
+		if t.Receipts[i].ID == id {
+			t.Receipts[i].State, t.Receipts[i].At = state, at
+			return
+		}
+	}
+	t.Receipts = append(t.Receipts, QueueReceipt{ID: id, State: state, At: at})
+	if extra := len(t.Receipts) - keptQueueReceipts; extra > 0 {
+		floor := int64(1)
+		for _, r := range t.Receipts[:extra] {
+			if r.At >= floor {
+				floor = r.At
+			}
+		}
+		if floor > t.ReceiptsFloorAt {
+			t.ReceiptsFloorAt = floor
+		}
+		t.Receipts = slices.Delete(t.Receipts, 0, extra)
+		t.ReceiptsOverflow = true
 	}
 }
 

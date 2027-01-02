@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 type State struct {
@@ -20,7 +21,7 @@ type State struct {
 	Version int `json:",omitempty"`
 }
 
-const stateVersion = 5
+const stateVersion = 8
 
 // ContextFile is a reference relative to the project's root.
 type ContextFile struct {
@@ -234,8 +235,26 @@ type Thread struct {
 	Said      []string `json:",omitempty"`
 	// Seen is when the user last looked at this thread's result. Queue holds
 	// messages that wait for the CLI. Both travel in the live view only.
-	Seen  int64      `json:",omitempty"`
-	Queue []Outgoing `json:",omitempty"`
+	Seen        int64      `json:",omitempty"`
+	Queue       []Outgoing `json:",omitempty"`
+	QueuePaused bool       `json:",omitempty"`
+	// QueuePauseSource distinguishes a user's manual Stop ("manual") from a
+	// project hold ("project"). Project hold/resume never clears manual pause.
+	QueuePauseSource string `json:",omitempty"`
+	// QueuePauseGen increases on every pause/resume mutation. A failed Interrupt
+	// rollback only reverts if its own generation is still current.
+	QueuePauseGen int64 `json:",omitempty"`
+	// Receipts are bounded terminal outcomes for sent-queue item IDs. They
+	// keep no message body: the body exists only in Queue until it is typed or
+	// discarded. Older receipts fall out once the bounded history is full.
+	Receipts []QueueReceipt `json:",omitempty"`
+	// ReceiptsOverflow marks a thread whose terminal history is known to be
+	// incomplete (older state format or pruned receipts), so absence cannot be
+	// reported as proven non-delivery.
+	ReceiptsOverflow bool `json:",omitempty"`
+	// ReceiptsFloorAt is audit-only eviction metadata. It never proves an ID
+	// unseen (client clocks can be wrong). Receipt history is scoped per thread.
+	ReceiptsFloorAt int64 `json:",omitempty"`
 }
 
 // Outgoing is a message on its way into a thread's terminal. Its state is on
@@ -243,6 +262,16 @@ type Thread struct {
 type Outgoing struct {
 	ID, Text string
 	State    string // queued, sending, uncertain
+	// Mode is empty for internal relays/reports, "user" for the Composer's
+	// durable queue and "steer" for an explicit interjection.
+	Mode string `json:",omitempty"`
+}
+
+// QueueReceipt is the terminal outcome of one sent-queue item ID. It stores no
+// text, so receipts do not duplicate queued bodies.
+type QueueReceipt struct {
+	ID, State string // delivered, discarded
+	At        int64  `json:",omitempty"`
 }
 
 type Store struct {
@@ -308,6 +337,7 @@ func cloneThreads(threads []Thread) []Thread {
 	threads = slices.Clone(threads)
 	for i := range threads {
 		threads[i].Queue = slices.Clone(threads[i].Queue)
+		threads[i].Receipts = slices.Clone(threads[i].Receipts)
 		threads[i].Briefs = slices.Clone(threads[i].Briefs)
 		threads[i].Said = slices.Clone(threads[i].Said)
 		if progress := threads[i].Progress; progress != nil {
@@ -381,9 +411,40 @@ func (s *Store) transaction(change func(*State) error) error {
 
 // upgrade numbers the threads that exist and gives the main chat its history.
 func (state *State) upgrade() {
+	previous := state.Version
 	state.Version = stateVersion
 	for i := range state.Projects {
 		p := &state.Projects[i]
+		if previous < 8 {
+			now := time.Now().UnixMilli()
+			heldProject := p.Held != ""
+			p.EachThread(func(t *Thread) {
+				if previous < 6 {
+					// v5 and earlier kept no receipts at all: history incomplete.
+					t.ReceiptsOverflow = true
+					if now > t.ReceiptsFloorAt {
+						t.ReceiptsFloorAt = now
+					}
+				} else if t.ReceiptsOverflow || len(t.Receipts) >= keptQueueReceipts {
+					// Pruned v6/v7 history: record audit floor timestamp only.
+					t.ReceiptsOverflow = true
+					floor := now
+					if len(t.Receipts) > 0 && t.Receipts[0].At > 0 && t.Receipts[0].At < floor {
+						floor = t.Receipts[0].At
+					}
+					if floor > t.ReceiptsFloorAt {
+						t.ReceiptsFloorAt = floor
+					}
+				}
+				if t.QueuePaused && t.QueuePauseSource == "" {
+					if heldProject {
+						t.QueuePauseSource = "project"
+					} else {
+						t.QueuePauseSource = "manual"
+					}
+				}
+			})
+		}
 		for j := range p.Features {
 			for k := range p.Features[j].Threads {
 				if t := &p.Features[j].Threads[k]; t.N == 0 {

@@ -112,7 +112,7 @@ func TestPinAndArchive(t *testing.T) {
 	check(t, s.Change(id, func(p *Project) error {
 		p.AddAsk(Ask{ID: "request"})
 		return p.ChangeThread(lead, func(t *Thread) {
-			t.Queue = []Outgoing{{"request", "relay", "queued"}, {"user", "mine", "queued"}}
+			t.Queue = []Outgoing{{ID: "request", Text: "relay", State: "queued"}, {ID: "user", Text: "mine", State: "queued"}}
 		})
 	}))
 	check(t, s.Archive(id, true))
@@ -140,7 +140,7 @@ func TestAskHistoryAndHandover(t *testing.T) {
 			p.AddAsk(Ask{ID: fmt.Sprint(i), Text: "text", Done: i < 100})
 		}
 		return p.ChangeThread(first, func(t *Thread) {
-			t.Queue = []Outgoing{{"100", "message", "queued"}, {"x", "user", "queued"}}
+			t.Queue = []Outgoing{{ID: "100", Text: "message", State: "queued"}, {ID: "x", Text: "user", State: "queued"}}
 		})
 	}))
 	second := s.lead(t, id, "codex")

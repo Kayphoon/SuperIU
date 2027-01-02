@@ -49,12 +49,14 @@ type Server struct {
 	// Command starts superiud in a shell, for the main chat to dispatch with.
 	Command string
 
-	store      *projects.Store
-	run        Runner
-	live       liveState
-	calls      calls
-	background sync.WaitGroup
-	tidier     tidyState
+	store       *projects.Store
+	run         Runner
+	live        liveState
+	calls       calls
+	queueIDs    sync.Mutex        // guards only in-memory queueClaims map (microseconds; never disk, locks or IO)
+	queueClaims map[string]string // in-flight item ID -> threadID target claim
+	background  sync.WaitGroup
+	tidier      tidyState
 }
 
 func New(store *projects.Store, run Runner) *Server {
@@ -105,9 +107,10 @@ func (s *Server) snapshot() rpc.Response {
 	cursor := s.live.cursor()
 	view := make(map[string]rpc.Live, len(s.live.records))
 	for id, r := range s.live.records {
-		if r.view.Thread != "" {
+		if r.view.Thread != "" || r.recoverErr != "" {
 			v := r.view
 			v.Todos = slices.Clone(v.Todos)
+			v.QueueRecoverError = r.recoverErr
 			view[id] = v
 		}
 	}
@@ -156,11 +159,14 @@ func (s *Server) snapshot() rpc.Response {
 					m.Text = body
 				}
 			}
-			if v.Queue = t.Queue; ok || t.Progress != nil {
+			if v.Queue = t.Queue; ok || t.Progress != nil || v.QueueRecoverError != "" || p.Held != "" {
+				v.QueuePaused = t.QueuePaused
+				v.QueueProjectHeld = p.Held != ""
 				view[t.ID] = withProgress(v, *t)
 			}
 			// These stay on this machine, or travel in the live view.
 			t.Pane, t.Queue, t.Seen, t.Record, t.Request, t.ACPToken, t.Said, t.Busy, t.BusyAt = t.ID, nil, 0, "", "", "", nil, false, 0
+			t.Receipts = nil
 			t.Turn, t.TurnMessage, t.PriorMessage, t.Progress = "", "", "", nil
 			t.FollowUp, t.FollowUpEnd = false, 0
 		})
@@ -326,7 +332,7 @@ func (s *Server) call(q rpc.Request) rpc.Response {
 		err = s.store.Change(p.ID, func(p *projects.Project) error { return p.Forget(q.Item) })
 	case "task":
 		return s.task(p, q)
-	case "setPrimary", "revive", "output", "screen", "messages", "seen", "send", "key", "answer", "stop", "resend", "discard":
+	case "setPrimary", "revive", "output", "screen", "messages", "seen", "send", "key", "answer", "stop", "resend", "discard", "enqueue", "steer", "editQueued", "resumeQueue", "queueStatus":
 		t, ok := p.Thread(q.Thread)
 		if !ok || q.Feature != "" && !inFeature(p, q.Feature, t.ID) {
 			return s.changed("", errors.New("unknown thread in project"))
@@ -373,8 +379,20 @@ func (s *Server) execute(p projects.Project, t projects.Thread, q rpc.Request) r
 		now := time.Now().UnixMilli()
 		err = s.store.ChangeThread(t.ID, func(t *projects.Thread) error { t.Seen = now; return nil })
 		s.live.poke()
-	case "resend", "discard":
-		err = s.queued(t, q)
+	case "queueStatus":
+		return s.queueStatus(p, t, q)
+	case "resend":
+		return s.resendQueuedMessage(p, t, q)
+	case "discard":
+		return s.discardQueuedMessage(p, t, q)
+	case "enqueue":
+		return s.enqueueMessage(p, t, q)
+	case "steer":
+		return s.steerMessage(p, t, q)
+	case "editQueued":
+		return s.editQueuedMessage(p, t, q)
+	case "resumeQueue":
+		return s.resumeQueueMessage(p, t)
 	case "send":
 		return s.send(p, t, q.Text)
 	case "answer":

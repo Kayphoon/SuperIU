@@ -141,7 +141,7 @@ func (h *httpTransport) Call(ctx context.Context, q rpc.Request) (rpc.Response, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return rpc.Response{}, fmt.Errorf("superiud rejected request: %s", resp.Status)
+		return rpc.Response{}, httpStatusError{code: resp.StatusCode, msg: fmt.Sprintf("superiud rejected request: %s", resp.Status)}
 	}
 	const max = 96 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
@@ -301,10 +301,28 @@ func (b *RPCBridge) call(ctx context.Context, q rpc.Request) (rpc.Response, erro
 		return resp, err
 	}
 	if resp.Error != "" {
-		return resp, errors.New(resp.Error)
+		return resp, rpcBusinessError{msg: resp.Error, resp: resp}
 	}
 	return resp, nil
 }
+
+// rpcBusinessError is an explicit rejection returned inside a superiud RPC
+// response envelope. It is never an ambiguous transport failure.
+type rpcBusinessError struct {
+	msg  string
+	resp rpc.Response
+}
+
+func (e rpcBusinessError) Error() string { return e.msg }
+
+// httpStatusError records a non-200 HTTP status from superiud. 5xx statuses may
+// hide an executed request (proxy/daemon crash mid-reply); 4xx are explicit.
+type httpStatusError struct {
+	code int
+	msg  string
+}
+
+func (e httpStatusError) Error() string { return e.msg }
 
 const (
 	// pollIntervalWorking is used while any thread is working so streaming
@@ -833,11 +851,17 @@ func (b *RPCBridge) bootstrapFrom(resp rpc.Response) BootstrapData {
 			proj.LeadModel = lt.Model
 			proj.LeadStatus = mapLeadStatus(live.State)
 			proj.LeadNeedsApproval = liveNeedsApproval(live)
+			proj.Queue = queueItemsFromLive(live.Queue)
+			proj.QueuePaused = live.QueuePaused
+			proj.QueueProjectHeld = live.QueueProjectHeld
+			proj.QueueRecoverError = live.QueueRecoverError
+			proj.NativeSteer = harness.NativeSteer(lt.Agent)
 		} else {
 			proj.LeadStatus = "idle"
 			if pref, ok := b.leadPref(p.ID); ok {
 				proj.LeadAgent = mapAgent(pref.LeadAgent)
 				proj.LeadModel = pref.LeadModel
+				proj.NativeSteer = harness.NativeSteer(strings.ToLower(pref.LeadAgent))
 			}
 		}
 		out.Projects = append(out.Projects, proj)
@@ -995,25 +1019,30 @@ func (b *RPCBridge) threadFrom(p *projects.Project, t *projects.Thread, taskID, 
 		gtd = "done"
 	}
 	return WorkerThread{
-		ID:            t.ID,
-		ProjectID:     p.ID,
-		TaskID:        taskID,
-		Batch:         t.Batch,
-		Title:         title,
-		Agent:         mapAgent(t.Agent),
-		Model:         t.Model,
-		Status:        status,
-		Gtd:           gtd,
-		Summary:       summary,
-		Steps:         steps,
-		StepDone:      done,
-		StepTotal:     len(steps),
-		LastNote:      lastNote,
-		Worktree:      t.Dir,
-		Branch:        t.Branch,
-		UpdatedAt:     updatedAt,
-		Unread:        live.State == "done" && t.Seen == 0,
-		NeedsApproval: liveNeedsApproval(live),
+		ID:                t.ID,
+		ProjectID:         p.ID,
+		TaskID:            taskID,
+		Batch:             t.Batch,
+		Title:             title,
+		Agent:             mapAgent(t.Agent),
+		Model:             t.Model,
+		Status:            status,
+		Gtd:               gtd,
+		Summary:           summary,
+		Steps:             steps,
+		StepDone:          done,
+		StepTotal:         len(steps),
+		LastNote:          lastNote,
+		Worktree:          t.Dir,
+		Branch:            t.Branch,
+		UpdatedAt:         updatedAt,
+		Unread:            live.State == "done" && t.Seen == 0,
+		NeedsApproval:     liveNeedsApproval(live),
+		Queue:             queueItemsFromLive(live.Queue),
+		QueuePaused:       live.QueuePaused,
+		QueueProjectHeld:  live.QueueProjectHeld,
+		QueueRecoverError: live.QueueRecoverError,
+		NativeSteer:       harness.NativeSteer(t.Agent),
 		// contextPercent/costUsd are not exposed by superiud's live view.
 	}
 }

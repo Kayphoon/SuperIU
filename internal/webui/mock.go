@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Kayphoon/SuperIU/internal/harness"
 )
 
 // Mock streaming cadence: 8 chunks * 250ms = 2s, within the 1.5-3s demo
@@ -15,6 +17,11 @@ var (
 	mockStreamChunks   = 8
 	mockStreamInterval = 250 * time.Millisecond
 )
+
+type mockQueueReceipt struct {
+	ID, State string
+	At        int64
+}
 
 // MockBridge is an in-memory, fully interactive backend used for demos,
 // headless screenshots and when superiud is unreachable. Every mutating call
@@ -36,12 +43,18 @@ type MockBridge struct {
 	terminalInputs  map[string][]string
 	files           map[string]string
 	streamCancels   map[string]chan struct{}
+	queues          map[string][]QueueItem
+	queuePaused     map[string]bool
+	queueReceipts   map[string]map[string]mockQueueReceipt
+	receiptOverflow map[string]bool
+	receiptFloor    map[string]int64
 	mergeTrain      *mockMergeTrainState
 
 	featureProgress          []FeatureProgressItem
 	featureProgressMasterSha string
 
 	nextMsgID     int
+	nextQueueID   int
 	nextNoteID    int
 	nextTaskID    int
 	nextProjectID int
@@ -71,7 +84,13 @@ func NewMockBridgeWithLabel(label string) *MockBridge {
 		terminalInputs:  map[string][]string{},
 		files:           map[string]string{},
 		streamCancels:   map[string]chan struct{}{},
+		queues:          map[string][]QueueItem{},
+		queuePaused:     map[string]bool{},
+		queueReceipts:   map[string]map[string]mockQueueReceipt{},
+		receiptOverflow: map[string]bool{},
+		receiptFloor:    map[string]int64{},
 		nextProjectID:   3,
+		nextQueueID:     1,
 		nextTaskID:      6,
 		nextInboxID:     3,
 		nextNoteID:      100,
@@ -692,10 +711,23 @@ func (m *MockBridge) OnEvent(handler func(PushEvent)) (func(), error) {
 func (m *MockBridge) GetBootstrap(ctx context.Context) (BootstrapData, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	projects := cloneProjects(m.projects)
+	for i := range projects {
+		projects[i].Queue = cloneQueueItems(m.queues[projects[i].ID])
+		projects[i].QueuePaused = m.queuePaused[projects[i].ID]
+		projects[i].NativeSteer = harness.NativeSteer(strings.ToLower(projects[i].LeadAgent))
+	}
+	threads := cloneThreads(m.threads)
+	for i := range threads {
+		key := threads[i].ProjectID + "/" + threads[i].ID
+		threads[i].Queue = cloneQueueItems(m.queues[key])
+		threads[i].QueuePaused = m.queuePaused[key]
+		threads[i].NativeSteer = harness.NativeSteer(strings.ToLower(threads[i].Agent))
+	}
 	return BootstrapData{
-		Projects:        cloneProjects(m.projects),
+		Projects:        projects,
 		ActiveProjectID: m.activeProjectID,
-		Threads:         cloneThreads(m.threads),
+		Threads:         threads,
 		Tasks:           cloneTasks(m.tasks),
 		Inbox:           cloneInbox(m.inbox),
 		Models:          append([]ModelOption(nil), m.models...),
@@ -824,23 +856,46 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 	if p.ThreadID != "" {
 		key = p.ProjectID + "/" + p.ThreadID
 	}
-	now := time.Now().UTC()
 	// A new message to the same conversation cancels any in-flight mock reply
 	// first so only one assistant message streams at a time.
 	prior := m.stopStreamLocked(key)
+	turn := m.prepareTurnLocked(key, p.ProjectID, p.ThreadID, p.Text, p.Agent, p.Model, prior)
+	m.mu.Unlock()
+	m.publishTurn(turn)
+	go m.streamReply(turn.key, turn.projectID, turn.threadID, turn.replyID, turn.chunks, turn.cancel)
+	// SendMessageResult.Message is the user's just-sent message per the
+	// ApiBridge contract; the assistant reply is delivered via the messages
+	// event and the in-memory transcript.
+	return SendMessageResult{Ok: true, Message: turn.userCopy}, nil
+}
+
+type mockTurn struct {
+	key, projectID, threadID string
+	userCopy                 *ChatMessage
+	initial                  []ChatMessage
+	replyID                  string
+	chunks                   []string
+	cancel                   chan struct{}
+}
+
+// prepareTurnLocked appends one user message and its streaming assistant
+// placeholder. Caller must hold m.mu and must not already have a live stream
+// for key.
+func (m *MockBridge) prepareTurnLocked(key, projectID, threadID, text, agentOverride, modelOverride string, prior []ChatMessage) *mockTurn {
+	now := time.Now().UTC()
 	m.nextMsgID++
 	userMsg := ChatMessage{
 		ID: fmt.Sprintf("msg-%d-u", m.nextMsgID), Role: "user", AuthorLabel: "你",
 		CreatedAt: now.Format(time.RFC3339),
-		Parts:     []ContentPart{textPart(p.Text)},
+		Parts:     []ContentPart{textPart(text)},
 	}
 	m.nextMsgID++
 	agent := "claude"
-	model := p.Model
+	model := modelOverride
 	author := "SuperIU"
 	projectName := ""
 	for i := range m.projects {
-		if m.projects[i].ID == p.ProjectID {
+		if m.projects[i].ID == projectID {
 			projectName = m.projects[i].Name
 			if m.projects[i].LeadAgent != "" {
 				agent = m.projects[i].LeadAgent
@@ -848,22 +903,22 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 			if model == "" {
 				model = m.projects[i].LeadModel
 			}
-			if p.ThreadID == "" {
+			if threadID == "" {
 				m.projects[i].LeadStatus = "working"
 			}
 			break
 		}
 	}
-	if p.ThreadID != "" {
+	if threadID != "" {
 		for i := range m.threads {
-			if m.threads[i].ID == p.ThreadID {
+			if m.threads[i].ID == threadID {
 				agent = m.threads[i].Agent
 				author = m.threads[i].Agent
 				if model == "" {
 					model = m.threads[i].Model
 				}
 				m.threads[i].UpdatedAt = now.Format(time.RFC3339)
-				m.threads[i].LastNote = p.Text
+				m.threads[i].LastNote = text
 				m.threads[i].Status = "working"
 				m.threads[i].Gtd = "in_progress"
 				break
@@ -872,26 +927,25 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 	}
 	// Explicit request agent/model override the project/thread defaults so the
 	// WebUI can switch engines per message. An explicit agent without a model
-	// means "use that agent's default model", so don't inherit another engine's
-	// remembered model slug.
-	if a := strings.TrimSpace(p.Agent); a != "" {
+	// means "use that agent's default model".
+	if a := strings.TrimSpace(agentOverride); a != "" {
 		agent = a
-		if strings.TrimSpace(p.Model) == "" {
+		if strings.TrimSpace(modelOverride) == "" {
 			model = ""
 		}
 	}
-	if m := strings.TrimSpace(p.Model); m != "" {
-		model = m
+	if mv := strings.TrimSpace(modelOverride); mv != "" {
+		model = mv
 	}
 	if model == "" && agent != "pi" {
 		model = "claude-opus-4-6"
 	}
-	replyText := fmt.Sprintf("已收到你的消息（%s）。\n\n> %s\n\n当前为 Mock 模式，已把消息追加到内存会话；接入真实 superiud 后会由对应 Agent 处理。", projectName, p.Text)
-	if p.Agent != "" || p.Model != "" {
-		replyText = fmt.Sprintf("已收到你的消息（%s，Agent: %s，Model: %s）。\n\n> %s\n\n当前为 Mock 模式，已把消息追加到内存会话；接入真实 superiud 后会由对应 Agent 处理。", projectName, agent, modelLabelOrDefault(model), p.Text)
+	replyText := fmt.Sprintf("已收到你的消息（%s）。\n\n> %s\n\n当前为 Mock 模式，已把消息追加到内存会话；接入真实 superiud 后会由对应 Agent 处理。", projectName, text)
+	if agentOverride != "" || modelOverride != "" {
+		replyText = fmt.Sprintf("已收到你的消息（%s，Agent: %s，Model: %s）。\n\n> %s\n\n当前为 Mock 模式，已把消息追加到内存会话；接入真实 superiud 后会由对应 Agent 处理。", projectName, agent, modelLabelOrDefault(model), text)
 	}
-	if p.ThreadID != "" {
-		replyText = fmt.Sprintf("已收到线程 `%s` 的新消息。\n\n> %s\n\nMock 模式已记录并更新线程状态。", p.ThreadID, p.Text)
+	if threadID != "" {
+		replyText = fmt.Sprintf("已收到线程 `%s` 的新消息。\n\n> %s\n\nMock 模式已记录并更新线程状态。", threadID, text)
 	}
 	m.nextMsgID++
 	reply := ChatMessage{
@@ -904,22 +958,459 @@ func (m *MockBridge) SendMessage(ctx context.Context, p SendMessageParams) (Send
 	m.messages[key] = append(m.messages[key], userMsg, reply)
 	cancel := make(chan struct{})
 	m.streamCancels[key] = cancel
-	m.setWorkingLocked(p.ProjectID, p.ThreadID, true)
+	m.setWorkingLocked(projectID, threadID, true)
 	userCopy := cloneMessage(userMsg)
 	initial := cloneMessages(append(append([]ChatMessage(nil), prior...), userMsg, reply))
-	m.mu.Unlock()
+	return &mockTurn{
+		key: key, projectID: projectID, threadID: threadID,
+		userCopy: &userCopy, initial: initial, replyID: reply.ID,
+		chunks: splitRunes(replyText, mockStreamChunks), cancel: cancel,
+	}
+}
 
+func (m *MockBridge) publishTurn(turn *mockTurn) {
+	if turn == nil {
+		return
+	}
 	m.hub.Publish(PushEvent{
-		Type: "messages", ProjectID: p.ProjectID, ThreadID: p.ThreadID,
-		Messages: initial, Streaming: true,
+		Type: "messages", ProjectID: turn.projectID, ThreadID: turn.threadID,
+		Messages: turn.initial, Streaming: true,
 	})
 	m.hub.Publish(PushEvent{Type: "threads"})
 	m.hub.Publish(PushEvent{Type: "snapshot"})
-	go m.streamReply(key, p.ProjectID, p.ThreadID, reply.ID, splitRunes(replyText, mockStreamChunks), cancel)
-	// SendMessageResult.Message is the user's just-sent message per the
-	// ApiBridge contract; the assistant reply is delivered via the messages
-	// event and the in-memory transcript.
-	return SendMessageResult{Ok: true, Message: &userCopy}, nil
+}
+
+func cloneQueueItems(in []QueueItem) []QueueItem {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]QueueItem, len(in))
+	copy(out, in)
+	return out
+}
+
+func splitQueueKey(key string) (projectID, threadID string) {
+	if i := strings.Index(key, "/"); i >= 0 {
+		return key[:i], key[i+1:]
+	}
+	return key, ""
+}
+
+func (m *MockBridge) mockThreadStatusLocked(projectID, threadID string) (string, bool) {
+	if threadID == "" {
+		for i := range m.projects {
+			if m.projects[i].ID == projectID {
+				status := m.projects[i].LeadStatus
+				if status == "" {
+					status = "idle"
+				}
+				return status, true
+			}
+		}
+		return "", false
+	}
+	for i := range m.threads {
+		if m.threads[i].ID == threadID && m.threads[i].ProjectID == projectID {
+			return m.threads[i].Status, true
+		}
+	}
+	return "", false
+}
+
+func (m *MockBridge) addQueueReceiptLocked(key, id, state string) {
+	if id == "" {
+		return
+	}
+	if m.queueReceipts[key] == nil {
+		m.queueReceipts[key] = map[string]mockQueueReceipt{}
+	}
+	now := time.Now().UnixMilli()
+	m.queueReceipts[key][id] = mockQueueReceipt{ID: id, State: state, At: now}
+	if len(m.queueReceipts[key]) <= 256 {
+		return
+	}
+	var oldest string
+	var oldestAt int64
+	for rid, r := range m.queueReceipts[key] {
+		if oldest == "" || r.At < oldestAt {
+			oldest, oldestAt = rid, r.At
+		}
+	}
+	delete(m.queueReceipts[key], oldest)
+	m.receiptOverflow[key] = true
+}
+
+func (m *MockBridge) findQueueOwnerLocked(id string) (key string, idx int, receipt *mockQueueReceipt) {
+	idx = -1
+	for qk, items := range m.queues {
+		for i := range items {
+			if items[i].ID == id {
+				return qk, i, nil
+			}
+		}
+	}
+	for qk, receipts := range m.queueReceipts {
+		if r, ok := receipts[id]; ok {
+			cp := r
+			return qk, -1, &cp
+		}
+	}
+	return "", -1, nil
+}
+
+func (m *MockBridge) mockTargetAgentLocked(projectID, threadID string) string {
+	if threadID != "" {
+		for i := range m.threads {
+			if m.threads[i].ID == threadID && m.threads[i].ProjectID == projectID {
+				return m.threads[i].Agent
+			}
+		}
+	}
+	for i := range m.projects {
+		if m.projects[i].ID == projectID {
+			return strings.ToLower(m.projects[i].LeadAgent)
+		}
+	}
+	return ""
+}
+
+// deliverNextQueuedLocked starts the head of a non-paused queue if the
+// simulated CLI is idle. Caller must hold m.mu.
+func (m *MockBridge) deliverNextQueuedLocked(key string) *mockTurn {
+	if m.queuePaused[key] {
+		return nil
+	}
+	if _, active := m.streamCancels[key]; active {
+		return nil
+	}
+	items := m.queues[key]
+	if len(items) == 0 {
+		return nil
+	}
+	item := items[0]
+	if item.State != "queued" {
+		return nil
+	}
+	projectID, threadID := splitQueueKey(key)
+	if status, ok := m.mockThreadStatusLocked(projectID, threadID); ok && (status == "working" || status == "needs_input") {
+		return nil
+	}
+	if len(items) == 1 {
+		delete(m.queues, key)
+	} else {
+		m.queues[key] = items[1:]
+	}
+	m.addQueueReceiptLocked(key, item.ID, "delivered")
+	return m.prepareTurnLocked(key, projectID, threadID, item.Text, "", "", nil)
+}
+
+func (m *MockBridge) EnqueueMessage(ctx context.Context, p QueueMessageParams) (QueueOpResult, error) {
+	text := strings.TrimSpace(p.Text)
+	if text == "" {
+		return QueueOpResult{}, fmt.Errorf("消息内容为空")
+	}
+	m.mu.Lock()
+	key := p.ProjectID
+	if p.ThreadID != "" {
+		key = p.ProjectID + "/" + p.ThreadID
+	}
+	status, ok := m.mockThreadStatusLocked(p.ProjectID, p.ThreadID)
+	if !ok {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("unknown thread in project: %s", p.ThreadID)
+	}
+	if status == "needs_input" {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("thread waits for a choice")
+	}
+	id := strings.TrimSpace(p.ItemID)
+	if id == "" {
+		m.nextQueueID++
+		id = fmt.Sprintf("mq-%d", m.nextQueueID)
+	}
+	ownerKey, idx, receipt := m.findQueueOwnerLocked(id)
+	if ownerKey != "" && ownerKey != key {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息属于其他项目或线程")
+	}
+	if receipt != nil {
+		m.mu.Unlock()
+		return QueueOpResult{Ok: true, ID: id, Delivery: receipt.State, At: receipt.At}, nil
+	}
+	if idx >= 0 {
+		item := m.queues[key][idx]
+		delivery := item.State
+		if delivery == "queued" {
+			delivery = "waiting"
+		}
+		m.mu.Unlock()
+		return QueueOpResult{Ok: true, ID: id, Delivery: delivery}, nil
+	}
+	m.queues[key] = append(m.queues[key], QueueItem{ID: id, Text: text, State: "queued"})
+	if len(m.queues[key]) == 1 {
+		m.queuePaused[key] = false
+	}
+	turn := m.deliverNextQueuedLocked(key)
+	m.mu.Unlock()
+	m.hub.Publish(PushEvent{Type: "threads"})
+	m.hub.Publish(PushEvent{Type: "snapshot"})
+	if turn != nil {
+		m.publishTurn(turn)
+		go m.streamReply(turn.key, turn.projectID, turn.threadID, turn.replyID, turn.chunks, turn.cancel)
+	}
+	return QueueOpResult{Ok: true, ID: id, Delivery: "waiting"}, nil
+}
+
+func (m *MockBridge) SteerMessage(ctx context.Context, p QueueMessageParams) (QueueOpResult, error) {
+	text := strings.TrimSpace(p.Text)
+	if text == "" {
+		return QueueOpResult{}, fmt.Errorf("消息内容为空")
+	}
+	m.mu.Lock()
+	key := p.ProjectID
+	if p.ThreadID != "" {
+		key = p.ProjectID + "/" + p.ThreadID
+	}
+	status, ok := m.mockThreadStatusLocked(p.ProjectID, p.ThreadID)
+	if !ok {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("unknown thread in project: %s", p.ThreadID)
+	}
+	if status == "needs_input" {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("thread waits for a choice")
+	}
+	if m.queuePaused[key] {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("待发队列已暂停，请先继续发送")
+	}
+	id := strings.TrimSpace(p.ItemID)
+	if id == "" {
+		m.nextQueueID++
+		id = fmt.Sprintf("mq-%d", m.nextQueueID)
+	}
+	ownerKey, idx, receipt := m.findQueueOwnerLocked(id)
+	if ownerKey != "" && ownerKey != key {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息属于其他项目或线程")
+	}
+	if receipt != nil {
+		m.mu.Unlock()
+		return QueueOpResult{Ok: true, ID: id, Delivery: receipt.State, At: receipt.At}, nil
+	}
+	if idx >= 0 {
+		m.mu.Unlock()
+		return QueueOpResult{Ok: true, ID: id, Delivery: "waiting"}, nil
+	}
+	native := harness.NativeSteer(strings.ToLower(m.mockTargetAgentLocked(p.ProjectID, p.ThreadID)))
+	if status == "working" && !native && !p.ConfirmInterrupt {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("当前引擎需要确认中断后才能插话")
+	}
+	var stopped []PushEvent
+	if status == "working" {
+		if native {
+			// Lossless native steering: keep the current stream running; the
+			// interjection joins this thread ahead of older pending items.
+			m.queues[key] = append([]QueueItem{{ID: id, Text: text, State: "queued"}}, m.queues[key]...)
+			m.mu.Unlock()
+			m.hub.Publish(PushEvent{Type: "snapshot"})
+			m.hub.Publish(PushEvent{Type: "threads"})
+			return QueueOpResult{Ok: true, ID: id, Delivery: "waiting"}, nil
+		}
+		updates := m.stopStreamLocked(key)
+		m.setWorkingLocked(p.ProjectID, p.ThreadID, false)
+		if len(updates) > 0 {
+			stopped = append(stopped, PushEvent{
+				Type: "messages", ProjectID: p.ProjectID, ThreadID: p.ThreadID, Messages: updates,
+			})
+		}
+	}
+	m.queues[key] = append([]QueueItem{{ID: id, Text: text, State: "queued"}}, m.queues[key]...)
+	turn := m.deliverNextQueuedLocked(key)
+	m.mu.Unlock()
+	for _, ev := range stopped {
+		m.hub.Publish(ev)
+	}
+	m.hub.Publish(PushEvent{Type: "threads"})
+	m.hub.Publish(PushEvent{Type: "snapshot"})
+	if turn != nil {
+		m.publishTurn(turn)
+		go m.streamReply(turn.key, turn.projectID, turn.threadID, turn.replyID, turn.chunks, turn.cancel)
+	}
+	return QueueOpResult{Ok: true, ID: id, Delivery: "waiting"}, nil
+}
+
+func (m *MockBridge) EditQueuedMessage(ctx context.Context, p QueueEditParams) (QueueOpResult, error) {
+	text := strings.TrimSpace(p.Text)
+	if text == "" {
+		return QueueOpResult{}, fmt.Errorf("消息内容为空")
+	}
+	m.mu.Lock()
+	key := p.ProjectID
+	if p.ThreadID != "" {
+		key = p.ProjectID + "/" + p.ThreadID
+	}
+	ownerKey, idx, receipt := m.findQueueOwnerLocked(p.ItemID)
+	if ownerKey == "" {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("待发消息不存在")
+	}
+	if ownerKey != key {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息属于其他项目或线程")
+	}
+	if receipt != nil {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息已%s，无法修改", map[bool]string{true: "送达", false: "撤回"}[receipt.State == "delivered"])
+	}
+	if m.queues[key][idx].State == "sending" {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息正在投递中")
+	}
+	m.queues[key][idx].Text = text
+	m.mu.Unlock()
+	m.hub.Publish(PushEvent{Type: "snapshot"})
+	m.hub.Publish(PushEvent{Type: "threads"})
+	return QueueOpResult{Ok: true, ID: p.ItemID, Delivery: "edited"}, nil
+}
+
+func (m *MockBridge) DiscardQueuedMessage(ctx context.Context, p QueueItemParams) (QueueOpResult, error) {
+	m.mu.Lock()
+	key := p.ProjectID
+	if p.ThreadID != "" {
+		key = p.ProjectID + "/" + p.ThreadID
+	}
+	ownerKey, idx, receipt := m.findQueueOwnerLocked(p.ItemID)
+	if ownerKey == "" {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("待发消息不存在")
+	}
+	if ownerKey != key {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息属于其他项目或线程")
+	}
+	if receipt != nil {
+		m.mu.Unlock()
+		return QueueOpResult{Ok: true, ID: p.ItemID, Delivery: receipt.State, At: receipt.At}, nil
+	}
+	if m.queues[key][idx].State == "sending" {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息正在投递中")
+	}
+	items := m.queues[key]
+	m.queues[key] = append(items[:idx:idx], items[idx+1:]...)
+	if len(m.queues[key]) == 0 {
+		delete(m.queues, key)
+		m.queuePaused[key] = false
+	}
+	m.addQueueReceiptLocked(key, p.ItemID, "discarded")
+	at := m.queueReceipts[key][p.ItemID].At
+	m.mu.Unlock()
+	m.hub.Publish(PushEvent{Type: "snapshot"})
+	m.hub.Publish(PushEvent{Type: "threads"})
+	return QueueOpResult{Ok: true, ID: p.ItemID, Delivery: "discarded", At: at}, nil
+}
+
+func (m *MockBridge) ResendQueuedMessage(ctx context.Context, p QueueEditParams) (QueueOpResult, error) {
+	m.mu.Lock()
+	key := p.ProjectID
+	if p.ThreadID != "" {
+		key = p.ProjectID + "/" + p.ThreadID
+	}
+	ownerKey, idx, receipt := m.findQueueOwnerLocked(p.ItemID)
+	if ownerKey == "" {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("待发消息不存在")
+	}
+	if ownerKey != key {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息属于其他项目或线程")
+	}
+	if receipt != nil {
+		m.mu.Unlock()
+		return QueueOpResult{Ok: true, ID: p.ItemID, Delivery: receipt.State, At: receipt.At}, nil
+	}
+	if m.queuePaused[key] {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("待发队列已暂停，请先继续发送")
+	}
+	item := &m.queues[key][idx]
+	if item.State == "sending" {
+		m.mu.Unlock()
+		return QueueOpResult{}, fmt.Errorf("消息正在投递中")
+	}
+	if strings.TrimSpace(p.Text) != "" {
+		item.Text = strings.TrimSpace(p.Text)
+	}
+	if item.State != "queued" {
+		item.State = "queued"
+	}
+	turn := m.deliverNextQueuedLocked(key)
+	m.mu.Unlock()
+	m.hub.Publish(PushEvent{Type: "snapshot"})
+	m.hub.Publish(PushEvent{Type: "threads"})
+	if turn != nil {
+		m.publishTurn(turn)
+		go m.streamReply(turn.key, turn.projectID, turn.threadID, turn.replyID, turn.chunks, turn.cancel)
+	}
+	return QueueOpResult{Ok: true, ID: p.ItemID, Delivery: "waiting"}, nil
+}
+
+func (m *MockBridge) VerifyQueuedMessage(ctx context.Context, p QueueItemParams) (QueueOpResult, error) {
+	id := strings.TrimSpace(p.ItemID)
+	if id == "" {
+		return QueueOpResult{}, fmt.Errorf("缺少待发消息 ID")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := p.ProjectID
+	if p.ThreadID != "" {
+		key = p.ProjectID + "/" + p.ThreadID
+	}
+	if _, ok := m.mockThreadStatusLocked(p.ProjectID, p.ThreadID); !ok {
+		return QueueOpResult{}, fmt.Errorf("unknown thread in project: %s", p.ThreadID)
+	}
+	ownerKey, idx, receipt := m.findQueueOwnerLocked(id)
+	if ownerKey == "" {
+		delivery := "never"
+		// Scope incompleteness to this thread and watermark; other threads'
+		// overflow never pollutes this thread's unseen ID.
+		if m.receiptOverflow[key] {
+			delivery = "absent"
+		}
+		return QueueOpResult{Ok: true, ID: id, Delivery: delivery}, nil
+	}
+	if ownerKey != key {
+		return QueueOpResult{}, fmt.Errorf("消息属于其他项目或线程")
+	}
+	if receipt != nil {
+		return QueueOpResult{Ok: true, ID: id, Delivery: receipt.State, At: receipt.At}, nil
+	}
+	item := m.queues[key][idx]
+	delivery := item.State
+	if delivery == "queued" {
+		delivery = "waiting"
+	}
+	return QueueOpResult{Ok: true, ID: id, Delivery: delivery, Text: item.Text}, nil
+}
+
+func (m *MockBridge) ResumeQueue(ctx context.Context, p QueueItemParams) (QueueOpResult, error) {
+	m.mu.Lock()
+	key := p.ProjectID
+	if p.ThreadID != "" {
+		key = p.ProjectID + "/" + p.ThreadID
+	}
+	m.queuePaused[key] = false
+	turn := m.deliverNextQueuedLocked(key)
+	m.mu.Unlock()
+	m.hub.Publish(PushEvent{Type: "snapshot"})
+	m.hub.Publish(PushEvent{Type: "threads"})
+	if turn != nil {
+		m.publishTurn(turn)
+		go m.streamReply(turn.key, turn.projectID, turn.threadID, turn.replyID, turn.chunks, turn.cancel)
+	}
+	return QueueOpResult{Ok: true, Delivery: "resumed"}, nil
 }
 
 func modelLabelOrDefault(model string) string {
@@ -989,9 +1480,11 @@ func (m *MockBridge) streamReply(key, projectID, threadID, msgID string, chunks 
 		msgs[idx].Parts = []ContentPart{textPart(partial)}
 		msgs[idx].Streaming = !final
 		update := cloneMessage(msgs[idx])
+		var next *mockTurn
 		if final {
 			delete(m.streamCancels, key)
 			m.setWorkingLocked(projectID, threadID, false)
+			next = m.deliverNextQueuedLocked(key)
 		}
 		m.mu.Unlock()
 		m.hub.Publish(PushEvent{
@@ -1000,6 +1493,11 @@ func (m *MockBridge) streamReply(key, projectID, threadID, msgID string, chunks 
 		})
 		if final {
 			m.hub.Publish(PushEvent{Type: "threads"})
+			m.hub.Publish(PushEvent{Type: "snapshot"})
+			if next != nil {
+				m.publishTurn(next)
+				go m.streamReply(next.key, next.projectID, next.threadID, next.replyID, next.chunks, next.cancel)
+			}
 			return
 		}
 	}
@@ -1106,12 +1604,26 @@ func (m *MockBridge) Interrupt(ctx context.Context, p InterruptParams) (OKResult
 		t.LastNote = "已中断"
 		t.UpdatedAt = now
 	}
+	// Stop must never silently deliver the next queued message.
+	for key, items := range m.queues {
+		if len(items) == 0 {
+			continue
+		}
+		if key == p.ProjectID || strings.HasPrefix(key, p.ProjectID+"/") {
+			if p.ThreadID != "" && key != p.ProjectID+"/"+p.ThreadID {
+				continue
+			}
+			m.queuePaused[key] = true
+			found = true
+		}
+	}
 	m.mu.Unlock()
 	for _, ev := range stopped {
 		m.hub.Publish(ev)
 	}
 	if found {
 		m.hub.Publish(PushEvent{Type: "threads"})
+		m.hub.Publish(PushEvent{Type: "snapshot"})
 	}
 	return OKResult{Ok: found}, nil
 }

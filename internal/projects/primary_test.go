@@ -43,7 +43,7 @@ func TestLeads(t *testing.T) {
 		p.AddResult(Result{Thread: "a"})
 		p.Reports[0].Sent = true
 		return p.ChangeThread(first, func(t *Thread) {
-			t.Queue = []Outgoing{{p.Reports[0].ID, "report", "queued"}, {"mine", "text", "queued"}, {p.Reports[0].ID, "report", "uncertain"}}
+			t.Queue = []Outgoing{{ID: p.Reports[0].ID, Text: "report", State: "queued"}, {ID: "mine", Text: "text", State: "queued"}, {ID: p.Reports[0].ID, Text: "report", State: "uncertain"}}
 		})
 	}))
 	second := s.lead(t, "old", "agy")

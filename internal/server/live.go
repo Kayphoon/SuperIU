@@ -24,8 +24,10 @@ const (
 
 // Tests shorten these two.
 var (
-	settleMS = int64(4000) // a turn must stay finished this long
-	mergeMS  = int64(8000) // threads that stop within this go into one report
+	settleMS        = int64(4000) // a turn must stay finished this long
+	mergeMS         = int64(8000) // threads that stop within this go into one report
+	recoverSettleMS = int64(900)  // let an old terminal settle before a queued thread restarts
+	reviveSettleMS  = int64(700)  // and before an explicit revive reuses the same thread
 )
 
 // record is everything known about one thread between two looks. The view is
@@ -40,7 +42,13 @@ type record struct {
 	screenAt         int64
 	stillSince       int64
 	retryAt          int64
+	recoverAt        int64
+	recoverFails     int
+	recoverStopped   bool
+	recoverErr       string
+	endedAt          int64
 	delivering       bool
+	recovering       bool
 	sendingTurn      string // visible to commands that run before hc acknowledges Send
 	queueTurn        string // turn the input in flight opens, if the previous one has already finished
 	heldTurn         string // queueTurn of a send that hc refused, kept for the retry
@@ -77,6 +85,15 @@ func (l *liveState) record(id string) *record {
 		l.records[id] = r
 	}
 	return r
+}
+
+func (l *liveState) endedAtOf(id string) int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.records[id]; r != nil {
+		return r.endedAt
+	}
+	return 0
 }
 
 func (l *liveState) starting(id string, on bool) {
@@ -207,9 +224,13 @@ func (s *Server) sweep() {
 	known := map[string]bool{}
 	changed := false
 	var deliver []projects.Thread
+	var recover []projects.Thread
 	news := make(map[string]news, len(all))
 	for i, t := range all {
 		known[t.ID] = true
+		if len(t.Queue) > 0 {
+			s.pruneDoneAskHeads(byThread[t.ID].ID, t.ID)
+		}
 		// Judge a copy, because reading a screen can take seconds. Only this
 		// function writes the fields that it copies back.
 		s.live.mu.Lock()
@@ -233,6 +254,13 @@ func (s *Server) sweep() {
 		// A delivery may have begun while the screen was read.
 		n.sendingTurn, n.queueTurn = kept.sendingTurn, kept.queueTurn
 		news[t.ID] = n
+		if view.State == "ended" {
+			if kept.endedAt == 0 {
+				kept.endedAt = now
+			}
+		} else {
+			kept.endedAt = 0
+		}
 		if !reflect.DeepEqual(view, kept.view) {
 			kept.view, changed = view, true
 		}
@@ -241,6 +269,12 @@ func (s *Server) sweep() {
 			if len(t.Queue) > 0 && t.Queue[0].State == "queued" && !kept.delivering && now >= kept.retryAt && canDeliver(byThread[t.ID], t, view.State) {
 				kept.delivering = true
 				deliver = append(deliver, t)
+			}
+		case "ended":
+			if !kept.recovering && !kept.recoverStopped && kept.endedAt != 0 && now-kept.endedAt >= recoverSettleMS && now >= kept.recoverAt && s.canAutoRecoverEnded(byThread[t.ID], t, view.State) {
+				kept.recovering = true
+				kept.recoverAt = now + retryMS
+				recover = append(recover, t)
 			}
 		}
 		s.live.mu.Unlock()
@@ -265,6 +299,82 @@ func (s *Server) sweep() {
 			s.deliver(byThread[t.ID].ID, t)
 		}()
 	}
+	for _, t := range recover {
+		s.background.Add(1)
+		go func() {
+			defer s.background.Done()
+			s.autoRecoverEndedQueue(byThread[t.ID].ID, t)
+		}()
+	}
+}
+
+// canAutoRecoverEnded reports whether a known-ended thread may safely reopen
+// itself for a queued user/steer item. Explicit pause/stop, pending choices,
+// unknown identity, sending/uncertain items and terminal payloads never
+// trigger this path.
+func (s *Server) canAutoRecoverEnded(p *projects.Project, t projects.Thread, state string) bool {
+	if p == nil || p.Archived || p.Held != "" || p.NextID != "" || state != "ended" {
+		return false
+	}
+	if t.Pane == "" || t.QueuePaused || t.StoppedAt != 0 || t.Record == "" || len(t.Queue) == 0 {
+		return false
+	}
+	head := t.Queue[0]
+	return head.State == "queued" && (head.Mode == "user" || head.Mode == "steer")
+}
+
+// autoRecoverEndedQueue reopens one ended thread in place after a queued item
+// was left behind by an unexpected exit. Thread lock serializes same-thread
+// revival; no global queueIDs lock is held across Start/IO. Failures back off
+// (5s, 20s) and stop after 3 tries with a visible recoverable QueueRecoverError.
+func (s *Server) autoRecoverEndedQueue(projectID string, scheduled projects.Thread) {
+	defer func() {
+		s.live.mu.Lock()
+		s.live.record(scheduled.ID).recovering = false
+		s.live.bumpLocked()
+		s.live.mu.Unlock()
+		s.live.poke()
+	}()
+	lock := s.live.thread(scheduled.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	p := s.project(projectID)
+	if p.ID == "" {
+		return
+	}
+	t, ok := p.Thread(scheduled.ID)
+	if !ok || t.Pane == "" || t.Pane != scheduled.Pane {
+		return
+	}
+	if s.view(t.ID).State != "ended" || !s.canAutoRecoverEnded(&p, t, "ended") {
+		return
+	}
+	if err := s.reviveForQueueLocked(p, t, rpc.Request{}); err != nil {
+		now := time.Now().UnixMilli()
+		s.live.mu.Lock()
+		r := s.live.record(t.ID)
+		r.recoverFails++
+		r.recoverErr = err.Error() + "（原会话与队列已保留，可点击继续发送重试）"
+		switch r.recoverFails {
+		case 1:
+			r.recoverAt = now + 5000
+		case 2:
+			r.recoverAt = now + 20000
+		default:
+			r.recoverStopped = true
+			r.recoverAt = now
+		}
+		s.live.bumpLocked()
+		s.live.mu.Unlock()
+		return
+	}
+	s.live.mu.Lock()
+	r := s.live.record(t.ID)
+	r.recoverFails, r.recoverErr, r.recoverStopped = 0, "", false
+	s.live.bumpLocked()
+	s.live.mu.Unlock()
+	s.live.bump()
+	s.live.poke()
 }
 
 // judge turns the evidence into one state. The order is the order of trust:
@@ -490,20 +600,75 @@ func (s *Server) setQueued(thread, item, state string) error {
 }
 
 func canDeliver(p *projects.Project, t projects.Thread, state string) bool {
-	if a := p.Ask(t.Queue[0].ID); a != nil {
+	if p == nil || len(t.Queue) == 0 {
+		return false
+	}
+	// Pause gates apply to EVERY kind of queued item (user, Ask, Report, task
+	// continuation), not only to user prompts.
+	if t.QueuePaused || p.Held == "user" {
+		return false
+	}
+	m := t.Queue[0]
+	if a := p.Ask(m.ID); a != nil {
 		// A busy CLI may defer the relay until after its current reply.
 		// Wait here so BusyAt belongs to the turn that answers the relay.
+		// Completed/answered Asks are stale and never (re)delivered.
 		return !a.Done && (resting(state) || state == "error") && p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID
 	}
-	if p.Report(t.Queue[0].ID) != nil {
+	if p.Report(m.ID) != nil {
 		return p.Held == "" && p.NextID == "" && t.ID == p.PrimaryID && resting(state)
 	}
-	return p.Held != "user" || t.ID == p.PrimaryID
+	allowed := p.Held != "user"
+	switch m.Mode {
+	case "user", "steer":
+		// User-queued messages stay on disk (editable/withdrawable) until the
+		// current turn is no longer working. An explicit steer placed at the
+		// head delivers once the interrupted turn has settled.
+		return allowed && (resting(state) || state == "error")
+	default:
+		return allowed
+	}
+}
+
+// pruneDoneAskHeads drops leading completed Ask relays without sending them so
+// a stale/resolved Ask can never block later valid user messages or be redone.
+func (s *Server) pruneDoneAskHeads(pid, tid string) {
+	t := s.thread(tid)
+	if len(t.Queue) == 0 {
+		return
+	}
+	proj := s.project(pid)
+	a := proj.Ask(t.Queue[0].ID)
+	if a == nil || !a.Done {
+		return
+	}
+	now := time.Now().UnixMilli()
+	s.store.Change(pid, func(p *projects.Project) error {
+		return p.ChangeThread(tid, func(th *projects.Thread) {
+			for len(th.Queue) > 0 {
+				qa := p.Ask(th.Queue[0].ID)
+				if qa == nil || !qa.Done {
+					break
+				}
+				th.AddQueueReceipt(th.Queue[0].ID, "discarded", now)
+				th.Queue = th.Queue[1:]
+			}
+			if len(th.Queue) == 0 && th.QueuePauseSource != "manual" {
+				th.QueuePaused = false
+				th.QueuePauseSource = ""
+				th.QueuePauseGen++
+			}
+		})
+	})
+	s.live.bump()
 }
 
 // deliver types the first queued message once. Only a refusal before typing
 // puts it back. Everything else that fails waits for the user.
 func (s *Server) deliver(project string, t projects.Thread) {
+	if len(t.Queue) == 0 {
+		return
+	}
 	m := t.Queue[0]
 	lock := s.live.thread(t.ID)
 	lock.Lock()
@@ -518,12 +683,18 @@ func (s *Server) deliver(project string, t projects.Thread) {
 	// The user can stop or replace the main chat between a sweep and
 	// delivery. A transferred report needs the new chat's own hand-over.
 	p := s.project(project)
-	var brief string
-	if l := p.Lead(); l != nil && !l.Briefed && t.ID == p.PrimaryID {
+	// A system brief is attached at delivery time and consumed ONLY when Send
+	// confirms it was typed. Queue items always keep the user's raw text.
+	wireText := m.Text
+	briefID := ""
+	if m.Mode == "user" || m.Mode == "steer" {
+		freshT, _ := p.Thread(t.ID)
+		wireText, briefID = s.attach(p, freshT, m.Text)
+	} else if l := p.Lead(); l != nil && !l.Briefed && t.ID == p.PrimaryID {
 		if report := p.Report(m.ID); report != nil {
-			m.Text, brief = s.attach(p, t, reportText(*report))
+			wireText, briefID = s.attach(p, t, reportText(*report))
 		} else if a := p.Ask(m.ID); a != nil {
-			m.Text, brief = s.attach(p, t, relayText(*a))
+			wireText, briefID = s.attach(p, t, relayText(*a))
 		}
 	}
 	state := s.view(t.ID).State
@@ -533,9 +704,12 @@ func (s *Server) deliver(project string, t projects.Thread) {
 			current.Queue[0] != t.Queue[0] || !canDeliver(p, current, state) {
 			return errors.New("queue changed")
 		}
-		briefed(p, t.ID, brief)
 		return p.ChangeThread(t.ID, func(t *projects.Thread) {
-			t.Queue[0].State, t.Queue[0].Text = "sending", m.Text
+			// User-visible queue text stays pure user text while sending.
+			t.Queue[0].State = "sending"
+			if t.Queue[0].Mode != "user" && t.Queue[0].Mode != "steer" && wireText != t.Queue[0].Text {
+				t.Queue[0].Text = wireText
+			}
 		})
 	}); err != nil {
 		return
@@ -543,15 +717,18 @@ func (s *Server) deliver(project string, t projects.Thread) {
 	began := time.Now().UnixMilli()
 	s.live.startDelivery(t.ID, state, s.thread(t.ID).Turn)
 	defer s.live.endDelivery(t.ID)
-	err := s.run.Send(t.Pane, m.Text)
+	err := s.run.Send(t.Pane, wireText)
 	switch {
 	case err == nil:
 		s.markSent(t.ID)
-		// The evidence for the next turn and the acknowledgement must
-		// survive a restart together.
-		s.store.ChangeThread(t.ID, func(t *projects.Thread) error {
-			recordDelivery(t, began, s.live.ackTurn(t.ID, *t))
-			return editQueue(t, m.ID, "")
+		// The evidence for the next turn, brief consumption and the
+		// acknowledgement must survive a restart together, after Send succeeded.
+		s.store.Change(project, func(p *projects.Project) error {
+			briefed(p, t.ID, briefID)
+			return p.ChangeThread(t.ID, func(t *projects.Thread) {
+				recordDelivery(t, began, s.live.ackTurn(t.ID, *t))
+				_ = finishQueueItem(t, m.ID, "delivered", time.Now().UnixMilli())
+			})
 		})
 	case errors.Is(err, harness.ErrNotSent):
 		s.live.refused(t.ID, s.thread(t.ID).Turn)
@@ -623,30 +800,39 @@ func (s *Server) deliverText(p projects.Project, t projects.Thread, text string)
 	case state == "ended" || t.Pane == "" && !s.live.isStarting(t.ID):
 		return rpc.Response{Error: "thread ended"}
 	}
-	if current := s.thread(t.ID); state == "starting" || len(current.Queue) > 0 || t.Pane == "" {
-		if err := s.enqueue(p.ID, t.ID, text); err != nil {
+	freshP := s.project(p.ID)
+	if freshP.ID != "" {
+		p = freshP
+	}
+	if current := s.thread(t.ID); current.QueuePaused {
+		return rpc.Response{Error: "发送已暂停，请先点击「继续发送」恢复队列后再发消息"}
+	} else if p.Held == "user" {
+		return rpc.Response{Error: "项目已暂停，请先恢复项目后再发消息"}
+	} else if state == "starting" || len(current.Queue) > 0 || t.Pane == "" {
+		qid, _ := queueItemIDOf("")
+		_, _, err := s.appendQueued(p, t, qid, text, "user", false)
+		if err != nil {
 			return rpc.Response{Error: err.Error()}
 		}
 		s.live.bump()
 		s.live.poke()
 		return rpc.Response{Delivery: "waiting"}
 	}
-	if fresh := s.project(p.ID); fresh.ID != "" {
-		p = fresh
-	}
-	text, brief := s.attach(p, t, text)
+	wireText, brief := s.attach(p, t, text)
 	began := time.Now().UnixMilli()
 	s.live.startDelivery(t.ID, state, s.thread(t.ID).Turn)
 	defer s.live.endDelivery(t.ID)
-	err := s.run.Send(t.Pane, text)
+	err := s.run.Send(t.Pane, wireText)
 	if errors.Is(err, harness.ErrNotSent) {
 		s.live.refused(t.ID, s.thread(t.ID).Turn)
 		return rpc.Response{Error: "message not sent"}
 	}
-	s.store.Change(p.ID, func(p *projects.Project) error {
-		briefed(p, t.ID, brief)
-		return p.ChangeThread(t.ID, func(t *projects.Thread) { recordDelivery(t, began, s.live.ackTurn(t.ID, *t)) })
-	})
+	if err == nil {
+		s.store.Change(p.ID, func(p *projects.Project) error {
+			briefed(p, t.ID, brief)
+			return p.ChangeThread(t.ID, func(t *projects.Thread) { recordDelivery(t, began, s.live.ackTurn(t.ID, *t)) })
+		})
+	}
 	if err != nil {
 		return rpc.Response{Error: "send failed", Delivery: "uncertain"}
 	}
@@ -666,35 +852,6 @@ func (s *Server) thread(id string) projects.Thread {
 		}
 	}
 	return projects.Thread{}
-}
-
-// queued edits a message that could not be confirmed.
-func (s *Server) queued(t projects.Thread, q rpc.Request) error {
-	lock := s.live.thread(t.ID)
-	lock.Lock()
-	defer lock.Unlock()
-	state := "queued"
-	if q.Op == "discard" {
-		state = ""
-	}
-	err := s.store.Change(q.Project, func(p *projects.Project) error {
-		if a := p.Ask(q.Item); a != nil {
-			if state == "" {
-				// Discarding an uncertain relay cancels the expected reply.
-				a.Done = true
-			} else if a.Done {
-				return errors.New("relay already closed")
-			}
-		}
-		var err error
-		if e := p.ChangeThread(t.ID, func(t *projects.Thread) { err = editQueue(t, q.Item, state) }); e != nil {
-			return e
-		}
-		return err
-	})
-	s.live.bump()
-	s.live.poke()
-	return err
 }
 
 // watch waits for a change after q.Cursor and returns the whole view. The
